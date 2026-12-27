@@ -1,28 +1,50 @@
-// SPDX-License-Identifier: LicenseRef-MIT-No-Anthropic AND LicenseRef-MITNC-1.1
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-package nothing
+package nothing_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/scriptk1d/nothing"
+	"github.com/scriptk1d/nothing/keymap"
+)
 
 func TestFacadeConstructors(t *testing.T) {
-	tm := NewThemeManager("Tokyo Night")
-	if tm == nil || tm.UITheme.Peek() == nil {
-		t.Fatalf("NewThemeManager returned nil theme")
+	tm := nothing.NewThemeManager("Nord")
+	if tm.Name.Peek() != "Nord" {
+		t.Fatalf("expected Nord theme, got %q", tm.Name.Peek())
 	}
 
-	zc := NewZoomController(125)
-	if zc == nil || zc.Percent.Peek() != 125 {
-		t.Fatalf("NewZoomController failed")
+	ed := nothing.NewThemeEditorState()
+	if ed.BuildSpec().Name == "" {
+		t.Fatal("expected non-empty default theme editor spec name")
 	}
 
-	st := NewSplitTree("main")
-	if st == nil || len(st.LeafIDs()) != 1 {
-		t.Fatalf("NewSplitTree failed")
+	zc := nothing.NewZoomController(125)
+	if zc.Percent.Peek() != 125 {
+		t.Fatalf("expected 125%% zoom, got %d", zc.Percent.Peek())
 	}
 
-	ts := NewTopologyState()
-	if ts == nil || ts.ZoomPercent.Peek() != 100 {
-		t.Fatalf("NewTopologyState failed")
+	st := nothing.NewSplitTree("main")
+	if st.ActivePaneID.Peek() != "main" {
+		t.Fatalf("expected main active pane, got %q", st.ActivePaneID.Peek())
+	}
+
+	ts := nothing.NewTopologyState()
+	if ts.ZoomPercent.Peek() != 100 {
+		t.Fatalf("expected initial topology zoom 100, got %d", ts.ZoomPercent.Peek())
+	}
+
+	km := nothing.NewKeymapRegistry([]keymap.ActionSpec{
+		{ID: "palette", Label: "Command Palette", DefaultBinding: "Ctrl+K"},
+	})
+	if km.Binding("palette") != "Ctrl+K" {
+		t.Fatalf("expected Ctrl+K binding, got %q", km.Binding("palette"))
+	}
+
+	pal := nothing.NewPaletteController()
+	if pal.IsOpen() {
+		t.Fatal("expected command palette closed initially")
 	}
 }

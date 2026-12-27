@@ -1,23 +1,27 @@
-// SPDX-License-Identifier: LicenseRef-MIT-No-Anthropic AND LicenseRef-MITNC-1.1
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
 // Package nothing provides a high-level facade over the reusable pure-Go (CGO_ENABLED=0)
 // MyGo GPU UI component library extracted from scriptk1d/myterm.
 //
 // For fine-grained imports, applications can import individual subpackages directly:
-//   - github.com/scriptk1d/nothing/theme      (OKLab UI theme derivation & 400+ built-in schemes)
+//   - github.com/scriptk1d/nothing/theme      (OKLab UI theme derivation, 400+ schemes & 16-color editor)
 //   - github.com/scriptk1d/nothing/topology   (Interactive infinite-canvas DAG & network topology studio)
 //   - github.com/scriptk1d/nothing/components (Buttons, modals, cards, ISO 9241-115 inputs, table headers, zoom)
 //   - github.com/scriptk1d/nothing/icons      (70+ pure-path 16x16 vector SVG icons)
 //   - github.com/scriptk1d/nothing/tree       (GPU dashed parent-child rails & drill-down breadcrumbs)
 //   - github.com/scriptk1d/nothing/layout     (Recursive 4-directional split-pane tree)
+//   - github.com/scriptk1d/nothing/keymap     (Shortcut parsing, conflict detection & live-recording studio)
+//   - github.com/scriptk1d/nothing/palette    (Command Palette controller & built-in theme switcher entries)
 package nothing
 
 import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/scriptk1d/nothing/components"
+	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
+	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
 )
@@ -26,6 +30,11 @@ import (
 // (defaults to "Catppuccin Mocha" when empty or unknown).
 func NewThemeManager(initialThemeName string, extraDirs ...string) *theme.Manager {
 	return theme.NewManager(initialThemeName, extraDirs...)
+}
+
+// NewThemeEditorState initializes reactive draft signals for the 16-color theme editor and importer.
+func NewThemeEditorState() *theme.EditorState {
+	return theme.NewEditorState()
 }
 
 // NewZoomController creates a reactive interface zoom controller clamped to [50, 250].
@@ -41,6 +50,16 @@ func NewSplitTree(initialPaneID string) *layout.SplitTree {
 // NewTopologyState initializes reactive camera, selection, filter, and drag state for a topology canvas.
 func NewTopologyState() *topology.State {
 	return topology.NewState()
+}
+
+// NewKeymapRegistry creates a reactive keyboard shortcut registry with conflict detection.
+func NewKeymapRegistry(specs []keymap.ActionSpec) *keymap.Registry {
+	return keymap.NewRegistry(specs)
+}
+
+// NewPaletteController initializes a Command Palette controller.
+func NewPaletteController() *palette.Controller {
+	return palette.NewController()
 }
 
 // BindThemeAndZoom wires a theme.Manager and components.ZoomController to the active MyGo ui.Context

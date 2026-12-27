@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-No-Anthropic AND LicenseRef-MITNC-1.1
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
 package main
@@ -9,19 +9,34 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/command"
 
+	"github.com/scriptk1d/nothing"
 	"github.com/scriptk1d/nothing/components"
 	"github.com/scriptk1d/nothing/icons"
+	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
+	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
 	"github.com/scriptk1d/nothing/tree"
 )
 
 func main() {
-	themeMgr := theme.NewManager("Catppuccin Mocha")
-	topoState := topology.NewState()
-	splitTree := layout.NewSplitTree("topology")
+	themeMgr := nothing.NewThemeManager("Catppuccin Mocha")
+	themeEditor := nothing.NewThemeEditorState()
+	zoomCtrl := nothing.NewZoomController(100)
+	topoState := nothing.NewTopologyState()
+	splitTree := nothing.NewSplitTree("topology")
+	cmdPalette := nothing.NewPaletteController()
+	keys := nothing.NewKeymapRegistry([]keymap.ActionSpec{
+		{ID: "command_palette", Label: "Command Palette", Description: "Search commands and switch 400+ themes", DefaultBinding: "Ctrl+K"},
+		{ID: "section_topology", Label: "Topology Studio", Description: "Open interactive DAG topology canvas", DefaultBinding: "Ctrl+1"},
+		{ID: "section_controls", Label: "Components & Tree", Description: "Open buttons, inputs, and dashed tree rails", DefaultBinding: "Ctrl+2"},
+		{ID: "section_split", Label: "Split Layout", Description: "Open 4-directional split-pane tree", DefaultBinding: "Ctrl+3"},
+		{ID: "section_studio", Label: "Theme & Keymap Studio", Description: "Edit 16-color ANSI themes and shortcuts", DefaultBinding: "Ctrl+4"},
+	})
+
 	secretSig := ui.NewSignal("")
 	activeSection := ui.NewSignal("topology")
 
@@ -37,18 +52,60 @@ func main() {
 			MinHeight: 560,
 			Page:      components.BuildWindowPageOptions(false),
 			Content: ui.View(func() {
-				ctx := ui.Current()
-				ui.Effect(func() {
-					if th := themeMgr.UITheme.Get(); th != nil && ctx != nil {
-						ctx.SetTheme(th)
-					}
-				})
+				nothing.BindThemeAndZoom(themeMgr, zoomCtrl)
 
-				ui.Column().Style(
-					s.Width(s.Fill), s.Height(s.Fill),
-					s.Background(s.Palette.Background),
-				).Children(func() {
-					// Top Bar: Section Tabs + Live Theme Switcher
+				palette.Mount(cmdPalette, func() []palette.Entry {
+					entries := []palette.Entry{
+						{
+							ID: "nav.topology", Title: "Open Topology Studio", Detail: "Interactive DAG & network canvas",
+							Keywords: "topology dag graph canvas", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key1},
+							OnSelect: func() { activeSection.Set("topology") },
+						},
+						{
+							ID: "nav.controls", Title: "Open Components & Tree", Detail: "Buttons, inputs, and dashed tree rails",
+							Keywords: "buttons inputs tree rails controls", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key2},
+							OnSelect: func() { activeSection.Set("controls") },
+						},
+						{
+							ID: "nav.split", Title: "Open Split Layout", Detail: "4-directional recursive split panes",
+							Keywords: "split layout panes zoom", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key3},
+							OnSelect: func() { activeSection.Set("split") },
+						},
+						{
+							ID: "nav.studio", Title: "Open Theme & Keymap Studio", Detail: "16-color ANSI editor and shortcut recorder",
+							Keywords: "theme editor ansi keymap shortcuts", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key4},
+							OnSelect: func() { activeSection.Set("studio") },
+						},
+					}
+					entries = append(entries, palette.ThemeEntries(themeMgr, false)...)
+					return entries
+				}, nil)
+
+				ui.Column().
+					OnKey(func(ev ui.KeyEvent) bool {
+						return keys.Dispatch(ev.Mods, ev.Key, func(actionID string) bool {
+							switch actionID {
+							case "command_palette":
+								cmdPalette.Toggle()
+							case "section_topology":
+								activeSection.Set("topology")
+							case "section_controls":
+								activeSection.Set("controls")
+							case "section_split":
+								activeSection.Set("split")
+							case "section_studio":
+								activeSection.Set("studio")
+							default:
+								return false
+							}
+							return true
+						})
+					}).
+					Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						s.Background(s.Palette.Background),
+					).Children(func() {
+					// Top Bar: Section Tabs + Command Palette + Live Theme Switcher
 					ui.Row().Style(
 						s.Width(s.Fill), s.Padding(8, 12), s.Gap(8),
 						s.Align(s.Center), s.Justify(s.SpaceBetween),
@@ -60,23 +117,28 @@ func main() {
 							ui.Text("nothing").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 							ui.Dynamic(func() {
 								cur := activeSection.Get()
-								components.ChipButton("Topology Studio", "Interactive DAG Canvas", cur == "topology", func() {
+								components.ChipButton("Topology", "Interactive DAG Canvas", cur == "topology", func() {
 									activeSection.Set("topology")
 								})
-								components.ChipButton("Components & Tree", "Controls, Inputs & Rails", cur == "controls", func() {
+								components.ChipButton("Controls & Tree", "Buttons, Inputs & Rails", cur == "controls", func() {
 									activeSection.Set("controls")
 								})
 								components.ChipButton("Split Layout", "4-Directional Split Tree", cur == "split", func() {
 									activeSection.Set("split")
 								})
+								components.ChipButton("Theme & Keys", "16-Color Editor & Keymap Studio", cur == "studio", func() {
+									activeSection.Set("studio")
+								})
 							})
 						})
 
 						ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-							ui.Text("Theme:").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+							components.GhostIconTextPillButton(icons.Search, "Commands (Ctrl+K)", "Open Command Palette", false, func() {
+								cmdPalette.Open()
+							})
 							ui.Dynamic(func() {
 								curTheme := themeMgr.Name.Get()
-								for _, name := range theme.Featured()[:5] {
+								for _, name := range theme.Featured()[:4] {
 									n := name
 									components.ChipButton(n, "Switch theme to "+n, curTheme == n, func() {
 										themeMgr.SetByName(n)
@@ -94,6 +156,8 @@ func main() {
 								renderControlsShowcase(secretSig)
 							case "split":
 								renderSplitShowcase(splitTree)
+							case "studio":
+								renderThemeAndKeymapShowcase(themeMgr, themeEditor, keys)
 							default:
 								cfg := topology.DefaultConfig("Unified Network Topology")
 								cfg.RootNodeID = "local"
@@ -117,6 +181,16 @@ func main() {
 		mygo.App.Quit()
 	})
 	mygo.App.Run()
+}
+
+func renderThemeAndKeymapShowcase(mgr *theme.Manager, ed *theme.EditorState, keys *keymap.Registry) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(16), s.Overflow(s.Scroll)).Children(func() {
+		ui.Text("16-Color Theme Editor & Importer").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+		theme.RenderEditor(mgr, ed, theme.EditorOptions{})
+
+		ui.Text("Keybinding Studio (Live Key Capture & Conflict Detection)").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+		keymap.RenderStudio(keys, keymap.StudioOptions{ListHeight: 240})
+	})
 }
 
 func renderControlsShowcase(secretSig *ui.Signal[string]) {
