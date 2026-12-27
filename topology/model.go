@@ -1,111 +1,254 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
+// Package topology provides an interactive 4-level Network Topology
+// canvas for MyGo: Host -> NIC -> Gateway/Hop/Listener -> Remote Peer.
+// It supports collision-free horizontal tree layout, collapsible subtrees with
+// "+N" badges, smooth cubic Bezier edges with mid-edge protocol/port pill badges,
+// pan/zoom/node-drag camera controls, focus isolation, direction/protocol/search
+// filtering, floating HUD overlays, and a collapsible Node Inspector.
 package topology
 
-import s "github.com/egoist/mygo/style"
+import "time"
 
-// Status normalizes node health states for semantic color coding.
-type Status string
+// NICType categorizes host network interfaces for semantic coloring and grouping.
+type NICType string
 
 const (
-	StatusOnline  Status = "online"
-	StatusIdle    Status = "idle"
-	StatusWarning Status = "warning"
-	StatusError   Status = "error"
-	StatusSaved   Status = "saved"
+	NICTypeWAN       NICType = "wan"
+	NICTypeLAN       NICType = "lan"
+	NICTypeWireGuard NICType = "wireguard"
+	NICTypeBridge    NICType = "bridge"
+	NICTypeTunnel    NICType = "tunnel"
+	NICTypeLoopback  NICType = "loopback"
+	NICTypeOther     NICType = "other"
 )
 
-// Point represents a 2D coordinate or drag offset in logical graph units.
-type Point struct {
-	DX float32
-	DY float32
+// HopKind classifies the Level-2 routing hop node under a NIC.
+type HopKind string
+
+const (
+	HopKindGateway  HopKind = "gateway"
+	HopKindOnLink   HopKind = "onlink"
+	HopKindWGTunnel HopKind = "wg_tunnel"
+	HopKindBridge   HopKind = "bridge"
+)
+
+// ConnDirection classifies active socket traffic direction.
+type ConnDirection string
+
+const (
+	DirOutbound  ConnDirection = "outbound"
+	DirInbound   ConnDirection = "inbound"
+	DirListening ConnDirection = "listening"
+)
+
+// ExposureScope classifies listener network reachability.
+type ExposureScope string
+
+const (
+	ExposurePublic   ExposureScope = "public"
+	ExposureLAN      ExposureScope = "lan"
+	ExposureLoopback ExposureScope = "loopback"
+)
+
+// NICInfo describes one host network interface.
+type NICInfo struct {
+	Name      string
+	Type      NICType
+	State     string // "UP", "DOWN", "UNKNOWN"
+	MAC       string
+	MTU       int
+	IPv4s     []string // CIDR strings e.g. "203.0.113.18/24"
+	IPv6s     []string
+	RxBytes   uint64
+	TxBytes   uint64
+	RxRateBps float64
+	TxRateBps float64
 }
 
-// Node represents one vertex in a layered or free-form topology graph.
-type Node struct {
-	ID          string
-	Column      int               // 0-based column index for layered DAG layout
-	Domain      string            // logical scope/category (e.g. "mesh", "gateway", "service")
-	Title       string
-	Subtitle    string
-	Address     string
-	Badge       string
-	ScopeLabel  string
-	Status      Status
-	LatencyText string
-	TrafficText string
-	Metadata    map[string]string // optional key-value details shown in the Inspector
+// PrimaryCIDR returns the first IPv4 CIDR (or IPv6 if no IPv4) assigned to the NIC.
+func (n NICInfo) PrimaryCIDR() string {
+	if len(n.IPv4s) > 0 {
+		return n.IPv4s[0]
+	}
+	if len(n.IPv6s) > 0 {
+		return n.IPv6s[0]
+	}
+	return ""
+}
 
-	// Computed layout coordinates in logical canvas units.
+// RouteEntry represents one kernel routing table entry.
+type RouteEntry struct {
+	Dst      string // "default", "0.0.0.0/0", or CIDR
+	Gateway  string
+	Dev      string
+	Protocol string
+	Scope    string
+	Metric   int
+	Table    string
+	PrefSrc  string
+	IsIPv6   bool
+	RawLine  string
+}
+
+// NeighborEntry represents one ARP/NDP neighbor cache entry.
+type NeighborEntry struct {
+	Dst    string
+	Dev    string
+	LLAddr string
+	State  string
+}
+
+// SocketConn represents one active TCP/UDP connection attributed to a NIC and next-hop.
+type SocketConn struct {
+	Proto      string // "tcp", "udp"
+	Direction  ConnDirection
+	LocalIP    string
+	LocalPort  int
+	RemoteIP   string
+	RemotePort int
+	State      string
+	PID        int
+	Process    string
+	L7Proto    string // "HTTPS", "SSH", "DNS", "PostgreSQL", "Redis", "gRPC", etc.
+	PeerHint   string // optional short service/role hint
+
+	// Resolved routing metadata
+	OutNIC      string
+	HopKind     HopKind
+	GatewayIP   string
+	GatewayMAC  string
+	RouteCIDR   string
+	RouteRaw    string
+	RouteMetric int
+}
+
+// SocketListener represents one listening TCP/UDP socket on the host.
+type SocketListener struct {
+	Proto    string // "tcp", "udp"
+	BindIP   string
+	Port     int
+	NIC      string // resolved NIC name or "wildcard"
+	Exposure ExposureScope
+	PID      int
+	Process  string
+	L7Proto  string
+}
+
+// HostSnapshot is the complete network stack snapshot rendered by the topology view.
+type HostSnapshot struct {
+	Hostname         string
+	Username         string
+	HostAddr         string
+	OSFamily         string // "linux", "darwin", "freebsd", "unknown"
+	PartialTelemetry bool
+	CollectedAt      time.Time
+
+	NICs        []NICInfo
+	Routes      []RouteEntry
+	Neighbors   []NeighborEntry
+	Connections []SocketConn
+	Listeners   []SocketListener
+}
+
+// TreeNodeKind identifies the 4-level hierarchical node types rendered on the canvas.
+type TreeNodeKind string
+
+const (
+	NodeKindHost     TreeNodeKind = "host"
+	NodeKindNIC      TreeNodeKind = "nic"
+	NodeKindGateway  TreeNodeKind = "gateway"
+	NodeKindListener TreeNodeKind = "listener"
+	NodeKindPeer     TreeNodeKind = "peer"
+)
+
+// TreeNode is one laid-out visual node in the 4-column collapsible topology tree.
+type TreeNode struct {
+	ID       string
+	ParentID string
+	Level    int // 0=Host, 1=NIC, 2=Gateway/Hop/Listener, 3=Remote Peer IP
+	Kind     TreeNodeKind
+
+	Title      string
+	Subtitle   string
+	MetaLine   string
+	Badge      string
+	AccentKind string // "host", "wan", "lan", "wireguard", "bridge", "loopback", "gateway", "onlink", "listener", "outbound", "inbound"
+	Dashed     bool   // true for LISTEN nodes
+
+	// Tree collapse state
+	Collapsible    bool
+	Collapsed      bool
+	HiddenChildren int // aggregate count shown on "+N" badge when collapsed
+
+	// Domain references for Inspector & host callbacks
+	NICName    string
+	GatewayIP  string
+	GatewayMAC string
+	RouteCIDR  string
+	RouteRaw   string
+	HopKind    HopKind
+	PeerIP     string
+	Direction  ConnDirection
+	Proto      string
+	Port       int
+	PID        int
+	Process    string
+	L7Proto    string
+	Exposure   ExposureScope
+	NICRef     *NICInfo
+	Conns      []SocketConn
+	Listener   *SocketListener
+
+	// Computed canvas coordinates (logical pixels)
 	X float32
 	Y float32
 	W float32
 	H float32
 }
 
-// Edge represents a directed connectivity edge between two nodes.
-type Edge struct {
-	ID     string
-	FromID string
-	ToID   string
-	Label  string
-	Active bool
-	Domain string
+// TreeEdge is a directed edge connecting two visible TreeNodes on the canvas.
+type TreeEdge struct {
+	ID        string
+	FromID    string
+	ToID      string
+	Label     string // e.g. "HTTPS :443", "PG :5432"
+	Direction ConnDirection
+	Dashed    bool
+	Accent    string
 }
 
-// Graph is an immutable snapshot of topology nodes, edges, and canvas dimensions.
-type Graph struct {
-	Scope       string
-	Query       string
-	Nodes       []Node
-	Edges       []Edge
-	CanvasW     float32
-	CanvasH     float32
-	Counts      map[string]int
-	ColumnCount []int
+// TreeFilterOptions controls direction, protocol, search, collapse, and focus isolation.
+type TreeFilterOptions struct {
+	Direction       string          // "all", "outbound", "inbound", "listening"
+	Protocol        string          // "all" or L7/L4 protocol name (case-insensitive)
+	SearchQuery     string          // matches NIC, IP, CIDR, gateway, port, process, L7
+	Collapsed       map[string]bool // node IDs explicitly collapsed
+	FocusNIC        string          // isolate single NIC subtree
+	FocusListenOnly bool            // isolate Host -> NICs -> Listening Ports only
+	FocusRemoteIP   string          // isolate exact route path to one Remote IP
 }
 
-// ScopeOption defines one scope filter pill rendered in the topology toolbar.
-type ScopeOption struct {
-	Key   string
-	Label string
+// TreeGraph is the filtered, laid-out visual graph ready for MyGo canvas rendering.
+type TreeGraph struct {
+	Nodes          []*TreeNode
+	Edges          []TreeEdge
+	CanvasW        float32
+	CanvasH        float32
+	CountAll       int
+	CountOutbound  int
+	CountInbound   int
+	CountListening int
+	NICCount       int
+	GatewayCount   int
+	ActiveConnCnt  int
+	ListenerCount  int
+	Protocols      []string
 }
 
-// LayoutOptions configures automatic layered multi-column DAG placement.
-type LayoutOptions struct {
-	ColumnWidth float32
-	ColumnGap   float32
-	NodeHeight  float32
-	NodeGap     float32
-	PadX        float32
-	PadY        float32
-	MinColumns  int
-}
-
-// DefaultLayoutOptions returns ergonomic spacing defaults matching myterm's Topology Studio.
-func DefaultLayoutOptions() LayoutOptions {
-	return LayoutOptions{
-		ColumnWidth: 204,
-		ColumnGap:   68,
-		NodeHeight:  68,
-		NodeGap:     16,
-		PadX:        28,
-		PadY:        46,
-		MinColumns:  4,
-	}
-}
-
-// StatusColor returns the semantic accent color for a node status.
-func StatusColor(st Status) s.Color {
-	switch st {
-	case StatusOnline:
-		return s.Hex("#a6e3a1")
-	case StatusIdle, StatusWarning:
-		return s.Hex("#f9e2af")
-	case StatusError:
-		return s.Hex("#f38ba8")
-	default:
-		return s.Hex("#6c7086")
-	}
+// Point stores a user-dragged delta offset (in logical canvas coordinates) for one node.
+type Point struct {
+	DX float32
+	DY float32
 }

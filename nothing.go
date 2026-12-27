@@ -6,13 +6,14 @@
 //
 // For fine-grained imports, applications can import individual subpackages directly:
 //   - github.com/scriptk1d/nothing/theme      (OKLab UI theme derivation, 400+ schemes & 16-color editor)
-//   - github.com/scriptk1d/nothing/topology   (Interactive infinite-canvas DAG & network topology studio)
+//   - github.com/scriptk1d/nothing/topology   (4-level collapsible Remote Host Network Topology canvas & Inspector)
 //   - github.com/scriptk1d/nothing/components (Buttons, modals, cards, ISO 9241-115 inputs, table headers, zoom)
 //   - github.com/scriptk1d/nothing/icons      (70+ pure-path 16x16 vector SVG icons)
 //   - github.com/scriptk1d/nothing/tree       (GPU dashed parent-child rails & drill-down breadcrumbs)
 //   - github.com/scriptk1d/nothing/layout     (Recursive 4-directional split-pane tree)
 //   - github.com/scriptk1d/nothing/keymap     (Shortcut parsing, conflict detection & live-recording studio)
 //   - github.com/scriptk1d/nothing/palette    (Command Palette controller & built-in theme switcher entries)
+//   - github.com/scriptk1d/nothing/window     (Frameless GPU titlebar, z-ordered floating sub-windows & tab strip)
 package nothing
 
 import (
@@ -24,6 +25,7 @@ import (
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
+	"github.com/scriptk1d/nothing/window"
 )
 
 // NewThemeManager creates a reactive theme manager initialized with initialThemeName
@@ -55,6 +57,11 @@ func NewTopologyState() *topology.State {
 // NewKeymapRegistry creates a reactive keyboard shortcut registry with conflict detection.
 func NewKeymapRegistry(specs []keymap.ActionSpec) *keymap.Registry {
 	return keymap.NewRegistry(specs)
+}
+
+// NewWindowManager creates a reactive z-ordered floating sub-window manager.
+func NewWindowManager() *window.Manager {
+	return window.NewManager()
 }
 
 // NewPaletteController initializes a Command Palette controller.

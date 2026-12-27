@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-// Command showcase is a comprehensive interactive desktop gallery demonstrating
-// every package and UI component in github.com/scriptk1d/nothing.
+// Command showcase is a TailwindAdmin-style desktop component gallery demonstrating
+// every package and UI widget in github.com/scriptk1d/nothing.
 package main
 
 import (
@@ -24,6 +24,7 @@ import (
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
 	"github.com/scriptk1d/nothing/tree"
+	"github.com/scriptk1d/nothing/window"
 )
 
 type showcaseState struct {
@@ -31,14 +32,20 @@ type showcaseState struct {
 	themeEditor *theme.EditorState
 	zoomCtrl    *components.ZoomController
 	topoState   *topology.State
-	topoGraph   topology.Graph
 	splitTree   *layout.SplitTree
 	cmdPalette  *palette.Controller
 	keys        *keymap.Registry
+	winMgr      *window.Manager
 
 	activeSection *ui.Signal[string]
 	modalOpen     *ui.Signal[bool]
 	statusToast   *ui.Signal[string]
+	winMaximized  *ui.Signal[bool]
+	previewWinMax *ui.Signal[bool]
+
+	// Embedded tab strip demo state
+	demoTabs      *ui.Signal[[]window.TabItem]
+	demoActiveTab *ui.Signal[string]
 
 	// Controls & table demo state
 	searchQuery *ui.Signal[string]
@@ -53,27 +60,56 @@ type showcaseState struct {
 	dblClick   *tree.DoubleClickTracker
 }
 
+type navSection struct {
+	ID       string
+	Category string
+	Label    string
+	Badge    string
+	Icon     *ui.SVG
+}
+
+var sidebarNav = []navSection{
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "9", Icon: icons.Home},
+	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "4-LVL", Icon: icons.Globe},
+	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
+	{ID: "controls", Category: "UI ELEMENTS", Label: "Controls & Table", Icon: icons.Edit},
+	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "78", Icon: icons.Explorer},
+	{ID: "split", Category: "WORKSPACE", Label: "Split Panes", Icon: icons.SplitH},
+	{ID: "theme", Category: "STUDIOS", Label: "Theme Studio", Badge: "617", Icon: icons.Star},
+	{ID: "keymap", Category: "STUDIOS", Label: "Keymap & Palette", Icon: icons.Command},
+}
+
 func newShowcaseState() *showcaseState {
 	st := &showcaseState{
 		themeMgr:    nothing.NewThemeManager("Catppuccin Mocha"),
 		themeEditor: nothing.NewThemeEditorState(),
 		zoomCtrl:    nothing.NewZoomController(100),
 		topoState:   nothing.NewTopologyState(),
-		topoGraph:   buildDemoGraph(),
 		splitTree:   nothing.NewSplitTree("workspace-1"),
 		cmdPalette:  nothing.NewPaletteController(),
+		winMgr:      nothing.NewWindowManager(),
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
-			{ID: "command_palette", Label: "Command Palette", Description: "Search commands and switch 400+ themes", DefaultBinding: "Ctrl+K"},
-			{ID: "tab_topology", Label: "Topology Studio", Description: "Interactive infinite-canvas DAG studio", DefaultBinding: "Ctrl+1"},
-			{ID: "tab_controls", Label: "Controls & Table", Description: "Buttons, badges, inputs, modals, sortable table", DefaultBinding: "Ctrl+2"},
-			{ID: "tab_tree_icons", Label: "Tree & Icons", Description: "Dashed tree rails, breadcrumbs & 70+ vector icons", DefaultBinding: "Ctrl+3"},
-			{ID: "tab_split", Label: "Split Layout", Description: "4-directional recursive split-pane tree", DefaultBinding: "Ctrl+4"},
-			{ID: "tab_theme", Label: "Theme Editor", Description: "16-color ANSI editor & JSON/TOML importer", DefaultBinding: "Ctrl+5"},
-			{ID: "tab_keymap", Label: "Keymap Studio", Description: "Live shortcut recorder & conflict detector", DefaultBinding: "Ctrl+6"},
+			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
+			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
+			{ID: "tab_topology", Label: "Topology", Description: "4-level collapsible network topology canvas", DefaultBinding: "Ctrl+2"},
+			{ID: "tab_windows", Label: "Windows & Tabs", Description: "Frameless titlebar, floating sub-windows & tab strip", DefaultBinding: "Ctrl+3"},
+			{ID: "tab_controls", Label: "Controls & Table", Description: "Buttons, badges, inputs, modals, sortable table", DefaultBinding: "Ctrl+4"},
+			{ID: "tab_tree_icons", Label: "Tree & Icons", Description: "Dashed tree rails, breadcrumbs & 78 vector icons", DefaultBinding: "Ctrl+5"},
+			{ID: "tab_split", Label: "Split Panes", Description: "4-directional recursive split-pane tree", DefaultBinding: "Ctrl+6"},
+			{ID: "tab_theme", Label: "Theme Studio", Description: "16-color ANSI editor & JSON/TOML importer", DefaultBinding: "Ctrl+7"},
+			{ID: "tab_keymap", Label: "Keymap & Palette", Description: "Live shortcut recorder & conflict detector", DefaultBinding: "Ctrl+8"},
 		}),
-		activeSection: ui.NewSignal("topology"),
+		activeSection: ui.NewSignal("overview"),
 		modalOpen:     ui.NewSignal(false),
 		statusToast:   ui.NewSignal("Ready - press Ctrl+K to open the Command Palette"),
+		winMaximized:  ui.NewSignal(false),
+		previewWinMax: ui.NewSignal(false),
+		demoTabs: ui.NewSignalFunc([]window.TabItem{
+			{ID: "prod-gw", Title: "prod-gateway-01", BadgeHex: "#ef4444", Pinned: true, Icon: icons.Server},
+			{ID: "stage-api", Title: "staging-api-02", BadgeHex: "#f59e0b", Pinned: false, Icon: icons.Terminal},
+			{ID: "dev-db", Title: "dev-postgres", BadgeHex: "#10b981", Pinned: false, Icon: icons.Database},
+		}, nil),
+		demoActiveTab: ui.NewSignal("prod-gw"),
 		searchQuery:   ui.NewSignal(""),
 		secretText:    ui.NewSignal("sk-demo-nothing-2026"),
 		chipActive:    ui.NewSignal(true),
@@ -83,8 +119,20 @@ func newShowcaseState() *showcaseState {
 		treeSelect:    ui.NewSignal("gateway-01"),
 		dblClick:      &tree.DoubleClickTracker{},
 	}
-	topology.LayoutLayered(&st.topoGraph, topology.DefaultLayoutOptions())
-	st.topoState.FitToGraph(st.topoGraph, false)
+
+	snap := topology.BuildSampleSnapshot()
+	st.topoState.SetSnapshot(&snap, true)
+	topoTree := topology.BuildHostTopologyTree(snap, st.topoState.FilterOptions())
+	st.topoState.FitToTree(topoTree, false)
+
+	st.winMgr.Open(window.SubWindowSpec{
+		ID: "metrics", Title: "Cluster Metrics", Badge: "LIVE", Icon: icons.Cpu,
+		X: 28, Y: 22, Width: 350, Height: 210,
+	})
+	st.winMgr.Open(window.SubWindowSpec{
+		ID: "inspector", Title: "Route Inspector", Badge: "FLOAT", Icon: icons.Globe,
+		X: 406, Y: 44, Width: 370, Height: 215,
+	})
 	return st
 }
 
@@ -104,7 +152,7 @@ func main() {
 
 	mygo.App.OnReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "nothing - All-Components Showcase",
+			Title:     "nothing - Component Gallery",
 			Width:     1380,
 			Height:    860,
 			MinWidth:  960,
@@ -120,6 +168,15 @@ func main() {
 	mygo.App.Run()
 }
 
+func (a *showcaseState) findSection(id string) navSection {
+	for _, sItem := range sidebarNav {
+		if sItem.ID == id {
+			return sItem
+		}
+	}
+	return sidebarNav[0]
+}
+
 func (a *showcaseState) renderRootView() {
 	nothing.BindThemeAndZoom(a.themeMgr, a.zoomCtrl)
 	a.mountCommandPalette()
@@ -131,8 +188,12 @@ func (a *showcaseState) renderRootView() {
 				switch actionID {
 				case "command_palette":
 					a.cmdPalette.Toggle()
+				case "tab_overview":
+					a.activeSection.Set("overview")
 				case "tab_topology":
 					a.activeSection.Set("topology")
+				case "tab_windows":
+					a.activeSection.Set("windows")
 				case "tab_controls":
 					a.activeSection.Set("controls")
 				case "tab_tree_icons":
@@ -155,203 +216,302 @@ func (a *showcaseState) renderRootView() {
 			s.Background(s.Palette.Background),
 		).
 		Children(func() {
-			a.renderTopBar()
-
-			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-				ui.Dynamic(func() {
-					switch a.activeSection.Get() {
-					case "controls":
-						a.renderControlsAndTableDemo()
-					case "tree_icons":
-						a.renderTreeAndIconsDemo()
-					case "split":
-						a.renderSplitLayoutDemo()
-					case "theme":
-						a.renderThemeEditorDemo()
-					case "keymap":
-						a.renderKeymapStudioDemo()
-					default:
-						a.renderTopologyDemo()
-					}
-				})
+			// Frameless GPU TitleBar & Window Chrome
+			window.RenderTitleBar(window.TitleBarConfig{
+				BrandIcon:     icons.Bolt,
+				BrandTitle:    "nothing",
+				VersionBadge:  "v0.2",
+				EnableOSDrag:  true,
+				ShowWinChrome: true,
+				CenterTitle: func() string {
+					sec := a.findSection(a.activeSection.Get())
+					return fmt.Sprintf("nothing — %s", sec.Label)
+				},
+				Menus: []window.MenuSpec{
+					{Label: "Components", Populate: func(m *ui.Menu) {
+						for _, item := range sidebarNav {
+							sec := item
+							m.Item(sec.Label).OnClick(func() { a.activeSection.Set(sec.ID) })
+						}
+					}},
+					{Label: "View", Populate: func(m *ui.Menu) {
+						a.zoomCtrl.PopulateMenu(m)
+					}},
+					{Label: "Themes", Populate: func(m *ui.Menu) {
+						for _, name := range theme.Featured() {
+							n := name
+							m.Item(n).OnClick(func() { a.themeMgr.SetByName(n) })
+						}
+					}},
+				},
+				Controls: window.WindowControlsConfig{
+					Maximized: a.winMaximized,
+				},
 			})
 
-			a.renderStatusBar()
+			// TailwindAdmin-style Shell: Categorized Left Sidebar + Main Content
+			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+				a.renderSidebar()
+
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+					a.renderPageHeader()
+
+					ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						ui.Dynamic(func() {
+							switch a.activeSection.Get() {
+							case "overview":
+								a.renderOverviewDemo()
+							case "topology":
+								a.renderTopologyDemo()
+							case "windows":
+								a.renderWindowsDemo()
+							case "controls":
+								a.renderControlsAndTableDemo()
+							case "tree_icons":
+								a.renderTreeAndIconsDemo()
+							case "split":
+								a.renderSplitLayoutDemo()
+							case "theme":
+								a.renderThemeEditorDemo()
+							case "keymap":
+								a.renderKeymapStudioDemo()
+							}
+						})
+					})
+
+					a.renderStatusBar()
+				})
+			})
 		})
 }
 
-func (a *showcaseState) mountCommandPalette() {
-	palette.Mount(a.cmdPalette, func() []palette.Entry {
-		entries := []palette.Entry{
-			{
-				ID: "nav.topology", Title: "View: Topology Studio", Detail: "Interactive DAG & network canvas",
-				Keywords: "topology dag graph canvas zoom", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key1},
-				OnSelect: func() { a.activeSection.Set("topology") },
-			},
-			{
-				ID: "nav.controls", Title: "View: Controls & Sortable Table", Detail: "Buttons, cards, badges, inputs, modals & table",
-				Keywords: "buttons inputs modals table cards badges", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key2},
-				OnSelect: func() { a.activeSection.Set("controls") },
-			},
-			{
-				ID: "nav.tree_icons", Title: "View: Tree Rails & Icon Gallery", Detail: "Dashed rails, breadcrumbs & 70+ SVG icons",
-				Keywords: "tree rails breadcrumb icons svg gallery", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key3},
-				OnSelect: func() { a.activeSection.Set("tree_icons") },
-			},
-			{
-				ID: "nav.split", Title: "View: 4-Directional Split Layout", Detail: "Recursive split panes with zoom & snap collapse",
-				Keywords: "split layout panes zoom collapse", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key4},
-				OnSelect: func() { a.activeSection.Set("split") },
-			},
-			{
-				ID: "nav.theme", Title: "View: 16-Color Theme Editor", Detail: "Clone presets, paint ANSI slots & import JSON/TOML",
-				Keywords: "theme editor ansi json toml palette", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key5},
-				OnSelect: func() { a.activeSection.Set("theme") },
-			},
-			{
-				ID: "nav.keymap", Title: "View: Keybinding Studio", Detail: "Live key-capture recorder & conflict detector",
-				Keywords: "keymap shortcuts bindings studio", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key6},
-				OnSelect: func() { a.activeSection.Set("keymap") },
-			},
-			{
-				ID: "action.modal", Title: "Action: Open Compact Dialog Demo", Detail: "Demonstrates ModalBackdropColor & ApplyCompactDialogPanelStyle",
-				Keywords: "modal dialog popup",
-				OnSelect: func() { a.modalOpen.Set(true) },
-			},
-			{
-				ID: "action.zoom_reset", Title: "Action: Reset UI Zoom (100%)", Detail: "Reset ZoomController back to 100%",
-				Keywords: "zoom scale reset 100",
-				OnSelect: func() {
-					a.zoomCtrl.Reset()
-					a.statusToast.Set("UI Zoom reset to 100%")
-				},
-			},
-		}
-		entries = append(entries, palette.ThemeEntries(a.themeMgr, false)...)
-		return entries
-	}, nil)
+func (a *showcaseState) renderSidebar() {
+	ui.Column().Style(
+		s.Width(218),
+		s.Shrink(0),
+		s.Height(s.Fill),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(0, 1, 0, 0),
+		s.BorderColor(s.Palette.Border),
+		s.Padding(12, 10),
+		s.Gap(10),
+	).Children(func() {
+		// Scrollable categorized menu
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(2), s.Overflow(s.Scroll)).Children(func() {
+			ui.Dynamic(func() {
+				active := a.activeSection.Get()
+				lastCat := ""
+				for _, item := range sidebarNav {
+					sec := item
+					if sec.Category != lastCat {
+						topPad := float32(10)
+						if lastCat == "" {
+							topPad = 2
+						}
+						lastCat = sec.Category
+						ui.Text(sec.Category).Style(
+							s.Padding(topPad, 8, 4, 8),
+							s.FontSize(9.5),
+							s.FontWeight(s.Semibold),
+							s.TextColor(s.Palette.TextMuted),
+						)
+					}
+
+					isActive := active == sec.ID
+					bg := s.Color{}
+					textCol := s.Palette.TextMuted
+					iconCol := s.Palette.TextMuted
+					if isActive {
+						bg = s.Palette.Accent.Alpha(0.14)
+						textCol = s.Palette.Accent
+						iconCol = s.Palette.Accent
+					}
+
+					ui.Row().
+						OnClick(func() { a.activeSection.Set(sec.ID) }).
+						Style(
+							s.Width(s.Fill),
+							s.Height(30),
+							s.Padding(0, 8),
+							s.Radius(6),
+							s.Align(s.Center),
+							s.Justify(s.SpaceBetween),
+							s.Background(bg),
+							s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+							s.Cursor(s.CursorPointer),
+						).
+						Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
+								ui.Icon(sec.Icon).Style(s.Width(13), s.Height(13), s.TextColor(iconCol), s.Shrink(0))
+								ui.Text(sec.Label).Style(
+									s.FontSize(11.5),
+									s.FontWeight(s.Medium),
+									s.TextColor(textCol),
+									s.SingleLine(true),
+								)
+							})
+							if sec.Badge != "" {
+								ui.Text(sec.Badge).Style(
+									s.FontSize(9),
+									s.FontWeight(s.Semibold),
+									s.TextColor(textCol),
+									s.Background(s.Palette.Background),
+									s.Padding(1, 5),
+									s.Radius(4),
+									s.SingleLine(true),
+								)
+							}
+						})
+				}
+			})
+		})
+
+		// Sidebar footer: Theme quick switcher + Command Palette trigger
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Padding(10),
+			s.Radius(8),
+			s.Gap(6),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+			s.Shrink(0),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+				ui.Text("Active Theme").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string { return a.themeMgr.Name.Get() }).Style(
+					s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent), s.NoWrap(true), s.Overflow(s.Clip),
+				)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				components.SecondaryButtonSM("Dark", func() {
+					a.themeMgr.SetByName("Catppuccin Mocha")
+				})
+				components.SecondaryButtonSM("Light", func() {
+					a.themeMgr.SetByName("Catppuccin Latte")
+				})
+				components.PrimaryButtonSM("Ctrl+K", func() {
+					a.cmdPalette.Open()
+				})
+			})
+		})
+	})
 }
 
-func (a *showcaseState) renderTopBar() {
-	tabs := []struct {
-		id    string
-		label string
-		tip   string
-	}{
-		{"topology", "Topology", "Interactive DAG Canvas (Ctrl+1)"},
-		{"controls", "Controls & Table", "Buttons, Inputs, Modals & Table (Ctrl+2)"},
-		{"tree_icons", "Tree & Icons", "Dashed Rails, Breadcrumbs & 70+ Icons (Ctrl+3)"},
-		{"split", "Split Layout", "4-Directional Split Tree (Ctrl+4)"},
-		{"theme", "Theme Editor", "16-Color Editor & Importer (Ctrl+5)"},
-		{"keymap", "Keymap Studio", "Live Shortcut Recorder (Ctrl+6)"},
-	}
-
+func (a *showcaseState) renderPageHeader() {
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Padding(7, 12),
-		s.Gap(8),
+		s.Height(44),
+		s.Shrink(0),
+		s.Padding(0, 16),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(s.Palette.Border),
 	).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
-			ui.Icon(icons.AppBrand).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent), s.Shrink(0))
-			ui.Text("nothing").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.Margin(0, 4, 0, 0))
-			ui.Dynamic(func() {
-				cur := a.activeSection.Get()
-				for _, t := range tabs {
-					tab := t
-					components.ChipButton(tab.label, tab.tip, cur == tab.id, func() {
-						a.activeSection.Set(tab.id)
-					})
-				}
+		ui.Dynamic(func() {
+			sec := a.findSection(a.activeSection.Get())
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(sec.Category).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+				ui.Text("/").Style(s.FontSize(11), s.TextColor(s.Palette.BorderStrong))
+				ui.Text(sec.Label).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 			})
 		})
 
-		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
-			components.GhostIconTextPillButton(icons.Search, "Ctrl+K", "Open Command Palette (400+ themes & actions)", false, func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+			components.GhostIconTextPillButton(icons.Search, "Search components & themes (Ctrl+K)", "Open Command Palette", false, func() {
 				a.cmdPalette.Open()
 			})
-			components.GhostPillButton("-", "Zoom Out UI", false, func() {
-				pct := a.zoomCtrl.Step(-1)
-				a.statusToast.Set(fmt.Sprintf("UI Zoom: %d%% (%s)", pct, components.FormatZoomMultiplier(pct)))
-			})
-			ui.Dynamic(func() {
-				pct := a.zoomCtrl.Percent.Get()
-				components.GhostPillButton(fmt.Sprintf("%d%%", pct), "Reset UI Zoom to 100%", pct != 100, func() {
-					a.zoomCtrl.Reset()
-					a.statusToast.Set("UI Zoom reset to 100%")
-				})
-			})
-			components.GhostPillButton("+", "Zoom In UI", false, func() {
-				pct := a.zoomCtrl.Step(1)
-				a.statusToast.Set(fmt.Sprintf("UI Zoom: %d%% (%s)", pct, components.FormatZoomMultiplier(pct)))
-			})
+			components.SecondaryButtonSM("-", func() { a.zoomCtrl.Step(-1) })
+			ui.Text(func() string {
+				return fmt.Sprintf("%d%%", a.zoomCtrl.Percent.Get())
+			}).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+			components.SecondaryButtonSM("+", func() { a.zoomCtrl.Step(1) })
+			components.SecondaryButtonSM("Modal", func() { a.modalOpen.Set(true) })
 		})
+	})
+}
+
+func (a *showcaseState) mountCommandPalette() {
+	palette.Mount(a.cmdPalette, func() []palette.Entry {
+		entries := make([]palette.Entry, 0, len(sidebarNav)+2)
+		for i, item := range sidebarNav {
+			sec := item
+			entries = append(entries, palette.Entry{
+				ID: "nav." + sec.ID, Title: sec.Category + ": " + sec.Label,
+				Keywords: sec.ID + " " + sec.Label + " " + sec.Category,
+				Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key(int(ui.Key1) + i)},
+				OnSelect: func() { a.activeSection.Set(sec.ID) },
+			})
+		}
+		entries = append(entries, palette.Entry{
+			ID: "action.modal", Title: "Action: Open Compact Modal Dialog",
+			Keywords: "modal dialog overlay backdrop",
+			OnSelect: func() { a.modalOpen.Set(true) },
+		})
+		entries = append(entries, palette.ThemeEntries(a.themeMgr, false)...)
+		return entries
+	}, func(id string) {
+		a.statusToast.Set("Executed command: " + id)
 	})
 }
 
 func (a *showcaseState) renderStatusBar() {
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(28),
+		s.Height(24),
+		s.Shrink(0),
 		s.Padding(0, 12),
-		s.Gap(8),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1, 0, 0, 0),
 		s.BorderColor(s.Palette.Border),
 	).Children(func() {
-		ui.Dynamic(func() {
-			ui.Text(a.statusToast.Get()).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-		})
-		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-			ui.Text("Quick Theme:").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-			ui.Dynamic(func() {
-				cur := a.themeMgr.Name.Get()
-				for _, name := range []string{"Catppuccin Mocha", "Tokyo Night", "Dracula", "Nord", "Catppuccin Latte"} {
-					n := name
-					components.GhostPillButton(n, "Switch theme to "+n, cur == n, func() {
-						a.themeMgr.SetByName(n)
-						a.statusToast.Set("Theme switched to " + n)
-					})
-				}
-			})
-		})
+		ui.Text(func() string { return a.statusToast.Get() }).
+			Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		ui.Text(func() string {
+			return fmt.Sprintf("Theme: %s · Zoom: %d%% · Ctrl+K Palette", a.themeMgr.Name.Get(), a.zoomCtrl.Percent.Get())
+		}).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	})
 }
 
 func (a *showcaseState) renderDemoModal() {
-	ui.DialogBase(a.modalOpen, func(backdrop, panel ui.Element) {
-		backdrop.Style(
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Padding(16),
-			s.Background(components.ModalBackdropColor()),
-		)
-		panel.Role(ui.RoleDialog)
-		components.ApplyCompactDialogPanelStyle(panel, 440)
-
-		ui.Column().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
-			components.SectionHeader(icons.Info, "Compact Modal Dialog", "Styled via ModalBackdropColor + ApplyCompactDialogPanelStyle", func() {
-				components.GhostIconButton(icons.Close, "Close", false, func() {
-					a.modalOpen.Set(false)
+	ui.Show(func() bool { return a.modalOpen.Get() }, func() {
+		ui.Box().
+			OnClick(func() { a.modalOpen.Set(false) }).
+			Style(
+				s.Position(s.Absolute),
+				s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+				s.Background(components.ModalBackdropColor()),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+			).
+			Children(func() {
+				panel := ui.Column().Style(s.Gap(12))
+				components.ApplyCompactDialogPanelStyle(panel, 460)
+				panel.Children(func() {
+					components.SectionHeader(
+						icons.Shield,
+						"Compact Modal Dialog",
+						"Centered dialog with theme-adaptive backdrop and crisp 1px border",
+						func() {
+							components.GhostIconButton(icons.Close, "Close modal", false, func() {
+								a.modalOpen.Set(false)
+							})
+						},
+					)
+					ui.Text("Built with components.ModalBackdropColor() and components.ApplyCompactDialogPanelStyle(). Automatically adapts to dark and light themes.").
+						Style(s.FontSize(11.5), s.TextColor(s.Palette.Text), s.Width(s.Fill))
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+						components.SecondaryButton("Cancel", func() { a.modalOpen.Set(false) })
+						components.PrimaryButton("Confirm", func() {
+							a.modalOpen.Set(false)
+							a.statusToast.Set("Modal dialog confirmed")
+						})
+					})
 				})
 			})
-			ui.Text("All modal surfaces, borders, shadows, and 28px footer CTAs automatically adapt to both dark and light OKLab-derived themes.").
-				Style(s.FontSize(11.5), s.TextColor(s.Palette.Text))
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-				components.SecondaryButton("Cancel", func() {
-					a.modalOpen.Set(false)
-				})
-				components.PrimaryButton("Confirm", func() {
-					a.modalOpen.Set(false)
-					a.statusToast.Set("Compact dialog confirmed")
-				})
-			})
-		})
 	})
 }

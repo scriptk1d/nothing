@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
+package main
+
+import (
+	"fmt"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/scriptk1d/nothing/components"
+	"github.com/scriptk1d/nothing/icons"
+	"github.com/scriptk1d/nothing/theme"
+	"github.com/scriptk1d/nothing/window"
+)
+
+func (a *showcaseState) renderOverviewDemo() {
+	allThemes := theme.List()
+	allIcons := icons.All()
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Padding(18),
+		s.Gap(16),
+		s.Overflow(s.Scroll),
+	).Children(func() {
+		// Row 1: 4 TailwindAdmin-style KPI Summary Cards
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			renderKPICard("Packages", "9", "Pure-Go CGO_ENABLED=0", icons.Container, s.Hex("#3b82f6"), func() {
+				a.activeSection.Set("controls")
+			})
+			renderKPICard("Built-In Themes", fmt.Sprintf("%d", len(allThemes)), "OKLab dark & light", icons.Star, s.Hex("#a78bfa"), func() {
+				a.activeSection.Set("theme")
+			})
+			renderKPICard("Vector Icons", fmt.Sprintf("%d", len(allIcons)), "16x16 pure-path SVG", icons.Bolt, s.Hex("#22d3ee"), func() {
+				a.activeSection.Set("tree_icons")
+			})
+			renderKPICard("Topology Nodes", "5 NICs · 9 Flows", "4-level collapsible tree", icons.Globe, s.Hex("#34d399"), func() {
+				a.activeSection.Set("topology")
+			})
+		})
+
+		// Row 2: Component Catalog Cards (2 columns)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start)).Children(func() {
+			// Left: Quick Launch Component Directory
+			ui.Column().Style(s.Grow(3), s.Basis(0), s.MinWidth(0), s.Gap(12)).Children(func() {
+				components.Card(func() {
+					components.SectionHeader(
+						icons.Display,
+						"Component Directory",
+						"Jump directly to any interactive gallery section",
+						func() {
+							components.PrimaryButtonSM("Open Topology", func() {
+								a.activeSection.Set("topology")
+							})
+						},
+					)
+
+					catalogRow := func(icon *ui.SVG, name, pkg, desc, section, badge string, tone components.BadgeTone) {
+						ui.Row().
+							OnClick(func() { a.activeSection.Set(section) }).
+							Style(
+								s.Width(s.Fill),
+								s.Padding(9, 10),
+								s.Radius(6),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.Gap(10),
+								s.Background(s.Palette.Background),
+								s.BorderWidth(1),
+								s.BorderColor(s.Palette.Border),
+								s.Hover(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.SurfaceHover)),
+								s.Cursor(s.CursorPointer),
+							).
+							Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(10), s.MinWidth(0)).Children(func() {
+									ui.Box().Style(
+										s.Width(28), s.Height(28), s.Radius(6),
+										s.Background(s.Palette.Accent.Alpha(0.14)),
+										s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+									).Children(func() {
+										ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent))
+									})
+									ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
+										ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+											ui.Text(name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+											ui.Text(pkg).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+										})
+										ui.Text(desc).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.Overflow(s.Clip))
+									})
+								})
+								components.StatusBadge(badge, tone)
+							})
+					}
+
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						catalogRow(icons.Globe, "Topology", "nothing/topology", "4-level collapsible tree, Bezier edges, protocol pills, floating HUDs & Inspector", "topology", "Canvas", components.ToneSuccess)
+						catalogRow(icons.Display, "Windows & Tabs", "nothing/window", "Frameless GPU titlebar, z-ordered draggable/resizable floating sub-windows & pinned tabs", "windows", "Chrome", components.ToneAccent)
+						catalogRow(icons.Edit, "Controls & Table", "nothing/components", "3-tier buttons, chips, badges, modals, ISO 9241-115 inputs & sortable table", "controls", "UI Kit", components.ToneNeutral)
+						catalogRow(icons.SplitH, "Split Panes", "nothing/layout", "4-directional recursive split-pane tree with zoom & edge snap-collapse", "split", "Layout", components.ToneWarning)
+						catalogRow(icons.Star, "Theme Studio", "nothing/theme", "OKLab palette derivation across 617 themes plus 16-color ANSI editor", "theme", "OKLab", components.ToneAccent)
+						catalogRow(icons.Command, "Keymap & Palette", "nothing/keymap", "Live shortcut chord recorder, conflict detector & Ctrl+K Command Palette", "keymap", "Input", components.ToneNeutral)
+					})
+				})
+			})
+
+			// Right: Live Theme Preview & Architecture Highlights
+			ui.Column().Style(s.Grow(2), s.Basis(0), s.MinWidth(0), s.Gap(12)).Children(func() {
+				components.Card(func() {
+					components.SectionHeader(
+						icons.Star,
+						"Instant Theme Preview",
+						"Switch themes live across every widget",
+						nil,
+					)
+					ui.Dynamic(func() {
+						cur := a.themeMgr.Name.Get()
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
+							for _, name := range theme.Featured() {
+								n := name
+								components.ChipButton(n, "Apply "+n, cur == n, func() {
+									a.themeMgr.SetByName(n)
+									a.statusToast.Set("Switched theme to " + n)
+								})
+							}
+						})
+					})
+				})
+
+				components.Card(func() {
+					components.SectionHeader(
+						icons.Shield,
+						"Design Guarantees",
+						"Production constraints enforced by CI",
+						nil,
+					)
+					bullet := func(title, detail string, col s.Color) {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col), s.Shrink(0))
+							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
+								ui.Text(title).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+								ui.Text(detail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+							})
+						})
+					}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						bullet("100% Pure Go (CGO_ENABLED=0)", "Zero C toolchains on Linux, macOS, and Windows", s.Hex("#34d399"))
+						bullet("Zero Domain Coupling", "Single dependency: github.com/egoist/mygo", s.Hex("#3b82f6"))
+						bullet("OKLab Contrast Engine", "Automatic dark & light surface derivation", s.Hex("#a78bfa"))
+						bullet("Dual SPDX Licensed", "MIT AND LicenseRef-MITNC-1.0 across all packages", s.Hex("#fbbf24"))
+					})
+				})
+			})
+		})
+	})
+}
+
+func renderKPICard(label, value, sub string, icon *ui.SVG, accent s.Color, onClick func()) {
+	ui.Column().
+		OnClick(onClick).
+		Style(
+			s.Grow(1),
+			s.Basis(0),
+			s.MinWidth(0),
+			s.Padding(14),
+			s.Gap(6),
+			s.Radius(8),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+			s.Hover(s.BorderColor(accent.Alpha(0.75))),
+			s.Cursor(s.CursorPointer),
+		).
+		Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+				ui.Box().Style(
+					s.Width(26), s.Height(26), s.Radius(6),
+					s.Background(accent.Alpha(0.15)),
+					s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					ui.Icon(icon).Style(s.Width(13), s.Height(13), s.TextColor(accent))
+				})
+			})
+			ui.Text(value).Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.SingleLine(true))
+			ui.Text(sub).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		})
+}
+
+func (a *showcaseState) renderWindowsDemo() {
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Padding(16),
+		s.Gap(12),
+		s.Overflow(s.Clip),
+	).Children(func() {
+		// Top controls bar for spawning floating sub-windows & opening modal
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				components.PrimaryButtonSM("Open Metrics Window", func() {
+					a.winMgr.Open(window.SubWindowSpec{
+						ID: "metrics", Title: "Cluster Metrics", Badge: "LIVE", Icon: icons.Cpu,
+						X: 28, Y: 22, Width: 360, Height: 220,
+					})
+				})
+				components.SecondaryButtonSM("Open Inspector Window", func() {
+					a.winMgr.Open(window.SubWindowSpec{
+						ID: "inspector", Title: "Route Inspector", Badge: "FLOAT", Icon: icons.Globe,
+						X: 416, Y: 44, Width: 370, Height: 230,
+					})
+				})
+				components.SecondaryButtonSM("Open Log Tail", func() {
+					a.winMgr.Open(window.SubWindowSpec{
+						ID: "logs", Title: "Audit Stream", Badge: "TAIL", Icon: icons.Terminal,
+						X: 160, Y: 140, Width: 390, Height: 200,
+					})
+				})
+				components.SecondaryButtonSM("Compact Modal", func() {
+					a.modalOpen.Set(true)
+				})
+			})
+			ui.Dynamic(func() {
+				cnt := len(a.winMgr.Windows.Get())
+				components.StatusBadge(fmt.Sprintf("%d Floating Windows", cnt), components.ToneAccent)
+			})
+		})
+
+		// Interactive Desktop Window Preview Frame (TitleBar + TabStrip + Floating Sub-Windows Layer)
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Grow(1),
+			s.MinHeight(0),
+			s.Radius(8),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.BorderStrong),
+			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.28)}),
+			s.Overflow(s.Clip),
+		).Children(func() {
+			// Embedded Frameless TitleBar preview
+			window.RenderTitleBar(window.TitleBarConfig{
+				BrandIcon:     icons.Terminal,
+				BrandTitle:    "workbench",
+				VersionBadge:  "v0.2",
+				ShowWinChrome: true,
+				CenterTitle: func() string {
+					return "Embedded Frameless TitleBar & Window Chrome"
+				},
+				Menus: []window.MenuSpec{
+					{Label: "File", Populate: func(m *ui.Menu) {
+						m.Item("New Floating Window").OnClick(func() {
+							a.winMgr.Open(window.SubWindowSpec{ID: "logs", Title: "Audit Stream", Badge: "TAIL", Icon: icons.Terminal})
+						})
+					}},
+					{Label: "View", Populate: func(m *ui.Menu) {
+						m.Item("Open Compact Modal").OnClick(func() { a.modalOpen.Set(true) })
+					}},
+				},
+				Controls: window.WindowControlsConfig{
+					Maximized: a.previewWinMax,
+					OnMinimize: func() {
+						a.statusToast.Set("Preview window: Minimize clicked")
+					},
+					OnClose: func() {
+						a.statusToast.Set("Preview window: Close clicked")
+					},
+				},
+			})
+
+			// Embedded Ergonomic TabStrip preview
+			ui.Dynamic(func() {
+				tabs := a.demoTabs.Get()
+				activeTab := a.demoActiveTab.Get()
+				window.RenderTabStrip(window.TabStripConfig{
+					Tabs:     tabs,
+					ActiveID: activeTab,
+					OnSelect: func(id string) {
+						a.demoActiveTab.Set(id)
+					},
+					OnTogglePin: func(id string) {
+						cur := a.demoTabs.Peek()
+						next := make([]window.TabItem, len(cur))
+						copy(next, cur)
+						for i := range next {
+							if next[i].ID == id {
+								next[i].Pinned = !next[i].Pinned
+							}
+						}
+						a.demoTabs.Set(next)
+					},
+					OnSetColor: func(id, hex string) {
+						cur := a.demoTabs.Peek()
+						next := make([]window.TabItem, len(cur))
+						copy(next, cur)
+						for i := range next {
+							if next[i].ID == id {
+								next[i].BadgeHex = hex
+							}
+						}
+						a.demoTabs.Set(next)
+					},
+					OnClose: func(id string) {
+						cur := a.demoTabs.Peek()
+						next := make([]window.TabItem, 0, len(cur))
+						for _, t := range cur {
+							if t.ID != id {
+								next = append(next, t)
+							}
+						}
+						a.demoTabs.Set(next)
+					},
+					OnNewTab: func() {
+						cur := a.demoTabs.Peek()
+						id := fmt.Sprintf("tab-%d", len(cur)+1)
+						next := append(append([]window.TabItem{}, cur...), window.TabItem{
+							ID: id, Title: fmt.Sprintf("node-%02d", len(cur)+1), BadgeHex: "#3b82f6", Icon: icons.Server,
+						})
+						a.demoTabs.Set(next)
+						a.demoActiveTab.Set(id)
+					},
+				})
+			})
+
+			// Floating Sub-Windows Desktop Area
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Grow(1),
+				s.MinHeight(0),
+				s.Position(s.Relative),
+				s.Overflow(s.Clip),
+				s.Background(s.Palette.Background),
+			).Children(func() {
+				// Subtle background hint when all windows are closed
+				ui.Dynamic(func() {
+					if len(a.winMgr.Windows.Get()) == 0 {
+						components.RenderEmptyState(
+							icons.Display,
+							"No Floating Sub-Windows Open",
+							"Use the toolbar buttons above to spawn draggable, resizable, shadeable sub-windows.",
+							nil,
+						)
+					}
+				})
+
+				// Z-Ordered Floating Sub-Windows Layer
+				window.RenderLayer(a.winMgr, func(sw *window.SubWindow) {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+						switch sw.ID {
+						case "metrics":
+							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("CPU Utilization").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								ui.Text("24.8%").Style(s.Font("monospace"), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#34d399")))
+							})
+							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("Memory RSS").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								ui.Text("3.4 / 16.0 GB").Style(s.Font("monospace"), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+							})
+							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("Network Throughput").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								ui.Text("RX 118 MB/s · TX 94 MB/s").Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Hex("#22d3ee")))
+							})
+							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+							ui.Text("Drag titlebar to move, double-click to maximize, click ^ to shade, or drag bottom-right grip to resize.").
+								Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.LineHeight(1.4))
+						case "inspector":
+							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("Primary Gateway").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								components.StatusBadge("REACHABLE", components.ToneSuccess)
+							})
+							ui.Box().Style(
+								s.Width(s.Fill), s.Padding(8, 10), s.Radius(6),
+								s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							).Children(func() {
+								ui.Text("default via 203.0.113.1 dev eth0 metric 100").Style(
+									s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Accent),
+								)
+							})
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+								components.SecondaryButtonSM("Shade", func() { a.winMgr.ToggleShade(sw.ID) })
+								components.PrimaryButtonSM("Open Topology", func() { a.activeSection.Set("topology") })
+							})
+						default:
+							ui.Box().Style(
+								s.Width(s.Fill), s.Grow(1), s.Padding(8, 10), s.Radius(6),
+								s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							).Children(func() {
+								ui.Column().Style(s.Gap(4)).Children(func() {
+									ui.Text("[19:42:01] eth0  link UP 10Gbps full-duplex").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#34d399")))
+									ui.Text("[19:42:04] wg0   handshake ok peer=10.88.0.9").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#a78bfa")))
+									ui.Text("[19:42:08] nginx listening 0.0.0.0:443 (TLS)").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#fbbf24")))
+								})
+							})
+						}
+					})
+				})
+			})
+		})
+	})
+}

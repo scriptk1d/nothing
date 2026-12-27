@@ -1,80 +1,65 @@
-# AGENTS.md
+# AGENTS.md — Engineering Guide for `github.com/scriptk1d/nothing`
 
-Operational guide for AI coding agents working on or integrating `github.com/scriptk1d/nothing`.
+This file is the authoritative engineering contract for AI coding agents and human contributors working on **`nothing`**.
 
-## 1. Mission & Technical Constraints
+---
 
-- **100% Pure Go (`CGO_ENABLED=0`)**: Never introduce CGo dependencies, C headers, or native shared-library bindings. Every package must build and pass tests under `CGO_ENABLED=0`.
-- **Minimal Dependency Footprint**: `github.com/egoist/mygo` is the sole direct third-party dependency. Do not add external UI, graph, or state libraries without explicit approval.
-- **Zero Application Coupling**: Packages in `nothing` must remain domain-agnostic. Never import `myterm` internals or hardcode SSH/WireGuard/vault domain types into `theme`, `components`, `icons`, `tree`, `layout`, `keymap`, `palette`, or `topology`.
-- **Dual SPDX License & Repo Hygiene**:
-  - Every authored `.go` file MUST begin with:
-    ```go
-    // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
-    // Copyright (c) 2026 scriptk1d
-    ```
-  - Keep code comments, `README.md`, `AGENTS.md`, and `.github/` workflows strictly in English with **0 CJK characters and 0 emoji**.
+## 1. Repository Identity & Core Invariants
 
-## 2. Repository Map & Package Boundaries
+- **Module**: `github.com/scriptk1d/nothing`
+- **Build constraint**: **100% pure Go (`CGO_ENABLED=0`)** across Linux, macOS, and Windows. Never introduce CGo dependencies or OS-specific syscalls unless cleanly isolated behind build-tagged files with pure-Go fallbacks.
+- **Dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific packages (`myterm`, SSH, terminal, database, or product domain logic).
+- **License headers**: Every authored `.go` file (excluding generated `theme/builtin_themes.go`, which retains upstream MIT) MUST begin with:
+  ```go
+  // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+  // Copyright (c) 2026 scriptk1d
+  ```
+- **Language hygiene**: All source code, comments, tests, `README.md`, `AGENTS.md`, and `.github/` YAML files MUST be written in clean English with **0 CJK characters and 0 emoji** (enforced by CI).
 
-| Path | Responsibility | Allowed Internal Imports |
-| --- | --- | --- |
-| `nothing.go` | High-level facade (`BindThemeAndZoom`, constructors) | `theme`, `components`, `layout`, `topology`, `keymap`, `palette` |
-| `icons/` | 16x16 pure-path vector SVG registry (`All()` tested) | None |
-| `theme/` | `PaletteTheme`, 400+ built-in schemes, Ghostty/JSON/TOML parsers, OKLab `DeriveUITheme`, reactive `Manager`, 16-color `RenderEditor` | None |
-| `tree/` | Value-comparable `RailMeta`, `ComputeRails`, `PaintDashedRails`, `DoubleClickTracker`, `RenderBreadcrumbBar` | `icons` |
-| `layout/` | Recursive 4-directional `SplitTree` (`ui.SplitPercent` / `ui.SplitVerticalPercent`) | None |
-| `components/` | Standardized buttons, cards, badges, modals, ISO 9241-115 inputs, table headers, `ZoomController` | `icons` |
-| `keymap/` | Shortcut parser, canonicalizer, conflict detector, reactive `Registry`, live-recording `RenderStudio` | `components` |
-| `palette/` | Reusable Command Palette `Controller`, `Mount`, and `ThemeEntries` switcher | `theme` |
-| `topology/` | Layered DAG layout, scope/search filtering, infinite pan/zoom canvas, Bezier routing, Inspector | `components`, `icons` |
-| `examples/showcase/` | Runnable desktop demo exercising every package | All packages |
+---
 
-Maintain strict acyclic imports. Never introduce a cycle between `components`, `topology`, `tree`, `layout`, `keymap`, `palette`, or `theme`.
+## 2. Package Architecture
 
-## 3. MyGo Reactive & Styling Rules
+| Package | Responsibility | Key Files |
+| :--- | :--- | :--- |
+| `/` (`nothing`) | Root facade constructors & `BindThemeAndZoom` | `nothing.go`, `nothing_test.go` |
+| `topology/` | 4-level collapsible Network Topology (`Host -> NIC -> Hop/Listener -> Peer`), Bezier edges, protocol pills, floating HUDs & Inspector | `model.go`, `layout.go`, `state.go`, `render.go`, `topology_test.go` |
+| `window/` | Frameless GPU title/menu bar, OS window chrome controls, z-ordered draggable/resizable/shadeable floating sub-windows & pinnable/color-tagged tab strip | `titlebar.go`, `floating.go`, `tabs.go`, `window_test.go` |
+| `theme/` | OKLab palette derivation, 617 built-in schemes, Ghostty/JSON/TOML parsers, reactive `Manager`, 16-color `RenderEditor` | `manager.go`, `oklab.go`, `parse.go`, `editor.go`, `builtin_themes.go` |
+| `components/` | 3-tier buttons, cards, badges, modals, ISO 9241-115 inputs, sortable table headers, zoom controller | `buttons.go`, `surface.go`, `modals.go`, `inputs.go`, `table.go`, `zoom.go` |
+| `icons/` | 78 pure-path 16x16 vector SVG icons (`All()` validation) | `icons.go`, `icons_test.go` |
+| `tree/` | GPU dashed parent-child rails, double-click tracker, drill-down breadcrumbs | `tree.go`, `tree_test.go` |
+| `layout/` | 4-directional recursive `SplitTree` with `ToggleZoom` and edge snap-collapse | `split.go`, `split_test.go` |
+| `keymap/` | Chord parsing, canonicalization, conflict detection, reactive `Registry`, live-recording `RenderStudio` | `keymap.go`, `studio.go`, `keymap_test.go` |
+| `palette/` | Command Palette `Controller`, `Mount`, `ThemeEntries` | `palette.go`, `palette_test.go` |
+| `examples/showcase/` | TailwindAdmin-style categorized component gallery & headless screenshot renderer (`-screenshots <dir>`) | `main.go`, `demos_chrome.go`, `demos_controls.go`, `demos_studios.go`, `screenshots.go` |
 
-1. **Context access**: Retrieve the active window context inside a `ui.View` via `ui.Current()` (not `ui.UseContext`).
-2. **Signal reads**:
-   - Use `.Get()` inside `ui.Dynamic` and `ui.Effect` to establish reactive dependencies.
-   - Use `.Peek()` inside event callbacks (`OnClick`, `OnPointer`, `OnKey`, `OnScroll`, `OnSubmit`) to read state without subscribing.
-3. **Non-comparable signal types**: MyGo's `ui.NewSignal[T]` requires `T comparable`. For maps or slices (e.g., `map[string]Point`, `map[string]string`), always use `ui.NewSignalFunc(initial, nil)`.
-4. **Borders & scrolling**:
-   - Use `s.BorderWidth(top, right, bottom, left)` + `s.BorderColor(...)` (not `s.BorderBottom`).
-   - Use `s.Overflow(s.Scroll)` for vertical scrolling and `s.Overflow(s.ScrollBoth)` for 2D scrolling (not `s.ScrollY`).
-5. **Split panes**: Horizontal splits use `ui.SplitPercent(...)` and vertical splits use `ui.SplitVerticalPercent(...)` with `.Limits(ui.SplitLimits{FirstMin: 0, SecondMin: 0}).Reset(50)`.
-6. **Command Palette**: Built on `github.com/egoist/mygo/ui/command` (`command.NewState()`, `command.Palette(state, memoItems, onChoose)`). Always wrap dynamic item builders in `ui.NewMemoFunc(..., nil)`.
+---
 
-## 4. Design System & UX Invariants
+## 3. MyGo Reactive & Rendering Rules
 
-- **Control height hierarchy**:
-  - Modal footer CTA buttons: `28px` (`PrimaryButton`, `SecondaryButton`, `DangerButton`)
-  - Toolbar controls & chips: `24px` (`PrimaryButtonSM`, `SecondaryButtonSM`, `DangerButtonSM`, `ChipButton`, `GhostIconButton`)
-  - Compact status pills: `21px` (`GhostPillButton`, `GhostIconTextPillButton`)
-- **Theme spacing calibration**: Keep `out.Spacing = 3.5` in `theme.DeriveUITheme`. MyGo scales overlay and dropdown dimensions by `Spacing / 4.0`; lowering it further clips popups.
-- **Zero hardcoded neutral colors**: Use `s.Palette.Background`, `s.Palette.Surface`, `s.Palette.SurfaceHover`, `s.Palette.Border`, `s.Palette.BorderStrong`, `s.Palette.Text`, `s.Palette.TextMuted`, and `s.Palette.Accent` so dark and light themes stay WCAG-readable.
-- **Progressive disclosure (ISO 9241-115:2024)**: Prefer `components.InfoHelpPopover` over permanent multi-line instructional paragraphs inside toolbars or forms.
-- **Unified Main View pattern**: Expose complex multi-scope views (such as topology studios) through a single workspace entry point with in-view scope pills rather than duplicating badges across every list row.
+1. **Non-comparable signals**: Use `ui.NewSignalFunc(initial, nil)` for maps and slices (`map[string]bool`, `[]*SubWindow`, `[]TabItem`); `ui.NewSignal` requires `comparable`.
+2. **Repainting custom `Draw` canvases**: Signals read inside `Element.Draw` are not auto-tracked. Always pair `Draw` with a `ui.Effect` that reads the relevant camera/selection signals and calls `el.Repaint()`.
+3. **Avoid `_windows.go` filenames** for cross-platform Go files: Go treats `*_windows.go` as a `GOOS=windows` build constraint.
+4. **No hardcoded dark-only colors**: Use `s.Palette.*` tokens (`Background`, `Surface`, `SurfaceHover`, `Border`, `BorderStrong`, `Text`, `TextMuted`, `Accent`) for all structural UI chrome so OKLab dark and light themes render with crisp contrast.
+5. **Headless visual verification**: Always regenerate and visually inspect screenshots via:
+   ```bash
+   CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
+   ```
 
-## 5. Topology Canvas Invariants
+---
 
-When modifying `topology/`:
-- Preserve cursor-anchored zoom math in `State.ZoomAt`: the graph coordinate `(anchorX - panX) / scale` under the cursor must remain invariant before and after zoom.
-- Preserve distributed fan-out/fan-in port slots (`outSlots` / `inSlots`) so multiple edges entering or leaving a node do not stack on top of each other.
-- Preserve same-column bypass routing: if an intermediate node sits vertically between `FromID` and `ToID` in the same column, route cleanly along the right gutter instead of cutting through the intermediate card body.
-- Clicking empty canvas must deselect the active node (closing the Inspector) without triggering when the user actually dragged to pan (`!panMoved`).
+## 4. Mandatory Verification Gate Before Committing
 
-## 6. Verification Checklist (Run Before Every Commit)
-
-Run all checks with `CGO_ENABLED=0`:
+Run all checks locally before pushing:
 
 ```bash
+gofmt -w .
+test -z "$(gofmt -l .)"
 CGO_ENABLED=0 go vet ./...
 CGO_ENABLED=0 go build ./...
-CGO_ENABLED=0 go test -v ./...
+CGO_ENABLED=0 go test -count=1 ./...
+CGO_ENABLED=0 go run ./examples/showcase -screenshots /tmp/nothing-screenshots
 ```
 
-When changing visual layout, rendering geometry, or pointer/scroll interactions:
-1. Launch `CGO_ENABLED=0 go run ./examples/showcase` on a real display (or virtual framebuffer), exercise the changed interactions end-to-end, and visually inspect rendered screenshots rather than relying solely on unit tests.
-2. Verify both a dark theme (`Catppuccin Mocha`) and a light theme (`Catppuccin Latte`) for contrast, alignment, and zero text truncation.
-3. Add or update unit tests in the corresponding `*_test.go` file for any new logic or bug fix.
+Confirm zero CJK characters and zero emoji across all tracked `.go`, `.md`, and `.yml` files, and verify SPDX headers on all authored `.go` files.

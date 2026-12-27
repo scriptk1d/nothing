@@ -18,19 +18,28 @@ import (
 )
 
 func (a *showcaseState) renderTopologyDemo() {
-	cfg := topology.DefaultConfig("Unified Network Topology")
-	cfg.RootNodeID = "local"
-	cfg.ColumnTitles = []string{"Local Host", "Mesh & Relays", "Bastions & Hops", "Targets"}
-	cfg.Scopes = []topology.ScopeOption{
-		{Key: "all", Label: "All"},
-		{Key: "mesh", Label: "Mesh"},
-		{Key: "bastion", Label: "Bastion"},
-		{Key: "relay", Label: "Relay"},
+	cfg := topology.DefaultConfig()
+	cfg.StatusText = "Live · 5s"
+	cfg.StatusColor = s.Hex("#34d399")
+	cfg.OnRefresh = func() {
+		snap := topology.BuildSampleSnapshot()
+		a.topoState.SetSnapshot(&snap, false)
+		a.statusToast.Set("Refreshed remote host topology snapshot for " + snap.Hostname)
 	}
-	cfg.OnNodeClick = func(node topology.Node) {
-		a.statusToast.Set("Triggered node action for " + node.Title + " (" + node.Address + ")")
+	cfg.OnCopy = func(text string) {
+		a.statusToast.Set("Copied to clipboard: " + text)
 	}
-	topology.Render(a.topoGraph, a.topoState, cfg)
+	cfg.RenderInspectorFooter = func(n *topology.TreeNode) {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			components.PrimaryButtonSM("Inspect Flows", func() {
+				a.statusToast.Set("Inspecting live flows on " + n.Title)
+			})
+			components.SecondaryButtonSM("Reset Pos", func() {
+				a.topoState.ResetNodeOffset(n.ID)
+			})
+		})
+	}
+	topology.Render(a.topoState, cfg)
 }
 
 func (a *showcaseState) renderSplitLayoutDemo() {
@@ -183,26 +192,4 @@ func (a *showcaseState) renderKeymapStudioDemo() {
 			keymap.RenderStudio(a.keys, keymap.StudioOptions{ListHeight: 340})
 		})
 	})
-}
-
-func buildDemoGraph() topology.Graph {
-	return topology.Graph{
-		Nodes: []topology.Node{
-			{ID: "local", Column: 0, Domain: "core", Title: "Workstation", Address: "127.0.0.1", Badge: "HOST", Status: topology.StatusOnline, LatencyText: "0 ms"},
-			{ID: "wg-sg", Column: 1, Domain: "mesh", Title: "WireGuard SG", Address: "10.8.0.1/24", Badge: "WG", ScopeLabel: "Mesh", Status: topology.StatusOnline, LatencyText: "12 ms"},
-			{ID: "relay-eu", Column: 1, Domain: "relay", Title: "Edge Relay EU", Address: "relay.example.net:443", Badge: "QUIC", ScopeLabel: "Relay", Status: topology.StatusOnline, LatencyText: "48 ms"},
-			{ID: "bastion-1", Column: 2, Domain: "bastion", Title: "SSH Bastion", Address: "203.0.113.10:22", Badge: "JUMP", ScopeLabel: "Bastion", Status: topology.StatusOnline, LatencyText: "19 ms"},
-			{ID: "db-prod", Column: 3, Domain: "mesh", Title: "Postgres Prod", Address: "10.8.0.20:5432", Badge: "PG17", ScopeLabel: "Mesh", Status: topology.StatusOnline, LatencyText: "14 ms", Metadata: map[string]string{"Region": "ap-southeast-1", "Role": "Primary"}},
-			{ID: "k8s-api", Column: 3, Domain: "bastion", Title: "K8s Control Plane", Address: "10.20.0.5:6443", Badge: "K8S", ScopeLabel: "Bastion", Status: topology.StatusIdle, LatencyText: "26 ms"},
-			{ID: "desk-lab", Column: 3, Domain: "relay", Title: "Lab Workstation", Address: "192.168.50.12", Badge: "DESK", ScopeLabel: "Relay", Status: topology.StatusSaved},
-		},
-		Edges: []topology.Edge{
-			{ID: "e1", FromID: "local", ToID: "wg-sg", Label: "WireGuard", Active: true, Domain: "mesh"},
-			{ID: "e2", FromID: "local", ToID: "relay-eu", Label: "QUIC Relay", Active: true, Domain: "relay"},
-			{ID: "e3", FromID: "local", ToID: "bastion-1", Label: "SSH Jump", Active: true, Domain: "bastion"},
-			{ID: "e4", FromID: "wg-sg", ToID: "db-prod", Label: "TCP/5432", Active: true, Domain: "mesh"},
-			{ID: "e5", FromID: "bastion-1", ToID: "k8s-api", Label: "Port Forward", Active: true, Domain: "bastion"},
-			{ID: "e6", FromID: "relay-eu", ToID: "desk-lab", Label: "P2P", Active: false, Domain: "relay"},
-		},
-	}
 }

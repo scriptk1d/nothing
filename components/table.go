@@ -45,7 +45,7 @@ func SortableHeaderCell(label, colID, activeCol string, desc bool, width float32
 		just = s.End
 	}
 	btn := ui.ButtonBase().
-		Label("Sort by " + label).
+		Label("Sort by "+label).
 		Tooltip(label).
 		Style(
 			s.Height(24),
@@ -68,7 +68,7 @@ func SortableHeaderCell(label, colID, activeCol string, desc bool, width float32
 		btn.OnClick(onClick)
 	}
 	return btn.Children(func() {
-		ui.Text(label + FormatSortArrow(activeCol, colID, desc)).Style(
+		ui.Text(label+FormatSortArrow(activeCol, colID, desc)).Style(
 			s.FontSize(11),
 			s.FontWeight(s.Semibold),
 			s.SingleLine(true),

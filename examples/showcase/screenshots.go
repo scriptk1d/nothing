@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/scriptk1d/nothing/layout"
+	"github.com/scriptk1d/nothing/topology"
 )
 
 type shotSpec struct {
@@ -28,14 +29,27 @@ func captureAllScreenshots(outDir string) error {
 
 	specs := []shotSpec{
 		{
+			Filename: "overview-dashboard.png",
+			Section:  "overview",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Overview Dashboard (Catppuccin Mocha) - Categorized component gallery")
+			},
+		},
+		{
 			Filename: "topology-dark.png",
 			Section:  "topology",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.topoState.SetViewport(1020, 740)
-				app.topoState.SelectNode("db-prod")
-				app.topoState.FitToGraph(app.topoGraph, true)
-				app.statusToast.Set("Topology Studio (Catppuccin Mocha) - Click any node to inspect metadata")
+				snap := app.topoState.Snapshot.Peek()
+				app.topoState.SelectedNodeID.Set("hop:eth0:gateway|203.0.113.1")
+				// Canvas width = 1280 - 218 (sidebar) - 268 (inspector) = 794; height = 800 - 30 - 44 - 40 - 24 = 662
+				app.topoState.SetViewport(794, 662)
+				if snap != nil {
+					tree := topology.BuildHostTopologyTree(*snap, app.topoState.FilterOptions())
+					app.topoState.FitToTree(tree, true)
+				}
+				app.statusToast.Set("Topology (Catppuccin Mocha) - Click any node to inspect routes & flows")
 			},
 		},
 		{
@@ -43,10 +57,23 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "topology",
 			Theme:    "Catppuccin Latte",
 			Prepare: func(app *showcaseState) {
-				app.topoState.SetViewport(1340, 740)
-				app.topoState.ClearSelection()
-				app.topoState.FitToGraph(app.topoGraph, false)
-				app.statusToast.Set("Topology Studio (Catppuccin Latte) - Automatic OKLab light-theme derivation")
+				snap := app.topoState.Snapshot.Peek()
+				app.topoState.SelectedNodeID.Set("")
+				// Canvas width = 1280 - 218 (sidebar) = 1062; height = 662
+				app.topoState.SetViewport(1062, 662)
+				if snap != nil {
+					tree := topology.BuildHostTopologyTree(*snap, app.topoState.FilterOptions())
+					app.topoState.FitToTree(tree, false)
+				}
+				app.statusToast.Set("Topology (Catppuccin Latte) - Automatic OKLab light-theme derivation")
+			},
+		},
+		{
+			Filename: "windows-floating.png",
+			Section:  "windows",
+			Theme:    "Tokyo Night",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Windows & Tabs (Tokyo Night) - Frameless TitleBar, Pinned Tabs & Floating Sub-Windows")
 			},
 		},
 		{
@@ -62,7 +89,7 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "tree_icons",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.statusToast.Set("Dashed Tree Connector Rails, Breadcrumbs & 70+ Pure-Path Vector Icons")
+				app.statusToast.Set("Dashed Tree Connector Rails, Breadcrumbs & 78 Pure-Path Vector Icons")
 			},
 		},
 		{

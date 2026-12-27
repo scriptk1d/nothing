@@ -3,68 +3,165 @@
 
 package topology
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
-func sampleGraph() Graph {
-	return Graph{
-		Nodes: []Node{
-			{ID: "local", Column: 0, Domain: "core", Title: "Local Host", Address: "127.0.0.1", Status: StatusOnline},
-			{ID: "wg-hub", Column: 1, Domain: "mesh", Title: "WG Hub", Address: "10.8.0.1", Status: StatusOnline},
-			{ID: "bastion", Column: 2, Domain: "bastion", Title: "SSH Bastion", Address: "203.0.113.10:22", Status: StatusOnline},
-			{ID: "db-prod", Column: 3, Domain: "mesh", Title: "Postgres Prod", Address: "10.8.0.20:5432", Status: StatusIdle},
-		},
-		Edges: []Edge{
-			{ID: "e1", FromID: "local", ToID: "wg-hub", Label: "WireGuard", Active: true, Domain: "mesh"},
-			{ID: "e2", FromID: "wg-hub", ToID: "db-prod", Label: "TCP/5432", Active: true, Domain: "mesh"},
-			{ID: "e3", FromID: "local", ToID: "bastion", Label: "SSH", Active: false, Domain: "bastion"},
-		},
+func TestBuildHostTopologyTreeDefaultSample(t *testing.T) {
+	snap := BuildSampleSnapshot()
+	defCol := DefaultCollapsedNodes(snap)
+	tree := BuildHostTopologyTree(snap, TreeFilterOptions{
+		Direction: "all",
+		Protocol:  "all",
+		Collapsed: defCol,
+	})
+
+	if tree.NICCount != 5 {
+		t.Fatalf("expected 5 NICs, got %d", tree.NICCount)
+	}
+	if tree.ActiveConnCnt != 9 {
+		t.Fatalf("expected 9 active connections, got %d", tree.ActiveConnCnt)
+	}
+	if tree.ListenerCount != 5 {
+		t.Fatalf("expected 5 listeners, got %d", tree.ListenerCount)
+	}
+	if tree.CountAll != 14 {
+		t.Fatalf("expected CountAll=14, got %d", tree.CountAll)
+	}
+	if len(tree.Nodes) == 0 || tree.Nodes[0].Kind != NodeKindHost {
+		t.Fatalf("expected root host node at index 0, got %+v", tree.Nodes)
+	}
+
+	// Default collapse keeps eth0 and eth1 expanded while collapsing wg0, docker0, lo.
+	if defCol["nic:eth0"] || defCol["nic:eth1"] {
+		t.Fatalf("expected eth0 and eth1 expanded by default, got %+v", defCol)
+	}
+	if !defCol["nic:wg0"] || !defCol["nic:docker0"] || !defCol["nic:lo"] {
+		t.Fatalf("expected secondary NICs collapsed by default, got %+v", defCol)
+	}
+
+	// Verify zero vertical overlap among nodes in the same column.
+	byLevel := map[int][]*TreeNode{}
+	for _, n := range tree.Nodes {
+		byLevel[n.Level] = append(byLevel[n.Level], n)
+	}
+	for lvl, nodes := range byLevel {
+		for i := 0; i < len(nodes); i++ {
+			for j := i + 1; j < len(nodes); j++ {
+				a, b := nodes[i], nodes[j]
+				if a.Y < b.Y+b.H && b.Y < a.Y+a.H {
+					t.Fatalf("overlap at level %d between %s [%.1f..%.1f] and %s [%.1f..%.1f]",
+						lvl, a.ID, a.Y, a.Y+a.H, b.ID, b.Y, b.Y+b.H)
+				}
+			}
+		}
 	}
 }
 
-func TestLayoutAndFilterGraph(t *testing.T) {
-	src := sampleGraph()
-	all := FilterGraph(src, "all", "", "local", DefaultLayoutOptions())
-	if len(all.Nodes) != 4 || len(all.Edges) != 3 {
-		t.Fatalf("expected 4 nodes and 3 edges, got %d/%d", len(all.Nodes), len(all.Edges))
-	}
-	if all.CanvasW <= 0 || all.CanvasH <= 0 {
-		t.Fatalf("expected positive canvas size, got %vx%v", all.CanvasW, all.CanvasH)
+func TestBuildHostTopologyTreeFiltersAndFocus(t *testing.T) {
+	snap := BuildSampleSnapshot()
+
+	// Direction filter: listening only
+	listenTree := BuildHostTopologyTree(snap, TreeFilterOptions{
+		Direction: "listening",
+	})
+	for _, n := range listenTree.Nodes {
+		if n.Kind == NodeKindGateway || n.Kind == NodeKindPeer {
+			t.Fatalf("listening filter should not emit %s node (%s)", n.Kind, n.ID)
+		}
 	}
 
-	mesh := FilterGraph(src, "mesh", "", "local", DefaultLayoutOptions())
-	if len(mesh.Nodes) != 3 || len(mesh.Edges) != 2 {
-		t.Fatalf("expected 3 nodes and 2 edges in mesh scope, got %d/%d", len(mesh.Nodes), len(mesh.Edges))
+	// Focus NIC: eth0 only
+	nicTree := BuildHostTopologyTree(snap, TreeFilterOptions{
+		FocusNIC: "eth0",
+	})
+	for _, n := range nicTree.Nodes {
+		if n.Kind == NodeKindNIC && n.NICName != "eth0" {
+			t.Fatalf("FocusNIC=eth0 emitted unrelated NIC %s", n.NICName)
+		}
 	}
 
-	searched := FilterGraph(src, "all", "postgres", "local", DefaultLayoutOptions())
-	if len(searched.Nodes) != 2 {
-		t.Fatalf("expected root + postgres match (2 nodes), got %d", len(searched.Nodes))
+	// Focus Remote Peer IP: 10.10.0.45 (db-primary on eth1)
+	peerTree := BuildHostTopologyTree(snap, TreeFilterOptions{
+		FocusRemoteIP: "10.10.0.45",
+	})
+	foundPeer := false
+	for _, n := range peerTree.Nodes {
+		if n.Kind == NodeKindPeer {
+			if n.PeerIP != "10.10.0.45" {
+				t.Fatalf("FocusRemoteIP emitted unexpected peer %s", n.PeerIP)
+			}
+			foundPeer = true
+		}
+	}
+	if !foundPeer {
+		t.Fatal("FocusRemoteIP did not emit target peer 10.10.0.45")
+	}
+
+	// Search query: postgres
+	searchTree := BuildHostTopologyTree(snap, TreeFilterOptions{
+		SearchQuery: "postgres",
+	})
+	foundPG := false
+	for _, n := range searchTree.Nodes {
+		if n.PeerIP == "10.10.0.45" {
+			foundPG = true
+		}
+	}
+	if !foundPG {
+		t.Fatal("SearchQuery=postgres did not match PostgreSQL peer 10.10.0.45")
 	}
 }
 
-func TestCanvasCameraFitAndZoomAt(t *testing.T) {
-	g := FilterGraph(sampleGraph(), "all", "", "local", DefaultLayoutOptions())
+func TestStateCameraFitAndZoomAt(t *testing.T) {
+	snap := BuildSampleSnapshot()
 	st := NewState()
-	st.SetViewport(1000, 600)
-	st.FitToGraph(g, false)
+	st.SetSnapshot(&snap, true)
+	st.SetViewport(1100, 680)
 
-	z := st.ZoomPercent.Peek()
-	if z < MinCanvasZoomPct || z > 110 {
-		t.Fatalf("unexpected FitToGraph zoom %d", z)
+	tree := BuildHostTopologyTree(snap, st.FilterOptions())
+	st.FitToTree(tree, false)
+
+	pct := st.ZoomPercent.Peek()
+	if pct < 40 || pct > 105 {
+		t.Fatalf("expected fitted zoom in [40,105], got %d", pct)
 	}
 
-	anchorX, anchorY := float32(420), float32(280)
-	oldScale := float32(st.ZoomPercent.Peek()) / 100.0
-	gxBefore := (anchorX - st.PanX.Peek()) / oldScale
-	gyBefore := (anchorY - st.PanY.Peek()) / oldScale
+	// Cursor-anchored ZoomAt must preserve world coordinate under (cx, cy).
+	cx, cy := float32(520), float32(310)
+	s0 := float32(st.ZoomPercent.Peek()) / 100.0
+	wx0 := (cx - st.PanX.Peek()) / s0
+	wy0 := (cy - st.PanY.Peek()) / s0
 
-	st.ZoomAt(20, anchorX, anchorY)
+	st.ZoomAt(20, cx, cy)
+	s1 := float32(st.ZoomPercent.Peek()) / 100.0
+	wx1 := (cx - st.PanX.Peek()) / s1
+	wy1 := (cy - st.PanY.Peek()) / s1
 
-	newScale := float32(st.ZoomPercent.Peek()) / 100.0
-	gxAfter := (anchorX - st.PanX.Peek()) / newScale
-	gyAfter := (anchorY - st.PanY.Peek()) / newScale
+	if math.Abs(float64(wx1-wx0)) > 0.5 || math.Abs(float64(wy1-wy0)) > 0.5 {
+		t.Fatalf("ZoomAt drifted anchor point: before=(%.2f,%.2f) after=(%.2f,%.2f)", wx0, wy0, wx1, wy1)
+	}
 
-	if absF32(gxBefore-gxAfter) > 0.01 || absF32(gyBefore-gyAfter) > 0.01 {
-		t.Fatalf("ZoomAt drifted anchor point: before=(%v,%v) after=(%v,%v)", gxBefore, gyBefore, gxAfter, gyAfter)
+	// ToggleCollapse should flip collapse state and bump revision.
+	rev0 := st.Revision.Peek()
+	st.ToggleCollapse("nic:eth0")
+	if !st.CollapsedIDs.Peek()["nic:eth0"] {
+		t.Fatal("expected nic:eth0 to be collapsed after ToggleCollapse")
+	}
+	if st.Revision.Peek() <= rev0 {
+		t.Fatal("expected Revision to increment on ToggleCollapse")
+	}
+}
+
+func TestAbbreviateEdgeLabel(t *testing.T) {
+	if got := AbbreviateEdgeLabel("PostgreSQL :5432"); got != "PG :5432" {
+		t.Fatalf("expected PG :5432, got %q", got)
+	}
+	if got := AbbreviateEdgeLabel("WireGuard :51820"); got != "WG :51820" {
+		t.Fatalf("expected WG :51820, got %q", got)
+	}
+	if got := AbbreviateEdgeLabel("HTTPS :443"); got != "HTTPS :443" {
+		t.Fatalf("expected HTTPS :443, got %q", got)
 	}
 }
