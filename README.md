@@ -6,7 +6,7 @@
 
 A **100% pure-Go (`CGO_ENABLED=0`)**, **zero-coupled atomic** desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-- **Atomic Imports & Zero Sibling Coupling**: Every one of the **20 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 78 icons, or unrelated widgets into your binary.
+- **Atomic Imports & Zero Sibling Coupling**: Every one of the **23 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 78 icons, or unrelated widgets into your binary.
 - **Zero Domain Coupling**: Sole direct dependency is `github.com/egoist/mygo`.
 
 ---
@@ -71,14 +71,14 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ## Atomic Packages (Zero Sibling Coupling)
 
-All **20 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
+All **23 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
 
 | Atomic Import Path | Category | Key Exports |
 | :--- | :--- | :--- |
 | `github.com/scriptk1d/nothing/button` | Primitive | `Render`, `Options`, `Primary`, `PrimarySM`, `Secondary`, `SecondarySM`, `Danger`, `DangerSM`, `Chip`, `GhostIcon`, `GhostPill`, `GhostIconTextPill` |
 | `github.com/scriptk1d/nothing/badge` | Primitive | `Tone`, `ToneColor`, `Status`, `Pill`, `Avatar` |
 | `github.com/scriptk1d/nothing/card` | Primitive | `Card`, `Header`, `Divider`, `Metric` |
-| `github.com/scriptk1d/nothing/input` | Primitive | `Search`, `Text`, `Password`, `Select`, `Slider`, `NumberStepper`, `Switch`, `Checkbox`, `Segmented`, `Field` |
+| `github.com/scriptk1d/nothing/input` | Primitive | `Search`, `Text`, `Password`, `Select`, `Slider`, `NumberStepper`, `TagInput`, `RadioGroup`, `Dropzone` (OS file drop), `Switch`, `Checkbox`, `Segmented`, `Field` |
 | `github.com/scriptk1d/nothing/feedback` | Primitive | `Alert`, `ToastManager`, `RenderToastViewport`, `Progress`, `InfoPopover`, `EmptyState`, `Skeleton` |
 | `github.com/scriptk1d/nothing/dialog` | Primitive | `Render`, `Config`, `BackdropColor`, `ApplyPanelStyle` |
 | `github.com/scriptk1d/nothing/table` | Data | `Render[T]` (multi-select, resizable columns, pagination), `PaginateRows[T]`, `ExportCSV[T]`, `SortRows[T]`, `SortableHeader` |
@@ -91,9 +91,12 @@ All **20 atomic packages** below depend **only** on `github.com/egoist/mygo` and
 | `github.com/scriptk1d/nothing/tree` | Navigation | `ComputeRails`, `PaintDashedRails`, `DoubleClickTracker`, `RenderBreadcrumbBar` |
 | `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `Manager` (8-edge resize, Aero `Snap` + Snap Layouts picker, `Minimize` dock, `TileGrid`, OS `Detach`/`DockBack`), `RenderTabStrip` (drag reorder & tear-off) |
 | `github.com/scriptk1d/nothing/datetime` | Date & Time | `Calendar`, `DatePicker`, `TimePicker` (24h), `DateRangePicker` (presets & range highlight), `MonthGrid`, `ParseDate` |
-| `github.com/scriptk1d/nothing/chart` | Visualization | `Sparkline`, `LineChart` / `AreaChart` (OKLab gradient + hover crosshair), `BarChart`, `DonutChart` |
+| `github.com/scriptk1d/nothing/chart` | Visualization | `Sparkline`, `LineChart` / `AreaChart`, `BarChart`, `DonutChart`, `Gauge` (240-deg arc), `Heatmap` (2D matrix) |
 | `github.com/scriptk1d/nothing/panel` | Containers | `Accordion` (single/multi expand), `Drawer` (left/right/bottom slide-over), `Stepper`, `Timeline` |
 | `github.com/scriptk1d/nothing/code` | Editor & Logs | `Textarea` (line/char metrics), `CodeBlock` (pure-Go lexical syntax highlighter + Copy), `VirtualList` (O(visible) 10k+ rows) |
+| `github.com/scriptk1d/nothing/kanban` | Workspace | `BoardState`, `Render` (native drag-and-drop columns/cards, WIP limit alerts, priority stripes, inline composer) |
+| `github.com/scriptk1d/nothing/colorpicker` | Studio | `Render` (2D GPU SV gradient + 360-deg Hue spectrum + hex sync + swatches), `Popover`, `HSVToRGB`/`RGBToHSV` |
+| `github.com/scriptk1d/nothing/inspector` | DevTools | `DiffViewer` (`Unified` & `Split` pure-Go LCS diff), `JSONTree` (collapsible typed explorer), `PropertyGrid` |
 | `github.com/scriptk1d/nothing/topology` | Visualization | ReactFlow-aligned diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, `EdgeBezier`/`EdgeSmoothStep`/`EdgeStep`/`EdgeStraight`, 4-side `PortSide`, marquee multi-select, snap guides, MiniMap, JSON modal, `State`, `Render` |
 
 ### Optional Convenience Barrels

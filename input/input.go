@@ -9,6 +9,8 @@ package input
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -775,5 +777,328 @@ func Field(label, hint, errMsg string, control func()) ui.Element {
 		} else if hint != "" {
 			ui.Text(hint).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 		}
+	})
+}
+
+// NewTagList creates a non-comparable reactive string slice signal for TagInput or Dropzone.
+func NewTagList(initial ...string) *ui.Signal[[]string] {
+	cp := make([]string, 0, len(initial))
+	for _, t := range initial {
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			cp = append(cp, trimmed)
+		}
+	}
+	return ui.NewSignalFunc(cp, nil)
+}
+
+// AppendUniqueTag adds rawTag (trimmed) to cur if non-empty and not already present.
+func AppendUniqueTag(cur []string, rawTag string) ([]string, bool) {
+	tag := strings.TrimSpace(strings.TrimSuffix(rawTag, ","))
+	if tag == "" {
+		return cur, false
+	}
+	for _, existing := range cur {
+		if strings.EqualFold(existing, tag) {
+			return cur, false
+		}
+	}
+	out := make([]string, len(cur)+1)
+	copy(out, cur)
+	out[len(cur)] = tag
+	return out, true
+}
+
+// TagInputOptions customizes a multi-tag pill composer.
+type TagInputOptions struct {
+	Placeholder string
+	OnChange    func(tags []string)
+}
+
+// TagInput renders a multi-tag chip input box: pressing Enter or ',' appends a deduplicated
+// pill tag, clicking 'x' removes a tag, and pressing Backspace on empty text pops the last tag.
+func TagInput(tags *ui.Signal[[]string], opts TagInputOptions) ui.Element {
+	if tags == nil {
+		tags = NewTagList()
+	}
+	draft := ui.NewSignal("")
+	ph := opts.Placeholder
+	if ph == "" {
+		ph = "Add tag (Enter)..."
+	}
+
+	commitDraft := func() {
+		if next, added := AppendUniqueTag(tags.Peek(), draft.Peek()); added {
+			tags.Set(next)
+			if opts.OnChange != nil {
+				opts.OnChange(next)
+			}
+		}
+		draft.Set("")
+	}
+
+	removeAt := func(idx int) {
+		cur := tags.Peek()
+		if idx < 0 || idx >= len(cur) {
+			return
+		}
+		next := make([]string, 0, len(cur)-1)
+		next = append(next, cur[:idx]...)
+		next = append(next, cur[idx+1:]...)
+		tags.Set(next)
+		if opts.OnChange != nil {
+			opts.OnChange(next)
+		}
+	}
+
+	return ui.Row().Style(
+		s.Width(s.Fill),
+		s.MinHeight(30),
+		s.Padding(3, 6),
+		s.Gap(5),
+		s.Wrap(true),
+		s.Align(s.Center),
+		s.Radius(5),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+	).Children(func() {
+		ui.Dynamic(func() {
+			list := tags.Get()
+			for idx, item := range list {
+				i := idx
+				tg := item
+				ui.Row().Style(
+					s.Height(21), s.Padding(0, 5, 0, 7), s.Gap(4), s.Radius(4),
+					s.Align(s.Center),
+					s.Background(s.Palette.Accent.Alpha(0.15)),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.4)),
+				).Children(func() {
+					ui.Text(tg).Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Accent))
+					ui.ButtonBase().
+						Label("Remove "+tg).
+						OnClick(func() { removeAt(i) }).
+						Style(s.Width(14), s.Height(14), s.Radius(3), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
+						Children(func() {
+							ui.Icon(svgClose).Style(s.Width(8.5), s.Height(8.5), s.TextColor(s.Palette.Accent))
+						})
+				})
+			}
+		})
+
+		inp := ui.TextInput(draft).
+			Placeholder(ph).
+			OnSubmit(commitDraft).
+			OnChange(func() {
+				if strings.HasSuffix(draft.Peek(), ",") {
+					commitDraft()
+				}
+			}).
+			OnTextKey(func(tk ui.TextKey) bool {
+				if tk.Key == ui.KeyBackspace && draft.Peek() == "" {
+					if cur := tags.Peek(); len(cur) > 0 {
+						removeAt(len(cur) - 1)
+						return true
+					}
+				}
+				return false
+			})
+		inp.Style(
+			s.Grow(1), s.MinWidth(90), s.FontSize(11),
+			s.BorderWidth(0), s.Background(s.Transparent), s.Padding(0),
+		)
+		inp.FocusRing(false)
+	})
+}
+
+// RadioOption defines one mutually exclusive option in a RadioGroup.
+type RadioOption struct {
+	Key    string
+	Label  string
+	Detail string
+}
+
+// RadioOptions customizes a RadioGroup layout and callback.
+type RadioOptions struct {
+	Horizontal bool
+	OnChange   func(key string)
+}
+
+// RadioGroup renders mutually exclusive radio buttons bound to selected.
+func RadioGroup(options []RadioOption, selected *ui.Signal[string], opts RadioOptions) ui.Element {
+	container := ui.Column().Style(s.Gap(6))
+	if opts.Horizontal {
+		container = ui.Row().Style(s.Gap(14), s.Wrap(true), s.Align(s.Center))
+	}
+	return container.Children(func() {
+		ui.Dynamic(func() {
+			cur := ""
+			if selected != nil {
+				cur = selected.Get()
+			}
+			for _, item := range options {
+				opt := item
+				isSel := opt.Key == cur
+				borderCol := s.Palette.BorderStrong
+				if isSel {
+					borderCol = s.Palette.Accent
+				}
+				ui.Row().
+					OnClick(func() {
+						if selected != nil {
+							selected.Set(opt.Key)
+						}
+						if opts.OnChange != nil {
+							opts.OnChange(opt.Key)
+						}
+					}).
+					Style(s.Align(s.Center), s.Gap(7), s.Cursor(s.CursorPointer)).
+					Children(func() {
+						ui.Box().Style(
+							s.Width(16), s.Height(16), s.Radius(8),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Background(s.Palette.Background),
+							s.BorderWidth(1.5), s.BorderColor(borderCol),
+							s.Shrink(0),
+						).Children(func() {
+							if isSel {
+								ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(s.Palette.Accent))
+							}
+						})
+						ui.Column().Style(s.Gap(1)).Children(func() {
+							ui.Text(opt.Label).Style(s.FontSize(11.5), s.TextColor(s.Palette.Text), s.SingleLine(true))
+							if opt.Detail != "" {
+								ui.Text(opt.Detail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							}
+						})
+					})
+			}
+		})
+	})
+}
+
+// DropzoneOptions customizes a native OS file drag-and-drop upload area.
+type DropzoneOptions struct {
+	Title       string
+	Hint        string
+	ActionLabel string
+	OnBrowse    func()
+	OnDrop      func(paths []string)
+}
+
+// Dropzone renders an interactive file drop target wired to MyGo's native OS OnFileDragOver
+// and OnFileDrop events, displaying dropped file pills below the zone.
+func Dropzone(files *ui.Signal[[]string], opts DropzoneOptions) ui.Element {
+	if files == nil {
+		files = NewTagList()
+	}
+	dragOver := ui.NewSignal(false)
+	title := opts.Title
+	if title == "" {
+		title = "Drop files here from your desktop"
+	}
+	hint := opts.Hint
+	if hint == "" {
+		hint = "Supports native OS drag-and-drop across Linux, macOS & Windows"
+	}
+
+	addPaths := func(incoming []string) {
+		cur := files.Peek()
+		changed := false
+		for _, p := range incoming {
+			base := filepath.Base(strings.TrimSpace(p))
+			if next, ok := AppendUniqueTag(cur, base); ok {
+				cur = next
+				changed = true
+			}
+		}
+		if changed {
+			files.Set(cur)
+		}
+		if opts.OnDrop != nil {
+			opts.OnDrop(incoming)
+		}
+	}
+
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		zone := ui.Column().
+			OnFileDragOver(func(over bool) {
+				dragOver.Set(over)
+			}).
+			OnFileDrop(func(dropped []string) {
+				dragOver.Set(false)
+				addPaths(dropped)
+			}).
+			Style(
+				s.Width(s.Fill),
+				s.Padding(12),
+				s.Gap(4),
+				s.Radius(7),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.BorderWidth(1.5),
+				s.Dynamic(func() s.Attr {
+					if dragOver.Get() {
+						return s.Of(
+							s.Background(s.Palette.Accent.Alpha(0.14)),
+							s.BorderColor(s.Palette.Accent),
+						)
+					}
+					return s.Of(
+						s.Background(s.Palette.Background),
+						s.BorderColor(s.Palette.BorderStrong),
+					)
+				}),
+			)
+		if opts.OnBrowse != nil {
+			zone.Style(s.Cursor(s.CursorPointer)).OnClick(opts.OnBrowse)
+		}
+		zone.Children(func() {
+			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+			ui.Text(hint).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+			if opts.ActionLabel != "" && opts.OnBrowse != nil {
+				ui.Box().Style(
+					s.Padding(3, 9), s.Radius(4),
+					s.Background(s.Palette.Accent.Alpha(0.15)),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.45)),
+				).Children(func() {
+					ui.Text(opts.ActionLabel).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+				})
+			}
+		})
+
+		ui.Dynamic(func() {
+			list := files.Get()
+			if len(list) == 0 {
+				return
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Wrap(true)).Children(func() {
+				for idx, name := range list {
+					i := idx
+					fn := name
+					ui.Row().Style(
+						s.Height(22), s.Padding(0, 6, 0, 8), s.Gap(5), s.Radius(4),
+						s.Align(s.Center),
+						s.Background(s.Palette.Surface),
+						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+					).Children(func() {
+						ui.Text(fn).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Text))
+						ui.ButtonBase().
+							Label("Remove "+fn).
+							OnClick(func() {
+								cur := files.Peek()
+								if i < len(cur) {
+									next := append(append([]string{}, cur[:i]...), cur[i+1:]...)
+									files.Set(next)
+								}
+							}).
+							Style(s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
+							Children(func() {
+								ui.Icon(svgClose).Style(s.Width(8.5), s.Height(8.5), s.TextColor(s.Palette.TextMuted))
+							})
+					})
+				}
+			})
+		})
 	})
 }

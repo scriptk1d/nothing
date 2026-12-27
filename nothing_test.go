@@ -16,7 +16,7 @@ import (
 	"github.com/scriptk1d/nothing/palette"
 )
 
-// AtomicPackages enumerates all 20 standalone atomic packages in nothing.
+// AtomicPackages enumerates all 23 standalone atomic packages in nothing.
 // None of these packages may import any other github.com/scriptk1d/nothing/* package.
 var AtomicPackages = []string{
 	"badge",
@@ -24,11 +24,14 @@ var AtomicPackages = []string{
 	"card",
 	"chart",
 	"code",
+	"colorpicker",
 	"datetime",
 	"dialog",
 	"feedback",
 	"icons",
 	"input",
+	"inspector",
+	"kanban",
 	"keymap",
 	"layout",
 	"palette",

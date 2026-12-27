@@ -34,6 +34,8 @@ func TestMinMaxAndHeadlessChartsRender(t *testing.T) {
 				{Label: "Tue", Value: 68, Color: s.Hex("#22d3ee")},
 				{Label: "Wed", Value: 54, Color: s.Hex("#34d399")},
 			}, BarChartOptions{Height: 120})
+			Gauge(72, 0, 100, GaugeOptions{Label: "CPU Load"})
+			Heatmap([]string{"R1", "R2"}, []string{"C1", "C2", "C3"}, [][]float64{{10, 40, 80}, {30, 90, 50}}, HeatmapOptions{ShowValues: true})
 			DonutChart([]DonutSlice{
 				{Label: "Compute", Value: 55, Color: s.Hex("#3b82f6")},
 				{Label: "Storage", Value: 30, Color: s.Hex("#a78bfa")},

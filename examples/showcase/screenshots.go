@@ -107,6 +107,22 @@ func captureAllScreenshots(outDir string) error {
 			},
 		},
 		{
+			Filename: "kanban-board.png",
+			Section:  "kanban",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Interactive Drag-and-Drop Kanban Board with WIP Limits & Priority Stripes")
+			},
+		},
+		{
+			Filename: "inspector-devtools.png",
+			Section:  "devtools",
+			Theme:    "Tokyo Night",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("LCS DiffViewer (Unified/Split), JSONTree, PropertyGrid, 2D ColorPicker & OS Dropzone")
+			},
+		},
+		{
 			Filename: "split-layout.png",
 			Section:  "split",
 			Theme:    "Nord",

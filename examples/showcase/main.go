@@ -20,6 +20,8 @@ import (
 	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
+	"github.com/scriptk1d/nothing/input"
+	"github.com/scriptk1d/nothing/kanban"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/palette"
@@ -42,6 +44,7 @@ type showcaseState struct {
 	keys        *keymap.Registry
 	winMgr      *window.Manager
 	toastMgr    *feedback.ToastManager
+	kanbanBoard *kanban.BoardState
 
 	activeSection *ui.Signal[string]
 	modalOpen     *ui.Signal[bool]
@@ -77,6 +80,10 @@ type showcaseState struct {
 	drawerSide    *ui.Signal[string]
 	notesText     *ui.Signal[string]
 	virtualSel    *ui.Signal[int]
+	pickedColor   *ui.Signal[string]
+	tagList       *ui.Signal[[]string]
+	radioChoice   *ui.Signal[string]
+	droppedFiles  *ui.Signal[[]string]
 
 	// Tree & breadcrumb demo state
 	treeFocus  *ui.Signal[string]
@@ -93,14 +100,16 @@ type navSection struct {
 }
 
 var sidebarNav = []navSection{
-	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "20", Icon: icons.Home},
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "23", Icon: icons.Home},
 	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "4-LVL", Icon: icons.Globe},
 	{ID: "charts", Category: "VISUALIZATION", Label: "Charts & Metrics", Badge: "GPU", Icon: icons.Cpu},
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
 	{ID: "controls", Category: "UI ELEMENTS", Label: "Controls & Table", Icon: icons.Edit},
 	{ID: "enterprise", Category: "UI ELEMENTS", Label: "Date, Panels & Code", Badge: "NEW", Icon: icons.Calendar},
 	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "79", Icon: icons.Explorer},
+	{ID: "kanban", Category: "WORKSPACE", Label: "Kanban Board", Badge: "DND", Icon: icons.Container},
 	{ID: "split", Category: "WORKSPACE", Label: "Split Panes", Icon: icons.SplitH},
+	{ID: "devtools", Category: "STUDIOS", Label: "Inspector & Color", Badge: "DIFF", Icon: icons.Settings},
 	{ID: "theme", Category: "STUDIOS", Label: "Theme Studio", Badge: "617", Icon: icons.Star},
 	{ID: "keymap", Category: "STUDIOS", Label: "Keymap & Palette", Icon: icons.Command},
 }
@@ -115,6 +124,7 @@ func newShowcaseState() *showcaseState {
 		cmdPalette:  nothing.NewPaletteController(),
 		winMgr:      nothing.NewWindowManager(),
 		toastMgr:    nothing.NewToastManager(4),
+		kanbanBoard: newSampleKanbanBoard(),
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
 			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
 			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
@@ -158,6 +168,10 @@ func newShowcaseState() *showcaseState {
 		drawerSide:     ui.NewSignal(string(panel.DrawerRight)),
 		notesText:      ui.NewSignal("// Editable release notes\nreplicas = 4\nregion = ap-southeast-1"),
 		virtualSel:     ui.NewSignal(3),
+		pickedColor:    ui.NewSignal("#3b82f6"),
+		tagList:        input.NewTagList("pure-go", "zero-coupled", "mygo-gpu"),
+		radioChoice:    ui.NewSignal("stable"),
+		droppedFiles:   input.NewTagList("gateway.toml", "catppuccin.json"),
 		treeFocus:      ui.NewSignal("root"),
 		treeSelect:     ui.NewSignal("gateway-01"),
 		dblClick:       &tree.DoubleClickTracker{},
@@ -326,8 +340,12 @@ func (a *showcaseState) renderRootView() {
 								a.renderEnterpriseDemo()
 							case "tree_icons":
 								a.renderTreeAndIconsDemo()
+							case "kanban":
+								a.renderKanbanDemo()
 							case "split":
 								a.renderSplitLayoutDemo()
+							case "devtools":
+								a.renderDevtoolsDemo()
 							case "theme":
 								a.renderThemeEditorDemo()
 							case "keymap":

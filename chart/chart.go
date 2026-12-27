@@ -571,3 +571,166 @@ func DonutChart(slices []DonutSlice, opts DonutChartOptions) ui.Element {
 		})
 	})
 }
+
+// GaugeOptions customizes a 240-degree radial Gauge meter.
+type GaugeOptions struct {
+	Diameter    float32
+	Thickness   float32
+	Label       string
+	Color       s.Color // zero uses automatic emerald/amber/coral thresholds
+	FormatValue func(v float64) string
+}
+
+// Gauge renders a 240-degree radial arc meter clamped to [minVal, maxVal].
+func Gauge(value, minVal, maxVal float64, opts GaugeOptions) ui.Element {
+	diam := opts.Diameter
+	if diam <= 0 {
+		diam = 136
+	}
+	thick := opts.Thickness
+	if thick <= 0 {
+		thick = 14
+	}
+	if maxVal <= minVal {
+		maxVal = minVal + 100
+	}
+	ratio := max(0, min(1, (value-minVal)/(maxVal-minVal)))
+	fmtFn := opts.FormatValue
+	if fmtFn == nil {
+		fmtFn = func(v float64) string { return fmt.Sprintf("%.0f%%", v) }
+	}
+
+	arcCol := opts.Color
+	if arcCol == (s.Color{}) {
+		switch {
+		case ratio >= 0.85:
+			arcCol = s.Hex("#f87171")
+		case ratio >= 0.65:
+			arcCol = s.Hex("#fbbf24")
+		default:
+			arcCol = s.Hex("#34d399")
+		}
+	}
+
+	return ui.Box().Style(
+		s.Width(diam),
+		s.Height(diam*0.84),
+		s.Position(s.Relative),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Shrink(0),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		cx := float64(r.X + r.W/2)
+		cy := float64(r.Y + r.H*0.58)
+		outerR := float64(min(r.W, r.H*1.15)/2 - 4)
+		innerR := max(10, outerR-float64(thick))
+
+		// 240 degrees from 150 deg to 390 deg
+		startRad := (150.0 / 180.0) * math.Pi
+		fullSpan := (240.0 / 180.0) * math.Pi
+
+		track := buildRingSectorPath(cx, cy, outerR, innerR, startRad, startRad+fullSpan)
+		p.FillPath(&track, s.RGBA(148, 163, 184, 0.18))
+
+		if ratio > 0.005 {
+			valArc := buildRingSectorPath(cx, cy, outerR, innerR, startRad, startRad+fullSpan*ratio)
+			p.FillPath(&valArc, arcCol)
+		}
+	}).Children(func() {
+		ui.Column().Style(s.Align(s.Center), s.Gap(2), s.Padding(12, 0, 0, 0)).Children(func() {
+			ui.Text(fmtFn(value)).Style(s.Font("monospace"), s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			if opts.Label != "" {
+				ui.Text(opts.Label).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			}
+		})
+	})
+}
+
+// HeatmapOptions configures a 2D matrix Heatmap grid.
+type HeatmapOptions struct {
+	BaseColor   s.Color
+	CellHeight  float32
+	ShowValues  bool
+	FormatValue func(v float64) string
+}
+
+// Heatmap renders a 2D matrix intensity grid with row and column labels and an alpha-interpolated color scale.
+func Heatmap(rowLabels, colLabels []string, matrix [][]float64, opts HeatmapOptions) ui.Element {
+	baseCol := opts.BaseColor
+	if baseCol == (s.Color{}) {
+		baseCol = s.Hex("#3b82f6")
+	}
+	cellH := opts.CellHeight
+	if cellH <= 0 {
+		cellH = 22
+	}
+	fmtFn := opts.FormatValue
+	if fmtFn == nil {
+		fmtFn = func(v float64) string { return fmt.Sprintf("%.0f", v) }
+	}
+
+	var lo, hi float64
+	first := true
+	for _, row := range matrix {
+		for _, v := range row {
+			if first {
+				lo, hi = v, v
+				first = false
+				continue
+			}
+			if v < lo {
+				lo = v
+			}
+			if v > hi {
+				hi = v
+			}
+		}
+	}
+	if first || hi-lo < 1e-9 {
+		hi = lo + 1
+	}
+
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		if len(colLabels) > 0 {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(3), s.Padding(0, 0, 0, 44)).Children(func() {
+				for _, cl := range colLabels {
+					ui.Row().Style(s.Grow(1), s.Basis(0), s.Justify(s.Center)).Children(func() {
+						ui.Text(cl).Style(s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					})
+				}
+			})
+		}
+
+		for rIdx, rowVals := range matrix {
+			rLbl := ""
+			if rIdx < len(rowLabels) {
+				rLbl = rowLabels[rIdx]
+			}
+			vals := rowVals
+			ui.Row().Style(s.Width(s.Fill), s.Gap(3), s.Align(s.Center)).Children(func() {
+				ui.Text(rLbl).Style(s.Width(41), s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0))
+				for _, v := range vals {
+					val := v
+					norm := float32((val - lo) / (hi - lo))
+					alpha := 0.10 + 0.85*norm
+					ui.Box().
+						Tooltip(fmtFn(val)).
+						Style(
+							s.Grow(1), s.Basis(0), s.Height(cellH), s.Radius(4),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Background(baseCol.Alpha(alpha)),
+						).
+						Children(func() {
+							if opts.ShowValues {
+								fg := s.Palette.Text
+								if alpha > 0.62 {
+									fg = s.Hex("#ffffff")
+								}
+								ui.Text(fmtFn(val)).Style(s.Font("monospace"), s.FontSize(9), s.TextColor(fg))
+							}
+						})
+				}
+			})
+		}
+	})
+}

@@ -56,8 +56,8 @@ func (a *showcaseState) renderChartsDemo() {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(16),
-		s.Gap(12),
+		s.Padding(10, 14),
+		s.Gap(8),
 		s.Overflow(s.Scroll),
 	).Children(func() {
 		// Row 1: 3 KPI Sparkline Summary Cards
@@ -72,7 +72,7 @@ func (a *showcaseState) renderChartsDemo() {
 						badge.Pill(delta, badge.ToneSuccess)
 					})
 					chart.Sparkline(data, col, chart.SparklineOptions{
-						Height:   36,
+						Height:   24,
 						Smooth:   true,
 						FillArea: true,
 					})
@@ -101,7 +101,7 @@ func (a *showcaseState) renderChartsDemo() {
 					{Name: "Egress Mbps", Values: []float64{210, 195, 340, 510, 495, 610, 560}, Color: s.Hex("#22d3ee")},
 				},
 				chart.LineChartOptions{
-					Height:      190,
+					Height:      104,
 					Smooth:      true,
 					AreaFill:    true,
 					ZeroBase:    true,
@@ -121,7 +121,7 @@ func (a *showcaseState) renderChartsDemo() {
 					{Label: "us-e1", Value: 660, Color: s.Hex("#a78bfa")},
 					{Label: "eu-c1", Value: 590, Color: s.Hex("#f59e0b")},
 				}, chart.BarChartOptions{
-					Height:      152,
+					Height:      92,
 					FormatValue: func(v float64) string { return fmt.Sprintf("%.0f", v) },
 				})
 			}, s.Grow(1), s.Basis(0))
@@ -134,12 +134,44 @@ func (a *showcaseState) renderChartsDemo() {
 					{Label: "Edge Cache", Value: 15, Color: s.Hex("#34d399")},
 					{Label: "Control Plane", Value: 10, Color: s.Hex("#fbbf24")},
 				}, chart.DonutChartOptions{
-					Diameter:    144,
-					Thickness:   22,
+					Diameter:    112,
+					Thickness:   17,
 					CenterTitle: "100%",
 					CenterSub:   "Allocated",
 					FormatValue: func(v float64) string { return fmt.Sprintf("%.0f GiB", v) },
 				})
+			}, s.Grow(1), s.Basis(0))
+		})
+
+		// Row 4: Radial Arc Gauges + 2D Regional Latency Heatmap
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+			card.Card(func() {
+				card.Header(icons.Bolt, "Radial Arc Gauges (chart.Gauge)", "240-degree GPU threshold meters (emerald / amber / coral)", nil)
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceAround), s.Align(s.Center)).Children(func() {
+					chart.Gauge(38, 0, 100, chart.GaugeOptions{Diameter: 104, Label: "CPU Load"})
+					chart.Gauge(74, 0, 100, chart.GaugeOptions{Diameter: 104, Label: "Memory RSS"})
+					chart.Gauge(99.4, 0, 100, chart.GaugeOptions{
+						Diameter:    104,
+						Label:       "SLA Uptime",
+						Color:       s.Hex("#3b82f6"),
+						FormatValue: func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
+					})
+				})
+			}, s.Grow(1), s.Basis(0))
+
+			card.Card(func() {
+				card.Header(icons.Globe, "Cross-Region Latency Matrix (chart.Heatmap)", "Alpha-interpolated 2D intensity grid in milliseconds", nil)
+				chart.Heatmap(
+					[]string{"ap-sg", "ap-tk", "us-w2", "eu-c1"},
+					[]string{"00h", "04h", "08h", "12h", "16h", "20h"},
+					[][]float64{
+						{4, 5, 8, 12, 9, 6},
+						{14, 16, 22, 28, 19, 15},
+						{34, 31, 45, 62, 54, 38},
+						{48, 52, 74, 88, 79, 58},
+					},
+					chart.HeatmapOptions{BaseColor: s.Hex("#38bdf8"), CellHeight: 18, ShowValues: true},
+				)
 			}, s.Grow(1), s.Basis(0))
 		})
 	})
@@ -236,7 +268,7 @@ func openPanel(mgr *window.Manager) {
 					})
 					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
 						panel.Timeline([]panel.TimelineEvent{
-							{Title: "Schema validated", Timestamp: "21:48:10", Detail: "20 atomic packages verified", Tone: panel.ToneSuccess},
+							{Title: "Schema validated", Timestamp: "21:48:10", Detail: "23 atomic packages verified", Tone: panel.ToneSuccess},
 							{Title: "Canary shifted to 25%", Timestamp: "21:52:04", Detail: "Zero error-rate regression", Tone: panel.ToneAccent},
 							{Title: "Rollout scheduled", Timestamp: "22:00:00", Detail: "Awaiting maintenance window", Tone: panel.ToneWarning},
 						})
@@ -308,7 +340,7 @@ func (a *showcaseState) renderDemoDrawer() {
 			datetime.Calendar(a.pickedDate, datetime.CalendarOptions{TodayISO: "2026-12-27"})
 			panel.Timeline([]panel.TimelineEvent{
 				{Title: "Drawer opened", Timestamp: "Now", Detail: "Docked to " + string(side) + " edge", Tone: panel.ToneAccent},
-				{Title: "Zero sibling coupling", Timestamp: "CI Gate", Detail: "All 20 packages verified", Tone: panel.ToneSuccess},
+				{Title: "Zero sibling coupling", Timestamp: "CI Gate", Detail: "All 23 packages verified", Tone: panel.ToneSuccess},
 			})
 		},
 		Footer: func() {

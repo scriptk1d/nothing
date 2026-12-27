@@ -31,7 +31,7 @@ func (a *showcaseState) renderOverviewDemo() {
 	).Children(func() {
 		// Row 1: 4 TailwindAdmin-style KPI Summary Cards
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			renderKPICard("Atomic Packages", "20", "Zero sibling coupling", icons.Container, s.Hex("#3b82f6"), func() {
+			renderKPICard("Atomic Packages", "23", "Zero sibling coupling", icons.Container, s.Hex("#3b82f6"), func() {
 				a.activeSection.Set("controls")
 			})
 			renderKPICard("Built-In Themes", fmt.Sprintf("%d", len(allThemes)), "OKLab dark & light", icons.Star, s.Hex("#a78bfa"), func() {
@@ -104,6 +104,8 @@ func (a *showcaseState) renderOverviewDemo() {
 						catalogRow(icons.Globe, "Topology", "nothing/topology", "4-level collapsible tree, Bezier edges, protocol pills, floating HUDs & Inspector", "topology", "Canvas", badge.ToneSuccess)
 						catalogRow(icons.Display, "Windows & Tabs", "nothing/window", "Frameless GPU titlebar, 8-edge resize, Aero Snap tiling & OS window detach", "windows", "Chrome", badge.ToneAccent)
 						catalogRow(icons.Edit, "Controls & Table", "button · badge · input · table", "Decoupled atomic packages: button, badge, card, input, feedback, dialog, table, zoom", "controls", "UI Kit", badge.ToneNeutral)
+						catalogRow(icons.Container, "Kanban Board", "nothing/kanban", "Drag-and-drop workflow lanes, WIP limits, priority stripes & inline card creation", "kanban", "Board", badge.ToneWarning)
+						catalogRow(icons.Settings, "Inspector & Color", "inspector · colorpicker", "Unified/Split LCS DiffViewer, collapsible JSONTree, PropertyGrid & 2D GPU ColorPicker", "devtools", "DevTools", badge.ToneAccent)
 						catalogRow(icons.SplitH, "Split Panes", "nothing/layout", "4-directional recursive split-pane tree with zoom & edge snap-collapse", "split", "Layout", badge.ToneWarning)
 						catalogRow(icons.Star, "Theme Studio", "nothing/theme", "OKLab palette derivation across 617 themes plus 16-color ANSI editor", "theme", "OKLab", badge.ToneAccent)
 						catalogRow(icons.Command, "Keymap & Palette", "nothing/keymap", "Live shortcut chord recorder, conflict detector & Ctrl+K Command Palette", "keymap", "Input", badge.ToneNeutral)
@@ -152,7 +154,7 @@ func (a *showcaseState) renderOverviewDemo() {
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						bullet("100% Pure Go (CGO_ENABLED=0)", "Zero C toolchains on Linux, macOS, and Windows", s.Hex("#34d399"))
-						bullet("20 Zero-Coupled Atomic Packages", "Import individual primitives without transitive bloat", s.Hex("#3b82f6"))
+						bullet("23 Zero-Coupled Atomic Packages", "Import individual primitives without transitive bloat", s.Hex("#3b82f6"))
 						bullet("OKLab Contrast Engine", "Automatic dark & light surface derivation", s.Hex("#a78bfa"))
 						bullet("Dual SPDX Licensed", "MIT AND LicenseRef-MITNC-1.0 across all packages", s.Hex("#fbbf24"))
 					})

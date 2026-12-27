@@ -35,6 +35,9 @@ func TestInputPrimitivesRenderHeadlessly(t *testing.T) {
 		Switch(sw, "Enabled", nil)
 		Checkbox(cb, "Notify", nil)
 		Segmented([]SegmentOption{{Key: "a", Label: "A"}, {Key: "b", Label: "B"}}, seg, nil)
+		TagInput(NewTagList("go", "mygo"), TagInputOptions{})
+		RadioGroup([]RadioOption{{Key: "a", Label: "Alpha"}, {Key: "b", Label: "Beta"}}, seg, RadioOptions{Horizontal: true})
+		Dropzone(NewTagList("config.yaml"), DropzoneOptions{ActionLabel: "Add Sample", OnBrowse: func() {}})
 	}, 420, 420, 1.0)
 	if img == nil || img.Bounds().Dx() != 420 {
 		t.Fatal("ui.Render failed")

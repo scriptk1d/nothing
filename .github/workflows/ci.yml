@@ -7,6 +7,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -19,8 +23,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
@@ -32,6 +36,13 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go build ./...
+      - name: Cross-Platform Pure-Go Compile Gate (darwin/arm64 & windows/amd64)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOOS=darwin GOARCH=arm64 go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...
       - name: Go Test (CGO_ENABLED=0)
         env:
           CGO_ENABLED: "0"
@@ -41,8 +52,8 @@ jobs:
     name: Format, SPDX, Atomic Decoupling & Hygiene
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
@@ -54,11 +65,11 @@ jobs:
             echo "$UNFMT"
             exit 1
           fi
-      - name: Check Zero Sibling Coupling Across 20 Atomic Packages
+      - name: Check Zero Sibling Coupling Across 23 Atomic Packages
         env:
           CGO_ENABLED: "0"
         run: |
-          ATOMIC_PKGS="badge button card chart code datetime dialog feedback icons input keymap layout palette panel table theme topology tree window zoom"
+          ATOMIC_PKGS="badge button card chart code colorpicker datetime dialog feedback icons input inspector kanban keymap layout palette panel table theme topology tree window zoom"
           for pkg in $ATOMIC_PKGS; do
             SIBLINGS=$(go list -f '{{join .Imports "\n"}}' "./$pkg" | grep '^github.com/scriptk1d/nothing' || true)
             if [ -n "$SIBLINGS" ]; then
@@ -67,10 +78,10 @@ jobs:
               exit 1
             fi
           done
-          echo "All 20 atomic packages verified: 0 sibling imports."
+          echo "All 23 atomic packages verified: 0 sibling imports."
       - name: Check SPDX Headers & ASCII Hygiene
         run: |
-          python3 - << 'EOF'
+          python3 - << 'PYEOF'
           import pathlib, re
 
           root = pathlib.Path(".")
@@ -98,14 +109,14 @@ jobs:
                   print(" -", item)
               raise SystemExit(1)
           print("Hygiene check passed.")
-          EOF
+          PYEOF
 
   showcase-render:
     name: Render Showcase Screenshots
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
@@ -114,7 +125,7 @@ jobs:
           CGO_ENABLED: "0"
         run: go run ./examples/showcase -screenshots /tmp/nothing-screenshots
       - name: Upload Rendered Screenshots Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: showcase-screenshots
           path: /tmp/nothing-screenshots/*.png

@@ -8,7 +8,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 - **Module**: `github.com/scriptk1d/nothing`
 - **Build constraint**: **100% pure Go (`CGO_ENABLED=0`)** across Linux, macOS, and Windows. Never introduce CGo dependencies or OS-specific syscalls unless cleanly isolated behind build-tagged files with pure-Go fallbacks.
-- **Zero-coupled atomic architecture**: Every one of the **20 atomic packages** (`badge`, `button`, `card`, `dialog`, `feedback`, `icons`, `input`, `keymap`, `layout`, `palette`, `table`, `theme`, `topology`, `tree`, `window`, `zoom`, `datetime`, `chart`, `panel`, `code`) MUST have **zero imports of any other `github.com/scriptk1d/nothing/*` package**. Cross-package interoperability MUST be achieved via Go structural interfaces (such as `palette.ThemeSource` satisfied by `*theme.Manager`) or inside caller code. Only the optional convenience barrels (`/` root `nothing` and `components/`) and `examples/showcase` may import atomic packages.
+- **Zero-coupled atomic architecture**: Every one of the **23 atomic packages** (`badge`, `button`, `card`, `dialog`, `feedback`, `icons`, `input`, `keymap`, `layout`, `palette`, `table`, `theme`, `topology`, `tree`, `window`, `zoom`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`) MUST have **zero imports of any other `github.com/scriptk1d/nothing/*` package**. Cross-package interoperability MUST be achieved via Go structural interfaces (such as `palette.ThemeSource` satisfied by `*theme.Manager`) or inside caller code. Only the optional convenience barrels (`/` root `nothing` and `components/`) and `examples/showcase` may import atomic packages.
 - **Third-party dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific or product-domain packages.
 - **License headers**: Every authored `.go` file (excluding generated `theme/builtin_themes.go`, which retains upstream MIT) MUST begin with:
   ```go
@@ -44,6 +44,9 @@ This file is the authoritative engineering contract for AI coding agents and hum
 | `chart/` | GPU `Sparkline`, multi-series `LineChart` / `AreaChart` with hover crosshair, `BarChart` & `DonutChart` | **0** |
 | `panel/` | Collapsible `Accordion`, left/right/bottom slide-over `Drawer`, workflow `Stepper` & `Timeline` | **0** |
 | `code/` | Multi-line `Textarea`, pure-Go syntax-highlighted `CodeBlock` & O(visible) `VirtualList` | **0** |
+| `kanban/` | Drag-and-drop `BoardState` & `Render` with WIP limits, priority stripes & inline card composer | **0** |
+| `colorpicker/` | 2D GPU Saturation-Value gradient canvas, 360-deg Hue bar, swatches & `Popover` | **0** |
+| `inspector/` | Pure-Go LCS `DiffViewer` (`Unified`/`Split`), collapsible `JSONTree` & categorized `PropertyGrid` | **0** |
 | `topology/` | Self-contained ReactFlow-aligned diagram editor: LR/TB auto-layout, marquee multi-select, alignment tools, 4-side port routing, Bezier/SmoothStep/Step/Straight edges, magnetic snap guides, MiniMap, JSON modal & Node/Multi/Edge Inspector | **0** |
 
 ### Convenience Barrels & Showcase
@@ -83,6 +86,6 @@ CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
 ```
 
 Confirm:
-1. `TestAtomicPackagesZeroSiblingCoupling` passes (0 sibling `nothing/*` imports across all 20 atomic packages).
+1. `TestAtomicPackagesZeroSiblingCoupling` passes (0 sibling `nothing/*` imports across all 23 atomic packages).
 2. Zero CJK characters, zero emoji, and zero domain-specific references across all tracked `.go`, `.md`, and `.yml` files.
 3. Valid dual SPDX headers (`MIT AND LicenseRef-MITNC-1.0`) on all authored `.go` files.
