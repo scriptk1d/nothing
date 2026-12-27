@@ -6,8 +6,6 @@ package window
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/scriptk1d/nothing/icons"
 )
 
 // TabColorPreset defines one semantic environment color tag for tab differentiation.
@@ -99,6 +97,11 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 						cfg.OnSelect(t.ID)
 					}
 				}).
+				OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerRelease && ev.Button == 2 && !t.Pinned && cfg.OnClose != nil {
+						cfg.OnClose(t.ID)
+					}
+				}).
 				ContextMenu(func(m *ui.Menu) {
 					if cfg.OnTogglePin != nil {
 						lbl := "Pin Tab"
@@ -138,7 +141,7 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 				Children(func() {
 					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Hex(dotHex)), s.Shrink(0))
 					if t.Pinned {
-						ui.Icon(icons.Pin).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent), s.Shrink(0))
+						ui.Icon(svgPin).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent), s.Shrink(0))
 					} else if t.Icon != nil {
 						ui.Icon(t.Icon).Style(s.Width(11), s.Height(11), s.TextColor(textCol), s.Shrink(0))
 					}
@@ -160,7 +163,7 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 								s.Cursor(s.CursorPointer),
 							).
 							Children(func() {
-								ui.Icon(icons.Close).Style(s.Width(9), s.Height(9))
+								ui.Icon(svgClose).Style(s.Width(9), s.Height(9))
 							})
 					}
 				})
@@ -180,7 +183,7 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 					s.Shrink(0),
 				).
 				Children(func() {
-					ui.Icon(icons.Plus).Style(s.Width(11), s.Height(11))
+					ui.Icon(svgPlus).Style(s.Width(11), s.Height(11))
 				})
 		}
 

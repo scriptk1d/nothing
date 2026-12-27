@@ -6,8 +6,6 @@ package window
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/scriptk1d/nothing/icons"
 )
 
 // SubWindowSpec configures a newly opened floating sub-window.
@@ -183,6 +181,38 @@ func (m *Manager) Close(id string) {
 	}
 }
 
+// CloseAll closes every floating sub-window managed by m.
+func (m *Manager) CloseAll() {
+	if m == nil {
+		return
+	}
+	m.Windows.Set([]*SubWindow{})
+	m.ZOrder.Set([]string{})
+	m.Active.Set("")
+}
+
+// Cascade neatly arranges all open floating sub-windows along a stepped diagonal.
+func (m *Manager) Cascade(startX, startY, step float32) {
+	if m == nil {
+		return
+	}
+	if startX <= 0 {
+		startX = 32
+	}
+	if startY <= 0 {
+		startY = 24
+	}
+	if step <= 0 {
+		step = 28
+	}
+	for i, sw := range m.Windows.Peek() {
+		sw.Maximized.Set(false)
+		sw.Shaded.Set(false)
+		sw.X.Set(startX + float32(i)*step)
+		sw.Y.Set(startY + float32(i)*step)
+	}
+}
+
 // ToggleShade rolls a floating sub-window up into its titlebar or restores it.
 func (m *Manager) ToggleShade(id string) {
 	if sw := m.Find(id); sw != nil {
@@ -339,21 +369,21 @@ func renderSingleSubWindow(mgr *Manager, sw *SubWindow, renderBody func(sw *SubW
 					ui.Spacer()
 
 					// Shade / Roll-up button
-					subWinHeaderBtn("Shade", icons.ChevronUp, func() {
+					subWinHeaderBtn("Shade", svgChevronUp, func() {
 						mgr.ToggleShade(sw.ID)
 					})
 					// Maximize / Restore button
 					ui.Dynamic(func() {
-						ic := icons.WinMaximize
+						ic := svgWinMaximize
 						if sw.Maximized.Get() {
-							ic = icons.WinRestore
+							ic = svgWinRestore
 						}
 						subWinHeaderBtn("Maximize", ic, func() {
 							mgr.ToggleMaximize(sw.ID)
 						})
 					})
 					// Close button
-					subWinHeaderBtn("Close", icons.Close, func() {
+					subWinHeaderBtn("Close", svgClose, func() {
 						mgr.Close(sw.ID)
 					})
 				})

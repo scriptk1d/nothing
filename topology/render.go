@@ -11,9 +11,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/scriptk1d/nothing/components"
-	"github.com/scriptk1d/nothing/icons"
 )
 
 // Config customizes the Topology studio, editor tools, HUD overlays, and host-app hooks.
@@ -131,7 +128,7 @@ func Render(st *State, cfg Config) {
 						}
 					}
 				}
-				components.RenderEmptyState(icons.Globe, cfg.EmptyTitle, cfg.EmptyDescription, action)
+				topoEmptyState(svgGlobe, cfg.EmptyTitle, cfg.EmptyDescription, action)
 				return
 			}
 
@@ -241,7 +238,7 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 				if cnt > 0 || key == "all" {
 					label = fmt.Sprintf("%s (%d)", opt.Label, cnt)
 				}
-				components.ChipButton(label, "", active, func() {
+				topoChipBtn(label, "", active, func() {
 					st.CategoryFilter.Set(key)
 					st.Bump()
 				})
@@ -252,7 +249,7 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 				if fn, ok := nodeByID[focusID]; ok && fn.Title != "" {
 					focusLabel = fn.Title
 				}
-				components.ChipButton("Focus: "+focusLabel+" x", "Clear focus isolation", true, func() {
+				topoChipBtn("Focus: "+focusLabel+" x", "Clear focus isolation", true, func() {
 					st.ClearFocus()
 				})
 			}
@@ -260,13 +257,13 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
 			if cfg.Editable {
-				components.PrimaryButtonSM("+ Node", func() {
+				topoPrimaryBtnSM("+ Node", func() {
 					spawnTemplateAtCenter(st, cfg, cfg.nodeTemplates()[0])
 				})
 
 				ui.Dynamic(func() {
 					selecting := st.SelectMode.Get()
-					components.ChipButton("Select", "Drag on canvas to box-select multiple nodes (or hold Shift)", selecting, func() {
+					topoChipBtn("Select", "Drag on canvas to box-select multiple nodes (or hold Shift)", selecting, func() {
 						next := !st.SelectMode.Peek()
 						st.SelectMode.Set(next)
 						if next {
@@ -278,7 +275,7 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 
 				ui.Dynamic(func() {
 					connecting := st.ConnectMode.Get()
-					components.ChipButton("Connect", "Click two nodes to link them (or drag any right handle)", connecting, func() {
+					topoChipBtn("Connect", "Click two nodes to link them (or drag any right handle)", connecting, func() {
 						next := !st.ConnectMode.Peek()
 						st.ConnectMode.Set(next)
 						if next {
@@ -289,7 +286,7 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 					})
 				})
 
-				components.SecondaryButtonSM("Auto Layout", func() {
+				topoSecondaryBtnSM("Auto Layout", func() {
 					st.AutoLayout()
 					if cfg.OnGraphChange != nil {
 						cfg.OnGraphChange(st.Graph.Peek())
@@ -301,7 +298,7 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 					if isTB {
 						lbl = "TB"
 					}
-					components.ChipButton(lbl, "Toggle Horizontal (LR) / Vertical (TB) auto-layout", isTB, func() {
+					topoChipBtn(lbl, "Toggle Horizontal (LR) / Vertical (TB) auto-layout", isTB, func() {
 						st.ToggleLayoutDirection()
 						if cfg.OnGraphChange != nil {
 							cfg.OnGraphChange(st.Graph.Peek())
@@ -309,12 +306,12 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 					})
 				})
 
-				components.GhostIconButton(icons.ArrowLeft, "Undo (Ctrl+Z)", false, func() {
+				topoGhostIconBtn(svgArrowLeft, "Undo (Ctrl+Z)", false, func() {
 					if st.Undo() && cfg.OnGraphChange != nil {
 						cfg.OnGraphChange(st.Graph.Peek())
 					}
 				})
-				components.GhostIconButton(icons.ArrowRight, "Redo (Ctrl+Shift+Z)", false, func() {
+				topoGhostIconBtn(svgArrowRight, "Redo (Ctrl+Shift+Z)", false, func() {
 					if st.Redo() && cfg.OnGraphChange != nil {
 						cfg.OnGraphChange(st.Graph.Peek())
 					}
@@ -324,12 +321,10 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 			}
 
 			ui.Box().Style(s.Width(164), s.Shrink(0)).Children(func() {
-				components.SearchInput(st.SearchQuery, components.SearchInputOptions{
-					Placeholder: func() string { return cfg.SearchPlaceholder },
-				})
+				topoSearchInput(st.SearchQuery, cfg.SearchPlaceholder)
 			})
 			if cfg.OnRefresh != nil {
-				components.GhostIconButton(icons.Refresh, "Refresh topology", false, cfg.OnRefresh)
+				topoGhostIconBtn(svgRefresh, "Refresh topology", false, cfg.OnRefresh)
 			}
 			if cfg.RenderToolbarExtra != nil {
 				cfg.RenderToolbarExtra()
@@ -1606,7 +1601,7 @@ func renderFloatingZoom(st *State, cfg Config, tree LayoutGraph) {
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
 		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.28)}),
 	).Children(func() {
-		components.SecondaryButtonSM("-", func() {
+		topoSecondaryBtnSM("-", func() {
 			st.ZoomAt(-10, st.viewportW*0.5, st.viewportH*0.5)
 		})
 		ui.Text(func() string {
@@ -1615,28 +1610,28 @@ func renderFloatingZoom(st *State, cfg Config, tree LayoutGraph) {
 			s.Width(38), s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text),
 			s.NoWrap(true),
 		)
-		components.SecondaryButtonSM("+", func() {
+		topoSecondaryBtnSM("+", func() {
 			st.ZoomAt(10, st.viewportW*0.5, st.viewportH*0.5)
 		})
 		ui.Box().Style(s.Width(1), s.Height(14), s.Background(s.Palette.Border))
-		components.SecondaryButtonSM("Fit", func() {
+		topoSecondaryBtnSM("Fit", func() {
 			st.FitToLayout(tree, cfg.ShowInspector && (st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != ""))
 		})
-		components.SecondaryButtonSM("Reset", func() {
+		topoSecondaryBtnSM("Reset", func() {
 			st.ResetLayout()
 		})
 		ui.Box().Style(s.Width(1), s.Height(14), s.Background(s.Palette.Border))
 		ui.Dynamic(func() {
 			bgName := string(st.Background.Get())
 			lbl := "Grid: " + strings.ToUpper(bgName[:1]) + bgName[1:]
-			components.SecondaryButtonSM(lbl, func() {
+			topoSecondaryBtnSM(lbl, func() {
 				st.CycleBackground()
 			})
 		})
 		if cfg.Editable {
 			ui.Dynamic(func() {
 				snap := st.SnapToGrid.Get()
-				components.ChipButton("Snap", "Snap dragged nodes to grid", snap, func() {
+				topoChipBtn("Snap", "Snap dragged nodes to grid", snap, func() {
 					st.SnapToGrid.Set(!st.SnapToGrid.Peek())
 				})
 			})
@@ -1646,12 +1641,12 @@ func renderFloatingZoom(st *State, cfg Config, tree LayoutGraph) {
 				if locked {
 					lbl = "Locked"
 				}
-				components.ChipButton(lbl, "Lock or unlock node dragging and connecting", locked, func() {
+				topoChipBtn(lbl, "Lock or unlock node dragging and connecting", locked, func() {
 					st.Locked.Set(!st.Locked.Peek())
 				})
 			})
 			ui.Box().Style(s.Width(1), s.Height(14), s.Background(s.Palette.Border))
-			components.SecondaryButtonSM("JSON", func() {
+			topoSecondaryBtnSM("JSON", func() {
 				st.OpenJSONModal()
 			})
 		}
@@ -1864,7 +1859,7 @@ func renderJSONModal(st *State, cfg Config) {
 					ui.Text("Diagram JSON Export / Import").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 					ui.Text("Copy the serialized diagram or paste JSON to replace the canvas (Undo supported).").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 				})
-				components.GhostIconButton(icons.Close, "Close JSON dialog", false, func() {
+				topoGhostIconBtn(svgClose, "Close JSON dialog", false, func() {
 					st.CloseJSONModal()
 				})
 			})
@@ -1882,10 +1877,10 @@ func renderJSONModal(st *State, cfg Config) {
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(8)).Children(func() {
-				components.SecondaryButtonSM("Close", func() {
+				topoSecondaryBtnSM("Close", func() {
 					st.CloseJSONModal()
 				})
-				components.PrimaryButtonSM("Apply JSON", func() {
+				topoPrimaryBtnSM("Apply JSON", func() {
 					if err := st.ApplyJSON(st.JSONDraft.Peek()); err == nil && cfg.OnGraphChange != nil {
 						cfg.OnGraphChange(st.Graph.Peek())
 					}

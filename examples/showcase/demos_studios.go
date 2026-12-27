@@ -9,7 +9,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/scriptk1d/nothing/components"
+	"github.com/scriptk1d/nothing/badge"
+	"github.com/scriptk1d/nothing/button"
+	"github.com/scriptk1d/nothing/card"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
@@ -46,7 +48,7 @@ func (a *showcaseState) renderTopologyDemo() {
 	}
 	cfg.RenderInspectorFooter = func(n *topology.LayoutNode) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			components.SecondaryButtonSM("Reset Pos", func() {
+			button.SecondarySM("Reset Pos", func() {
 				a.topoState.ResetNodeOffset(n.ID)
 			})
 		})
@@ -59,30 +61,33 @@ func (a *showcaseState) renderSplitLayoutDemo() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(6), s.Width(s.Fill)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
-				components.SecondaryButtonSM("Split Left", func() {
+				button.SecondarySM("Split Left", func() {
 					paneCounter++
 					a.splitTree.Split(a.splitTree.ActivePaneID.Peek(), fmt.Sprintf("workspace-%d", paneCounter), layout.SplitLeft)
 				})
-				components.SecondaryButtonSM("Split Right", func() {
+				button.SecondarySM("Split Right", func() {
 					paneCounter++
 					a.splitTree.Split(a.splitTree.ActivePaneID.Peek(), fmt.Sprintf("workspace-%d", paneCounter), layout.SplitRight)
 				})
-				components.SecondaryButtonSM("Split Up", func() {
+				button.SecondarySM("Split Up", func() {
 					paneCounter++
 					a.splitTree.Split(a.splitTree.ActivePaneID.Peek(), fmt.Sprintf("workspace-%d", paneCounter), layout.SplitUp)
 				})
-				components.SecondaryButtonSM("Split Down", func() {
+				button.SecondarySM("Split Down", func() {
 					paneCounter++
 					a.splitTree.Split(a.splitTree.ActivePaneID.Peek(), fmt.Sprintf("workspace-%d", paneCounter), layout.SplitDown)
 				})
-				components.PrimaryButtonSM("Toggle Zoom", func() {
+				button.SecondarySM("Equalize 50/50", func() {
+					a.splitTree.Equalize()
+				})
+				button.PrimarySM("Toggle Zoom", func() {
 					a.splitTree.ToggleZoom(a.splitTree.ActivePaneID.Peek())
 				})
 			})
 			ui.Dynamic(func() {
 				leaves := len(a.splitTree.LeafIDs())
 				_ = a.splitTree.Root.Get()
-				components.StatusBadge(fmt.Sprintf("%d Active Panes", leaves), components.ToneAccent)
+				badge.Status(fmt.Sprintf("%d Active Panes", leaves), badge.ToneAccent)
 			})
 		})
 
@@ -96,10 +101,10 @@ func (a *showcaseState) renderSplitLayoutDemo() {
 		).Children(func() {
 			a.splitTree.Render(func(paneID string, focused bool) {
 				border := s.Palette.Border
-				tone := components.ToneNeutral
+				tone := badge.ToneNeutral
 				if focused {
 					border = s.Palette.Accent
-					tone = components.ToneAccent
+					tone = badge.ToneAccent
 				}
 				ui.Column().
 					OnClick(func() {
@@ -118,14 +123,14 @@ func (a *showcaseState) renderSplitLayoutDemo() {
 						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 							ui.Text("Pane: "+paneID).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 							if focused {
-								components.StatusBadge("Focused", tone)
+								badge.Status("Focused", tone)
 							}
 						})
 						ui.Text("Click any pane to focus it, drag dividers to resize, or drag to edge to snap-collapse.").
 							Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 						if a.splitTree.IsSplit() {
 							ui.Row().Style(s.Align(s.Center)).Children(func() {
-								components.DangerButtonSM("Close Pane", func() {
+								button.DangerSM("Close Pane", func() {
 									a.splitTree.Remove(paneID)
 								})
 							})
@@ -145,13 +150,13 @@ func (a *showcaseState) renderThemeEditorDemo() {
 		s.Gap(14),
 		s.Overflow(s.Scroll),
 	).Children(func() {
-		components.Card(func() {
-			components.SectionHeader(
+		card.Card(func() {
+			card.Header(
 				icons.Star,
 				fmt.Sprintf("OKLab Theme Engine (%d Built-In Schemes)", len(allThemes)),
 				"Select a featured scheme or open Ctrl+K to search all built-in dark and light schemes",
 				func() {
-					components.SecondaryButtonSM("Browse All in Ctrl+K", func() {
+					button.SecondarySM("Browse All in Ctrl+K", func() {
 						a.cmdPalette.Open()
 					})
 				},
@@ -161,7 +166,7 @@ func (a *showcaseState) renderThemeEditorDemo() {
 				ui.Row().Style(s.Gap(6), s.Wrap(true), s.Width(s.Fill)).Children(func() {
 					for _, name := range theme.Featured() {
 						n := name
-						components.ChipButton(n, "Switch to "+n, cur == n, func() {
+						button.Chip(n, "Switch to "+n, cur == n, func() {
 							a.themeMgr.SetByName(n)
 							a.statusToast.Set("Applied built-in theme: " + n)
 						})
@@ -170,8 +175,8 @@ func (a *showcaseState) renderThemeEditorDemo() {
 			})
 		})
 
-		components.Card(func() {
-			components.SectionHeader(
+		card.Card(func() {
+			card.Header(
 				icons.Edit,
 				"16-Color ANSI Theme Editor & JSON/TOML Importer",
 				"Clone a preset, paint any of the 16 ANSI slots, preview live, or paste JSON/TOML",
@@ -194,8 +199,8 @@ func (a *showcaseState) renderKeymapStudioDemo() {
 		s.Gap(14),
 		s.Overflow(s.Scroll),
 	).Children(func() {
-		components.Card(func() {
-			components.SectionHeader(
+		card.Card(func() {
+			card.Header(
 				icons.Command,
 				"Interactive Keybinding Studio",
 				"Click Record to capture live modifier+key chords with automatic duplicate-conflict detection",

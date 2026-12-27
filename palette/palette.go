@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-// Package palette provides a high-level reusable Command Palette controller and
-// theme-switching entry generator built on top of MyGo's ui/command package.
+// Package palette provides an atomic, zero-sibling-dependency Command Palette
+// controller and theme-switching entry generator built on top of MyGo's ui/command.
 package palette
 
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/command"
-
-	"github.com/scriptk1d/nothing/theme"
 )
+
+// ThemeSource abstracts any live theme manager (such as *theme.Manager) via structural
+// typing so package palette remains decoupled from package theme and its built-in schemes.
+type ThemeSource interface {
+	ThemeNames(featuredOnly bool) []string
+	SelectTheme(name string)
+}
 
 // Entry describes one searchable action inside the Command Palette.
 // If OnSelect is non-nil, Mount invokes it automatically when the item is chosen.
@@ -113,21 +118,13 @@ func Mount(ctrl *Controller, entriesFn func() []Entry, onInvoke func(id string))
 	})
 }
 
-// ThemeEntries builds live-switchable Command Palette entries for built-in themes.
-// Set featuredOnly=true for the curated 10-theme subset or false for all 400+ schemes.
-func ThemeEntries(mgr *theme.Manager, featuredOnly bool) []Entry {
-	if mgr == nil {
+// ThemeEntries builds live-switchable Command Palette entries from any ThemeSource
+// (including *theme.Manager). Set featuredOnly=true for featured schemes or false for all schemes.
+func ThemeEntries(src ThemeSource, featuredOnly bool) []Entry {
+	if src == nil {
 		return nil
 	}
-	var names []string
-	if featuredOnly {
-		names = theme.Featured()
-	} else {
-		names = theme.List(mgr.ExtraDirs...)
-		if len(names) == 0 {
-			names = theme.Featured()
-		}
-	}
+	names := src.ThemeNames(featuredOnly)
 	entries := make([]Entry, 0, len(names))
 	for _, name := range names {
 		n := name
@@ -137,7 +134,7 @@ func ThemeEntries(mgr *theme.Manager, featuredOnly bool) []Entry {
 			Detail:   "Switch active OKLab-derived UI and palette theme",
 			Keywords: "theme color palette dark light appearance " + n,
 			OnSelect: func() {
-				mgr.SetByName(n)
+				src.SelectTheme(n)
 			},
 		})
 	}

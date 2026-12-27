@@ -3,11 +3,22 @@
 
 package palette
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/scriptk1d/nothing/theme"
-)
+type mockThemeSource struct {
+	active string
+}
+
+func (m *mockThemeSource) ThemeNames(featuredOnly bool) []string {
+	if featuredOnly {
+		return []string{"Catppuccin Mocha", "Dracula"}
+	}
+	return []string{"Catppuccin Mocha", "Dracula", "Nord", "Tokyo Night"}
+}
+
+func (m *mockThemeSource) SelectTheme(name string) {
+	m.active = name
+}
 
 func TestControllerToggle(t *testing.T) {
 	ctrl := NewController()
@@ -25,15 +36,15 @@ func TestControllerToggle(t *testing.T) {
 }
 
 func TestThemeEntriesSwitchTheme(t *testing.T) {
-	mgr := theme.NewManager("Catppuccin Mocha")
-	featured := ThemeEntries(mgr, true)
-	if len(featured) == 0 {
-		t.Fatal("expected featured theme entries")
+	src := &mockThemeSource{active: "Catppuccin Mocha"}
+	featured := ThemeEntries(src, true)
+	if len(featured) != 2 {
+		t.Fatalf("expected 2 featured theme entries, got %d", len(featured))
 	}
 
-	all := ThemeEntries(mgr, false)
-	if len(all) < len(featured) {
-		t.Fatalf("expected all theme entries (%d) >= featured (%d)", len(all), len(featured))
+	all := ThemeEntries(src, false)
+	if len(all) != 4 {
+		t.Fatalf("expected 4 total theme entries, got %d", len(all))
 	}
 
 	for _, entry := range featured {
@@ -42,7 +53,7 @@ func TestThemeEntriesSwitchTheme(t *testing.T) {
 			break
 		}
 	}
-	if got := mgr.Name.Peek(); got != "Dracula" {
-		t.Fatalf("expected theme manager to switch to Dracula, got %q", got)
+	if src.active != "Dracula" {
+		t.Fatalf("expected theme source to switch to Dracula, got %q", src.active)
 	}
 }

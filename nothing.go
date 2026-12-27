@@ -1,31 +1,37 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-// Package nothing provides a high-level facade over the reusable pure-Go (CGO_ENABLED=0)
-// MyGo GPU UI component library for building cross-platform desktop applications.
+// Package nothing provides an optional high-level facade over the pure-Go
+// (CGO_ENABLED=0) MyGo GPU UI component library.
 //
-// For fine-grained imports, applications can import individual subpackages directly:
-//   - github.com/scriptk1d/nothing/theme      (OKLab UI theme derivation, 400+ schemes & 16-color editor)
-//   - github.com/scriptk1d/nothing/topology   (Collapsible multi-level Topology canvas & Node Inspector)
-//   - github.com/scriptk1d/nothing/components (Buttons, modals, cards, ISO 9241-115 inputs, table headers, zoom)
-//   - github.com/scriptk1d/nothing/icons      (70+ pure-path 16x16 vector SVG icons)
-//   - github.com/scriptk1d/nothing/tree       (GPU dashed parent-child rails & drill-down breadcrumbs)
-//   - github.com/scriptk1d/nothing/layout     (Recursive 4-directional split-pane tree)
-//   - github.com/scriptk1d/nothing/keymap     (Shortcut parsing, conflict detection & live-recording studio)
-//   - github.com/scriptk1d/nothing/palette    (Command Palette controller & built-in theme switcher entries)
-//   - github.com/scriptk1d/nothing/window     (Frameless GPU titlebar, z-ordered floating sub-windows & tab strip)
+// Every UI primitive and studio in nothing is engineered for atomic, zero-coupled
+// imports — each of the 16 atomic subpackages imports zero other nothing/* packages:
+//   - github.com/scriptk1d/nothing/button   (3-tier 28px/24px/21px buttons, chips & ghost icons)
+//   - github.com/scriptk1d/nothing/badge    (Status badges, tinted pills & initials avatars)
+//   - github.com/scriptk1d/nothing/card     (Surface cards, section headers, KPI metrics & dividers)
+//   - github.com/scriptk1d/nothing/input    (ISO 9241-115 search, password, switch, checkbox & segmented)
+//   - github.com/scriptk1d/nothing/feedback (Alerts, progress bars, info popovers, empty states & skeletons)
+//   - github.com/scriptk1d/nothing/dialog   (Modal backdrop/panel chrome & declarative modal dialog)
+//   - github.com/scriptk1d/nothing/table    (Sortable headers & generic reactive DataTable[T])
+//   - github.com/scriptk1d/nothing/zoom     (Stepped interface zoom controller & page options)
+//   - github.com/scriptk1d/nothing/icons    (79 pure-path 16x16 vector SVG icons)
+//   - github.com/scriptk1d/nothing/theme    (OKLab UI theme derivation, 617 schemes & 16-color editor)
+//   - github.com/scriptk1d/nothing/palette  (Command Palette controller & structural ThemeSource adapter)
+//   - github.com/scriptk1d/nothing/keymap   (Shortcut parser, conflict detector & searchable recording studio)
+//   - github.com/scriptk1d/nothing/layout   (Recursive 4-directional split-pane tree with Equalize & Zoom)
+//   - github.com/scriptk1d/nothing/tree     (GPU dashed parent-child rails & drill-down breadcrumbs)
+//   - github.com/scriptk1d/nothing/window   (Frameless GPU titlebar, z-ordered floating sub-windows & tab strip)
+//   - github.com/scriptk1d/nothing/topology (ReactFlow-aligned interactive diagram editor & Node/Edge Inspector)
 package nothing
 
 import (
-	"github.com/egoist/mygo/ui"
-
-	"github.com/scriptk1d/nothing/components"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
 	"github.com/scriptk1d/nothing/window"
+	"github.com/scriptk1d/nothing/zoom"
 )
 
 // NewThemeManager creates a reactive theme manager initialized with initialThemeName
@@ -40,8 +46,8 @@ func NewThemeEditorState() *theme.EditorState {
 }
 
 // NewZoomController creates a reactive interface zoom controller clamped to [50, 250].
-func NewZoomController(initialPct int) *components.ZoomController {
-	return components.NewZoomController(initialPct)
+func NewZoomController(initialPct int) *zoom.Controller {
+	return zoom.New(initialPct)
 }
 
 // NewSplitTree creates a recursive 4-directional split-pane controller starting with initialPaneID.
@@ -69,24 +75,10 @@ func NewPaletteController() *palette.Controller {
 	return palette.NewController()
 }
 
-// BindThemeAndZoom wires a theme.Manager and components.ZoomController to the active MyGo ui.Context
-// inside a root ui.View so theme switches and zoom changes propagate immediately across the window.
-func BindThemeAndZoom(themeMgr *theme.Manager, zoomCtrl *components.ZoomController) {
-	ctx := ui.Current()
-	if ctx == nil {
-		return
-	}
-	if themeMgr != nil {
-		ui.Effect(func() {
-			if th := themeMgr.UITheme.Get(); th != nil {
-				ctx.SetTheme(th)
-			}
-		})
-	}
-	if zoomCtrl != nil {
-		zoomCtrl.AttachContext(ctx)
-		ui.Effect(func() {
-			ctx.SetZoom(zoomCtrl.Factor())
-		})
-	}
+// BindThemeAndZoom wires a theme.Manager and zoom.Controller to the active MyGo ui.Context
+// inside a root ui.View. For atomic usage without importing root nothing, call
+// theme.Bind(themeMgr) and zoom.Bind(zoomCtrl) directly.
+func BindThemeAndZoom(themeMgr *theme.Manager, zoomCtrl *zoom.Controller) {
+	theme.Bind(themeMgr)
+	zoom.Bind(zoomCtrl)
 }

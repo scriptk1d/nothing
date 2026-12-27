@@ -4,16 +4,90 @@
 package nothing_test
 
 import (
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/scriptk1d/nothing"
 	"github.com/scriptk1d/nothing/keymap"
+	"github.com/scriptk1d/nothing/palette"
 )
 
-func TestFacadeConstructors(t *testing.T) {
+// AtomicPackages enumerates all 16 standalone atomic packages in nothing.
+// None of these packages may import any other github.com/scriptk1d/nothing/* package.
+var AtomicPackages = []string{
+	"badge",
+	"button",
+	"card",
+	"dialog",
+	"feedback",
+	"icons",
+	"input",
+	"keymap",
+	"layout",
+	"palette",
+	"table",
+	"theme",
+	"topology",
+	"tree",
+	"window",
+	"zoom",
+}
+
+func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
+	fset := token.NewFileSet()
+	for _, pkgDir := range AtomicPackages {
+		entries, err := os.ReadDir(pkgDir)
+		if err != nil {
+			t.Fatalf("failed to read atomic package dir %q: %v", pkgDir, err)
+		}
+		goFiles := 0
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+				continue
+			}
+			goFiles++
+			fullPath := filepath.Join(pkgDir, entry.Name())
+			f, err := parser.ParseFile(fset, fullPath, nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatalf("failed to parse imports of %s: %v", fullPath, err)
+			}
+			for _, imp := range f.Imports {
+				impPath := strings.Trim(imp.Path.Value, `"`)
+				if impPath == "github.com/scriptk1d/nothing" || strings.HasPrefix(impPath, "github.com/scriptk1d/nothing/") {
+					t.Errorf("atomic package %q file %s must have zero sibling coupling, but imports %q",
+						pkgDir, fullPath, impPath)
+				}
+			}
+		}
+		if goFiles == 0 {
+			t.Fatalf("atomic package %q contains 0 Go files", pkgDir)
+		}
+	}
+}
+
+func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 	tm := nothing.NewThemeManager("Nord")
 	if tm.Name.Peek() != "Nord" {
 		t.Fatalf("expected Nord theme, got %q", tm.Name.Peek())
+	}
+
+	// Verify *theme.Manager structurally satisfies palette.ThemeSource without coupling.
+	entries := palette.ThemeEntries(tm, true)
+	if len(entries) == 0 {
+		t.Fatal("expected palette.ThemeEntries to accept *theme.Manager via structural typing")
+	}
+	for _, e := range entries {
+		if e.ID == "theme:Dracula" && e.OnSelect != nil {
+			e.OnSelect()
+			break
+		}
+	}
+	if tm.Name.Peek() != "Dracula" {
+		t.Fatalf("expected theme switch to Dracula via palette entry, got %q", tm.Name.Peek())
 	}
 
 	ed := nothing.NewThemeEditorState()

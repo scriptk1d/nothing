@@ -10,8 +10,6 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/scriptk1d/nothing/icons"
 )
 
 // MenuSpec defines one top-level dropdown menu mounted in a frameless TitleBar.
@@ -171,15 +169,15 @@ func RenderWindowControls(cfg WindowControlsConfig, barHeight float32) ui.Elemen
 				s.Cursor(s.CursorPointer),
 			).
 			Children(func() {
-				ui.Icon(icons.WinMinimize).Style(s.Width(11), s.Height(11))
+				ui.Icon(svgWinMinimize).Style(s.Width(11), s.Height(11))
 			})
 
 		ui.Dynamic(func() {
 			isMax := cfg.Maximized != nil && cfg.Maximized.Get()
-			ic := icons.WinMaximize
+			ic := svgWinMaximize
 			tip := "Maximize"
 			if isMax {
-				ic = icons.WinRestore
+				ic = svgWinRestore
 				tip = "Restore"
 			}
 			ui.ButtonBase().
@@ -231,7 +229,7 @@ func RenderWindowControls(cfg WindowControlsConfig, barHeight float32) ui.Elemen
 				s.Cursor(s.CursorPointer),
 			).
 			Children(func() {
-				ui.Icon(icons.Close).Style(s.Width(11), s.Height(11))
+				ui.Icon(svgClose).Style(s.Width(11), s.Height(11))
 			})
 	})
 }

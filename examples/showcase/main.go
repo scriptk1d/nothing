@@ -16,7 +16,8 @@ import (
 	"github.com/egoist/mygo/ui/command"
 
 	"github.com/scriptk1d/nothing"
-	"github.com/scriptk1d/nothing/components"
+	"github.com/scriptk1d/nothing/button"
+	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
@@ -25,12 +26,13 @@ import (
 	"github.com/scriptk1d/nothing/topology"
 	"github.com/scriptk1d/nothing/tree"
 	"github.com/scriptk1d/nothing/window"
+	"github.com/scriptk1d/nothing/zoom"
 )
 
 type showcaseState struct {
 	themeMgr    *theme.Manager
 	themeEditor *theme.EditorState
-	zoomCtrl    *components.ZoomController
+	zoomCtrl    *zoom.Controller
 	topoState   *topology.State
 	splitTree   *layout.SplitTree
 	cmdPalette  *palette.Controller
@@ -69,11 +71,11 @@ type navSection struct {
 }
 
 var sidebarNav = []navSection{
-	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "9", Icon: icons.Home},
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "16", Icon: icons.Home},
 	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "4-LVL", Icon: icons.Globe},
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
 	{ID: "controls", Category: "UI ELEMENTS", Label: "Controls & Table", Icon: icons.Edit},
-	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "78", Icon: icons.Explorer},
+	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "79", Icon: icons.Explorer},
 	{ID: "split", Category: "WORKSPACE", Label: "Split Panes", Icon: icons.SplitH},
 	{ID: "theme", Category: "STUDIOS", Label: "Theme Studio", Badge: "617", Icon: icons.Star},
 	{ID: "keymap", Category: "STUDIOS", Label: "Keymap & Palette", Icon: icons.Command},
@@ -94,7 +96,7 @@ func newShowcaseState() *showcaseState {
 			{ID: "tab_topology", Label: "Topology", Description: "Collapsible multi-level topology canvas", DefaultBinding: "Ctrl+2"},
 			{ID: "tab_windows", Label: "Windows & Tabs", Description: "Frameless titlebar, floating sub-windows & tab strip", DefaultBinding: "Ctrl+3"},
 			{ID: "tab_controls", Label: "Controls & Table", Description: "Buttons, badges, inputs, modals, sortable table", DefaultBinding: "Ctrl+4"},
-			{ID: "tab_tree_icons", Label: "Tree & Icons", Description: "Dashed tree rails, breadcrumbs & 78 vector icons", DefaultBinding: "Ctrl+5"},
+			{ID: "tab_tree_icons", Label: "Tree & Icons", Description: "Dashed tree rails, breadcrumbs & 79 vector icons", DefaultBinding: "Ctrl+5"},
 			{ID: "tab_split", Label: "Split Panes", Description: "4-directional recursive split-pane tree", DefaultBinding: "Ctrl+6"},
 			{ID: "tab_theme", Label: "Theme Studio", Description: "16-color ANSI editor & JSON/TOML importer", DefaultBinding: "Ctrl+7"},
 			{ID: "tab_keymap", Label: "Keymap & Palette", Description: "Live shortcut recorder & conflict detector", DefaultBinding: "Ctrl+8"},
@@ -157,7 +159,7 @@ func main() {
 			Height:    860,
 			MinWidth:  960,
 			MinHeight: 600,
-			Page:      components.BuildWindowPageOptions(false),
+			Page:      zoom.BuildPageOptions(false),
 			Content:   ui.View(app.renderRootView),
 		})
 	})
@@ -384,13 +386,13 @@ func (a *showcaseState) renderSidebar() {
 				)
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				components.SecondaryButtonSM("Dark", func() {
+				button.SecondarySM("Dark", func() {
 					a.themeMgr.SetByName("Catppuccin Mocha")
 				})
-				components.SecondaryButtonSM("Light", func() {
+				button.SecondarySM("Light", func() {
 					a.themeMgr.SetByName("Catppuccin Latte")
 				})
-				components.PrimaryButtonSM("Ctrl+K", func() {
+				button.PrimarySM("Ctrl+K", func() {
 					a.cmdPalette.Open()
 				})
 			})
@@ -420,15 +422,15 @@ func (a *showcaseState) renderPageHeader() {
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			components.GhostIconTextPillButton(icons.Search, "Search components & themes (Ctrl+K)", "Open Command Palette", false, func() {
+			button.GhostIconTextPill(icons.Search, "Search components & themes (Ctrl+K)", "Open Command Palette", false, func() {
 				a.cmdPalette.Open()
 			})
-			components.SecondaryButtonSM("-", func() { a.zoomCtrl.Step(-1) })
+			button.SecondarySM("-", func() { a.zoomCtrl.Step(-1) })
 			ui.Text(func() string {
 				return fmt.Sprintf("%d%%", a.zoomCtrl.Percent.Get())
 			}).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-			components.SecondaryButtonSM("+", func() { a.zoomCtrl.Step(1) })
-			components.SecondaryButtonSM("Modal", func() { a.modalOpen.Set(true) })
+			button.SecondarySM("+", func() { a.zoomCtrl.Step(1) })
+			button.SecondarySM("Modal", func() { a.modalOpen.Set(true) })
 		})
 	})
 }
@@ -478,40 +480,21 @@ func (a *showcaseState) renderStatusBar() {
 }
 
 func (a *showcaseState) renderDemoModal() {
-	ui.Show(func() bool { return a.modalOpen.Get() }, func() {
-		ui.Box().
-			OnClick(func() { a.modalOpen.Set(false) }).
-			Style(
-				s.Position(s.Absolute),
-				s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
-				s.Background(components.ModalBackdropColor()),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).
-			Children(func() {
-				panel := ui.Column().Style(s.Gap(12))
-				components.ApplyCompactDialogPanelStyle(panel, 460)
-				panel.Children(func() {
-					components.SectionHeader(
-						icons.Shield,
-						"Compact Modal Dialog",
-						"Centered dialog with theme-adaptive backdrop and crisp 1px border",
-						func() {
-							components.GhostIconButton(icons.Close, "Close modal", false, func() {
-								a.modalOpen.Set(false)
-							})
-						},
-					)
-					ui.Text("Built with components.ModalBackdropColor() and components.ApplyCompactDialogPanelStyle(). Automatically adapts to dark and light themes.").
-						Style(s.FontSize(11.5), s.TextColor(s.Palette.Text), s.Width(s.Fill))
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-						components.SecondaryButton("Cancel", func() { a.modalOpen.Set(false) })
-						components.PrimaryButton("Confirm", func() {
-							a.modalOpen.Set(false)
-							a.statusToast.Set("Modal dialog confirmed")
-						})
-					})
-				})
+	dialog.Render(dialog.Config{
+		Open:     a.modalOpen,
+		Title:    "Atomic Modal Dialog",
+		Subtitle: "Zero-coupled dialog.Render + button.Primary / Secondary (28px tier)",
+		Width:    460,
+		Body: func() {
+			ui.Text("Built with github.com/scriptk1d/nothing/dialog and github.com/scriptk1d/nothing/button. Each atomic package compiles independently with zero sibling coupling.").
+				Style(s.FontSize(11.5), s.TextColor(s.Palette.Text), s.Width(s.Fill))
+		},
+		Footer: func() {
+			button.Secondary("Cancel", func() { a.modalOpen.Set(false) })
+			button.Primary("Confirm", func() {
+				a.modalOpen.Set(false)
+				a.statusToast.Set("Atomic modal dialog confirmed")
 			})
+		},
 	})
 }

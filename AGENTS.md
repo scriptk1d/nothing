@@ -8,7 +8,8 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 - **Module**: `github.com/scriptk1d/nothing`
 - **Build constraint**: **100% pure Go (`CGO_ENABLED=0`)** across Linux, macOS, and Windows. Never introduce CGo dependencies or OS-specific syscalls unless cleanly isolated behind build-tagged files with pure-Go fallbacks.
-- **Dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific or product-domain packages; every package in `nothing` must remain general-purpose.
+- **Zero-coupled atomic architecture**: Every one of the **16 atomic packages** (`badge`, `button`, `card`, `dialog`, `feedback`, `icons`, `input`, `keymap`, `layout`, `palette`, `table`, `theme`, `topology`, `tree`, `window`, `zoom`) MUST have **zero imports of any other `github.com/scriptk1d/nothing/*` package**. Cross-package interoperability MUST be achieved via Go structural interfaces (such as `palette.ThemeSource` satisfied by `*theme.Manager`) or inside caller code. Only the optional convenience barrels (`/` root `nothing` and `components/`) and `examples/showcase` may import atomic packages.
+- **Third-party dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific or product-domain packages.
 - **License headers**: Every authored `.go` file (excluding generated `theme/builtin_themes.go`, which retains upstream MIT) MUST begin with:
   ```go
   // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
@@ -18,21 +19,36 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 ---
 
-## 2. Package Architecture
+## 2. Atomic Package Architecture
 
-| Package | Responsibility | Key Files |
+### 16 Zero-Coupled Atomic Packages
+
+| Package | Responsibility | Sibling Imports |
 | :--- | :--- | :--- |
-| `/` (`nothing`) | Root facade constructors & `BindThemeAndZoom` | `nothing.go`, `nothing_test.go` |
-| `topology/` | ReactFlow-aligned interactive diagram editor: freeform + auto-layout, drag-to-connect handles, Bezier/Step/Straight edges, grid snap, undo/redo, JSON export/import, MiniMap, live Node & Edge Inspector | `model.go`, `layout.go`, `state.go`, `render.go`, `inspector.go`, `minimap.go`, `topology_test.go` |
-| `window/` | Frameless GPU title/menu bar, OS window chrome controls, z-ordered draggable/resizable/shadeable floating sub-windows & pinnable/color-tagged tab strip | `titlebar.go`, `floating.go`, `tabs.go`, `window_test.go` |
-| `theme/` | OKLab palette derivation, 617 built-in schemes, Ghostty/JSON/TOML parsers, reactive `Manager`, 16-color `RenderEditor` | `manager.go`, `oklab.go`, `parse.go`, `editor.go`, `builtin_themes.go` |
-| `components/` | 3-tier buttons, alerts, progress bars, toggles, checkboxes, segmented controls, avatars, cards, badges, modals, ISO 9241-115 inputs, sortable tables, zoom controller | `buttons.go`, `surface.go`, `modals.go`, `inputs.go`, `table.go`, `zoom.go` |
-| `icons/` | 78 pure-path 16x16 vector SVG icons (`All()` validation) | `icons.go`, `icons_test.go` |
-| `tree/` | GPU dashed parent-child rails, double-click tracker, drill-down breadcrumbs | `tree.go`, `tree_test.go` |
-| `layout/` | 4-directional recursive `SplitTree` with `ToggleZoom` and edge snap-collapse | `split.go`, `split_test.go` |
-| `keymap/` | Chord parsing, canonicalization, conflict detection, reactive `Registry`, live-recording `RenderStudio` | `keymap.go`, `studio.go`, `keymap_test.go` |
-| `palette/` | Command Palette `Controller`, `Mount`, `ThemeEntries` | `palette.go`, `palette_test.go` |
-| `examples/showcase/` | TailwindAdmin-style categorized component gallery & headless screenshot renderer (`-screenshots <dir>`) | `main.go`, `demos_chrome.go`, `demos_controls.go`, `demos_studios.go`, `screenshots.go` |
+| `button/` | 3-tier (`28px`/`24px`/`21px`) buttons, chips, ghost icons & configurable `Render(Options)` | **0** |
+| `badge/` | Semantic `Tone`, `Status` badges, `Pill` tags & `Avatar` initials circles | **0** |
+| `card/` | Surface `Card`, section `Header`, `Divider` & KPI `Metric` tiles | **0** |
+| `input/` | ISO 9241-115 `Search`, `Password`, `Switch`, `Checkbox`, `Segmented` & `Field` | **0** |
+| `feedback/` | `Alert` banners, `Progress` bars, `InfoPopover`, `EmptyState` & `Skeleton` | **0** |
+| `dialog/` | `BackdropColor`, `ApplyPanelStyle` & declarative `Render(Config)` modal overlay | **0** |
+| `table/` | `CycleSort`, `SortableHeader` & generic reactive `Render[T]` (`DataTable`) | **0** |
+| `zoom/` | Stepped interface `Controller`, `Bind`, `ParsePct`, `PopulateMenu` & `BuildPageOptions` | **0** |
+| `icons/` | 79 pure-path 16x16 vector SVG icons (`All()` validation) | **0** |
+| `theme/` | OKLab UI derivation, `Bind`, 617 schemes, Ghostty/JSON/TOML parsers & 16-color `RenderEditor` | **0** |
+| `palette/` | Command Palette `Controller`, `Mount` & structural `ThemeSource` / `ThemeEntries` | **0** |
+| `keymap/` | Chord parser, conflict detector, reactive `Registry` & searchable live-recording `RenderStudio` | **0** |
+| `layout/` | 4-directional recursive `SplitTree` with `Equalize`, `ToggleZoom` & edge snap-collapse | **0** |
+| `tree/` | GPU dashed parent-child rails, double-click tracker & customizable `RenderBreadcrumbBar` | **0** |
+| `window/` | Frameless GPU title/menu bar, z-ordered floating sub-windows (`Cascade`/`CloseAll`) & pinnable tab strip | **0** |
+| `topology/` | Self-contained ReactFlow-aligned diagram editor: LR/TB auto-layout, marquee multi-select, alignment tools, 4-side port routing, Bezier/SmoothStep/Step/Straight edges, magnetic snap guides, MiniMap, JSON modal & Node/Multi/Edge Inspector | **0** |
+
+### Convenience Barrels & Showcase
+
+| Package | Responsibility |
+| :--- | :--- |
+| `/` (`nothing`) | Optional high-level facade constructors & `BindThemeAndZoom`, plus `TestAtomicPackagesZeroSiblingCoupling` |
+| `components/` | Optional backward-compatible barrel re-exporting `button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table` & `zoom` |
+| `examples/showcase/` | TailwindAdmin-style categorized gallery built purely from atomic package imports & headless screenshot generator (`-screenshots <dir>`) |
 
 ---
 
@@ -59,7 +75,10 @@ test -z "$(gofmt -l .)"
 CGO_ENABLED=0 go vet ./...
 CGO_ENABLED=0 go build ./...
 CGO_ENABLED=0 go test -count=1 ./...
-CGO_ENABLED=0 go run ./examples/showcase -screenshots /tmp/nothing-screenshots
+CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
 ```
 
-Confirm zero CJK characters and zero emoji across all tracked `.go`, `.md`, and `.yml` files, and verify SPDX headers on all authored `.go` files.
+Confirm:
+1. `TestAtomicPackagesZeroSiblingCoupling` passes (0 sibling `nothing/*` imports across all 16 atomic packages).
+2. Zero CJK characters, zero emoji, and zero domain-specific references across all tracked `.go`, `.md`, and `.yml` files.
+3. Valid dual SPDX headers (`MIT AND LicenseRef-MITNC-1.0`) on all authored `.go` files.

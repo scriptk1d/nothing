@@ -5,14 +5,18 @@ package main
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/scriptk1d/nothing/components"
+	"github.com/scriptk1d/nothing/badge"
+	"github.com/scriptk1d/nothing/button"
+	"github.com/scriptk1d/nothing/card"
+	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
+	"github.com/scriptk1d/nothing/input"
+	"github.com/scriptk1d/nothing/table"
 	"github.com/scriptk1d/nothing/tree"
 )
 
@@ -21,231 +25,195 @@ type serviceRow struct {
 	Region    string
 	LatencyMS int
 	Status    string
-	Tone      components.BadgeTone
+	Tone      badge.Tone
 }
 
 func (a *showcaseState) renderControlsAndTableDemo() {
 	baseRows := []serviceRow{
-		{Name: "edge-gateway-sg", Region: "ap-southeast-1", LatencyMS: 4, Status: "Online", Tone: components.ToneSuccess},
-		{Name: "auth-token-api", Region: "us-west-2", LatencyMS: 38, Status: "Online", Tone: components.ToneSuccess},
-		{Name: "billing-worker", Region: "eu-central-1", LatencyMS: 92, Status: "Degraded", Tone: components.ToneWarning},
-		{Name: "analytics-clickhouse", Region: "ap-northeast-1", LatencyMS: 19, Status: "Syncing", Tone: components.ToneAccent},
-		{Name: "legacy-smtp-relay", Region: "us-east-1", LatencyMS: 240, Status: "Offline", Tone: components.ToneDanger},
+		{Name: "edge-gateway-sg", Region: "ap-southeast-1", LatencyMS: 4, Status: "Online", Tone: badge.ToneSuccess},
+		{Name: "auth-token-api", Region: "us-west-2", LatencyMS: 38, Status: "Online", Tone: badge.ToneSuccess},
+		{Name: "billing-worker", Region: "eu-central-1", LatencyMS: 92, Status: "Degraded", Tone: badge.ToneWarning},
+		{Name: "legacy-smtp-relay", Region: "us-east-1", LatencyMS: 240, Status: "Offline", Tone: badge.ToneDanger},
 	}
 
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(16),
-		s.Gap(14),
+		s.Padding(12, 16),
+		s.Gap(10),
 		s.Overflow(s.Scroll),
 	).Children(func() {
-		// 1. Button Hierarchy & Status Badges Card
-		components.Card(func() {
-			components.SectionHeader(icons.Settings, "Button Hierarchy & Status Badges", "Strict 28px / 24px / 21px height tiers + semantic BadgeTone pills", func() {
-				components.InfoHelpPopover("Control Hierarchy", func() string {
-					return "Use 28px buttons in modal footers, 24px SM/Chip/Icon buttons in toolbars, and 21px pills in dense status bars."
-				})
-			})
-
-			ui.Text("Modal Footer Tier (28px)").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-				components.PrimaryButton("Primary CTA", func() { a.statusToast.Set("Clicked PrimaryButton (28px)") })
-				components.SecondaryButton("Secondary Action", func() { a.statusToast.Set("Clicked SecondaryButton (28px)") })
-				components.DangerButton("Danger Action", func() { a.statusToast.Set("Clicked DangerButton (28px)") })
-				components.SecondaryButton("Open Modal Dialog", func() { a.modalOpen.Set(true) })
-			})
-
-			ui.Text("Toolbar Tier (24px)").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-				components.PrimaryButtonSM("Save", func() { a.statusToast.Set("Clicked PrimaryButtonSM (24px)") })
-				components.SecondaryButtonSM("Export", func() { a.statusToast.Set("Clicked SecondaryButtonSM (24px)") })
-				components.DangerButtonSM("Remove", func() { a.statusToast.Set("Clicked DangerButtonSM (24px)") })
-				ui.Dynamic(func() {
-					active := a.chipActive.Get()
-					components.ChipButton("Toggle Chip", "Click to toggle active state", active, func() {
-						a.chipActive.Update(func(v bool) bool { return !v })
-					})
-				})
-				components.GhostIconButton(icons.Refresh, "Refresh (GhostIconButton)", false, func() {
-					a.statusToast.Set("Clicked GhostIconButton (24px)")
-				})
-				components.GhostIconButton(icons.Pin, "Pinned", true, nil)
-			})
-
-			ui.Text("Status Bar Pills (21px) & Semantic StatusBadges").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-				components.GhostPillButton("v0.2.0", "Release tag", false, nil)
-				components.GhostIconTextPillButton(icons.Lock, "Encrypted", "Security status", true, nil)
-				components.StatusBadge("Neutral", components.ToneNeutral)
-				components.StatusBadge("Accent", components.ToneAccent)
-				components.StatusBadge("Healthy", components.ToneSuccess)
-				components.StatusBadge("Warning", components.ToneWarning)
-				components.StatusBadge("Critical", components.ToneDanger)
-			})
-		})
-
-		// 1b. General-Purpose Form Controls, Alerts, Progress & Avatars
-		components.Card(func() {
-			components.SectionHeader(icons.Bolt, "Switches, Checkboxes, Segmented Controls & Feedback", "General-purpose interactive widgets for dashboards and forms", nil)
-			toggleSig := ui.NewSignal(true)
-			checkSig := ui.NewSignal(true)
-			segSig := ui.NewSignal("weekly")
-
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(12)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(14), s.Wrap(true)).Children(func() {
-					components.ToggleSwitch(toggleSig, "Auto-sync", nil)
-					components.Checkbox(checkSig, "Enable notifications", nil)
-					components.SegmentedControl([]components.SegmentOption{
-						{Key: "daily", Label: "Daily"},
-						{Key: "weekly", Label: "Weekly"},
-						{Key: "monthly", Label: "Monthly"},
-					}, segSig, nil)
-				})
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					components.Avatar("AL", components.ToneAccent, 26)
-					components.Avatar("MK", components.ToneSuccess, 26)
-					components.Avatar("SR", components.ToneWarning, 26)
-				})
-			})
-
-			components.Divider("Progress & Alerts")
-			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
-					components.ProgressBar(76, components.ToneAccent, "Build Pipeline")
-				})
-				ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
-					components.ProgressBar(92, components.ToneSuccess, "Test Coverage")
-				})
-			})
-			components.Alert("Deployment Ready", "All packages compiled cleanly with CGO_ENABLED=0 across Linux, macOS, and Windows.", components.ToneSuccess, nil)
-		})
-
-		// 2. ISO 9241-115 Ergonomic Inputs & Empty State Row
+		// Row 1: 2-Column Button Hierarchy + Form Switches/Feedback
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-			components.Card(func() {
-				components.SectionHeader(icons.Search, "ISO 9241-115 Inputs", "SearchInput (Esc-to-clear), PasswordInput (eye toggle) & InfoHelpPopover", func() {
-					components.InfoHelpPopover("Ergonomic Inputs", func() string {
-						return "SearchInput filters the table below live and clears on Escape. PasswordInput reveals/masks secrets inline."
+			card.Card(func() {
+				card.Header(icons.Settings, "Button Hierarchy & Badges (button · badge)", "Strict 28px / 24px / 21px height tiers + semantic Tone pills", func() {
+					feedback.InfoPopover("Control Hierarchy", func() string {
+						return "Use 28px buttons in modal footers, 24px SM/Chip/Icon buttons in toolbars, and 21px pills in dense status bars."
 					})
 				})
-				ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
-					ui.Text("Filter Table Rows (SearchInput)").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-					components.SearchInput(a.searchQuery, components.SearchInputOptions{
-						Placeholder: func() string { return "Search service or region (Esc to clear)..." },
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+					button.Primary("Primary 28px", func() { a.statusToast.Set("Clicked button.Primary (28px)") })
+					button.Secondary("Secondary", func() { a.statusToast.Set("Clicked button.Secondary (28px)") })
+					button.Danger("Danger", func() { a.statusToast.Set("Clicked button.Danger (28px)") })
+					button.Secondary("Modal", func() { a.modalOpen.Set(true) })
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+					button.PrimarySM("Save 24px", func() { a.statusToast.Set("Clicked button.PrimarySM (24px)") })
+					button.SecondarySM("Export", func() { a.statusToast.Set("Clicked button.SecondarySM (24px)") })
+					button.DangerSM("Remove", func() { a.statusToast.Set("Clicked button.DangerSM (24px)") })
+					ui.Dynamic(func() {
+						active := a.chipActive.Get()
+						button.Chip("Chip", "Click to toggle active state", active, func() {
+							a.chipActive.Update(func(v bool) bool { return !v })
+						})
 					})
-					ui.Text("API Secret (PasswordInput)").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-					components.PasswordInput(a.secretText, components.PasswordInputOptions{
-						Placeholder: "Enter API secret...",
+					button.GhostIcon(icons.Refresh, "Refresh", false, func() {
+						a.statusToast.Set("Clicked button.GhostIcon (24px)")
 					})
+					button.GhostIcon(icons.Pin, "Pinned", true, nil)
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+					button.GhostPill("v0.2", "Release tag", false, nil)
+					button.GhostIconTextPill(icons.Lock, "TLS", "Security status", true, nil)
+					badge.Status("Neutral", badge.ToneNeutral)
+					badge.Status("Accent", badge.ToneAccent)
+					badge.Status("Healthy", badge.ToneSuccess)
+					badge.Status("Warning", badge.ToneWarning)
+					badge.Status("Critical", badge.ToneDanger)
 				})
 			}, s.Grow(1), s.Basis(0))
 
-			components.Card(func() {
-				components.SectionHeader(icons.Folder, "Empty State Primitive", "components.RenderEmptyState with optional CTA button", nil)
-				components.RenderEmptyState(
+			card.Card(func() {
+				card.Header(icons.Bolt, "Switches, Segmented & Feedback (input · feedback)", "Atomic reactive form toggles, avatars, progress bars & alerts", nil)
+				toggleSig := ui.NewSignal(true)
+				checkSig := ui.NewSignal(true)
+				segSig := ui.NewSignal("weekly")
+
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
+						input.Switch(toggleSig, "Auto-sync", nil)
+						input.Checkbox(checkSig, "Alerts", nil)
+						input.Segmented([]input.SegmentOption{
+							{Key: "daily", Label: "Day"},
+							{Key: "weekly", Label: "Week"},
+							{Key: "monthly", Label: "Month"},
+						}, segSig, nil)
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+						badge.Avatar("AL", badge.ToneAccent, 24)
+						badge.Avatar("MK", badge.ToneSuccess, 24)
+						badge.Avatar("SR", badge.ToneWarning, 24)
+					})
+				})
+
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+						feedback.Progress(76, feedback.ToneAccent, "Build Pipeline")
+					})
+					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+						feedback.Progress(92, feedback.ToneSuccess, "Test Coverage")
+					})
+				})
+				feedback.Alert("Zero-Coupled Atomic Architecture", "All 16 atomic packages compile with CGO_ENABLED=0 and zero sibling imports.", feedback.ToneSuccess, nil)
+			}, s.Grow(1), s.Basis(0))
+		})
+
+		// Row 2: ISO 9241-115 Ergonomic Inputs + Empty State Primitive
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+			card.Card(func() {
+				card.Header(icons.Search, "ISO 9241-115 Inputs (nothing/input)", "input.Search (Esc-to-clear), input.Password (eye toggle) & input.Field", func() {
+					feedback.InfoPopover("Ergonomic Inputs", func() string {
+						return "input.Search filters the DataTable below live and clears on Escape. input.Password reveals or masks secrets inline."
+					})
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+						input.Field("Filter Table Rows", "", "", func() {
+							input.Search(a.searchQuery, input.SearchOptions{
+								Placeholder: func() string { return "Search service or region (Esc)..." },
+							})
+						})
+					})
+					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+						input.Field("API Secret", "", "", func() {
+							input.Password(a.secretText, input.PasswordOptions{
+								Placeholder: "Enter API secret...",
+							})
+						})
+					})
+				})
+			}, s.Grow(3), s.Basis(0))
+
+			card.Card(func() {
+				card.Header(icons.Folder, "Empty State (nothing/feedback)", "feedback.EmptyState with CTA slot", nil)
+				feedback.EmptyState(
 					icons.Relay,
-					"No Saved Snapshots Yet",
-					"Capture a baseline snapshot to compare latency drift over time.",
+					"No Saved Snapshots",
+					"Capture a baseline to track latency drift.",
 					func() {
-						components.PrimaryButtonSM("Create Snapshot", func() {
-							a.statusToast.Set("Created demo snapshot from RenderEmptyState CTA")
+						button.PrimarySM("Create Snapshot", func() {
+							a.statusToast.Set("Created snapshot from feedback.EmptyState")
 						})
 					},
 				)
-			}, s.Grow(1), s.Basis(0))
+			}, s.Grow(2), s.Basis(0))
 		})
 
-		// 3. Interactive Sortable Data Table Card
-		components.Card(func() {
-			components.SectionHeader(icons.Sort, "Sortable Table Headers", "Click any column header to cycle sort direction via CycleSortColumn", nil)
+		// Row 3: Generic Declarative DataTable (github.com/scriptk1d/nothing/table)
+		selRowKey := ui.NewSignal("edge-gateway-sg")
+		card.Card(func() {
+			card.Header(icons.Sort, "Generic Reactive DataTable (nothing/table)", "Click any column header to sort or click any row to select via table.Render[T]", func() {
+				badge.Pill("ATOMIC TABLE", badge.ToneAccent)
+			})
 			ui.Dynamic(func() {
-				col := a.sortBy.Get()
-				desc := a.sortDesc.Get()
 				q := strings.ToLower(strings.TrimSpace(a.searchQuery.Get()))
-
-				rows := make([]serviceRow, 0, len(baseRows))
+				filtered := make([]serviceRow, 0, len(baseRows))
 				for _, r := range baseRows {
 					if q != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Region+" "+r.Status), q) {
 						continue
 					}
-					rows = append(rows, r)
+					filtered = append(filtered, r)
 				}
-				sort.Slice(rows, func(i, j int) bool {
-					var less bool
-					switch col {
-					case "region":
-						less = rows[i].Region < rows[j].Region
-					case "latency":
-						less = rows[i].LatencyMS < rows[j].LatencyMS
-					case "status":
-						less = rows[i].Status < rows[j].Status
-					default:
-						less = rows[i].Name < rows[j].Name
-					}
-					if desc {
-						return !less
-					}
-					return less
-				})
-
-				ui.Column().Style(
-					s.Width(s.Fill),
-					s.Radius(5),
-					s.Background(s.Palette.Background),
-					s.BorderWidth(1),
-					s.BorderColor(s.Palette.Border),
-					s.Overflow(s.Clip),
-				).Children(func() {
-					ui.Row().Style(
-						s.Width(s.Fill),
-						s.Height(28),
-						s.Padding(0, 10),
-						s.Gap(8),
-						s.Align(s.Center),
-						s.Background(s.Palette.Surface),
-						s.BorderWidth(0, 0, 1, 0),
-						s.BorderColor(s.Palette.Border),
-					).Children(func() {
-						components.SortableHeaderCell("Service", "name", col, desc, 0, true, false, func() {
-							components.CycleSortColumn(a.sortBy, a.sortDesc, "name", false)
-						})
-						components.SortableHeaderCell("Region", "region", col, desc, 150, false, false, func() {
-							components.CycleSortColumn(a.sortBy, a.sortDesc, "region", false)
-						})
-						components.SortableHeaderCell("Latency", "latency", col, desc, 100, false, true, func() {
-							components.CycleSortColumn(a.sortBy, a.sortDesc, "latency", true)
-						})
-						components.SortableHeaderCell("Status", "status", col, desc, 110, false, true, func() {
-							components.CycleSortColumn(a.sortBy, a.sortDesc, "status", false)
-						})
-					})
-
-					if len(rows) == 0 {
-						components.RenderEmptyState(icons.Search, "No Matching Services", "Press Escape inside SearchInput to clear the filter.", nil)
-					} else {
-						for _, r := range rows {
-							row := r
-							ui.Row().Style(
-								s.Width(s.Fill),
-								s.Height(30),
-								s.Padding(0, 10),
-								s.Gap(8),
-								s.Align(s.Center),
-								s.BorderWidth(0, 0, 1, 0),
-								s.BorderColor(s.Palette.Border),
-							).Children(func() {
-								ui.Text(row.Name).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-								ui.Text(row.Region).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Width(150), s.Shrink(0), s.SingleLine(true))
-								ui.Row().Style(s.Width(100), s.Justify(s.End), s.Shrink(0)).Children(func() {
-									ui.Text(fmt.Sprintf("%d ms", row.LatencyMS)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
-								})
-								ui.Row().Style(s.Width(110), s.Justify(s.End), s.Shrink(0)).Children(func() {
-									components.StatusBadge(row.Status, row.Tone)
-								})
-							})
-						}
-					}
+				table.Render(table.Config[serviceRow]{
+					Rows:        filtered,
+					SortBy:      a.sortBy,
+					SortDesc:    a.sortDesc,
+					SelectedKey: selRowKey,
+					RowKey:      func(r serviceRow) string { return r.Name },
+					OnRowClick: func(r serviceRow) {
+						a.statusToast.Set("Selected row: " + r.Name + " (" + r.Region + ")")
+					},
+					EmptyText: "No matching services - press Escape inside input.Search to clear.",
+					Columns: []table.Column[serviceRow]{
+						{
+							ID: "name", Title: "Service", Grow: true,
+							Less: func(x, y serviceRow) bool { return x.Name < y.Name },
+							RenderCell: func(r serviceRow) {
+								ui.Text(r.Name).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.Text), s.SingleLine(true))
+							},
+						},
+						{
+							ID: "region", Title: "Region", Width: 150,
+							Less: func(x, y serviceRow) bool { return x.Region < y.Region },
+							RenderCell: func(r serviceRow) {
+								ui.Text(r.Region).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							},
+						},
+						{
+							ID: "latency", Title: "Latency", Width: 100, AlignEnd: true, DefaultDesc: true,
+							Less: func(x, y serviceRow) bool { return x.LatencyMS < y.LatencyMS },
+							RenderCell: func(r serviceRow) {
+								ui.Text(fmt.Sprintf("%d ms", r.LatencyMS)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+							},
+						},
+						{
+							ID: "status", Title: "Status", Width: 110, AlignEnd: true,
+							Less: func(x, y serviceRow) bool { return x.Status < y.Status },
+							RenderCell: func(r serviceRow) {
+								badge.Status(r.Status, r.Tone)
+							},
+						},
+					},
 				})
 			})
 		})
@@ -275,13 +243,13 @@ func (a *showcaseState) renderTreeAndIconsDemo() {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(16),
-		s.Gap(14),
+		s.Padding(12, 16),
+		s.Gap(10),
 		s.Overflow(s.Scroll),
 	).Children(func() {
 		// 1. Tree Connector Rails + Drill-Down Breadcrumb Bar
-		components.Card(func() {
-			components.SectionHeader(icons.Folder, "Dashed Tree Rails & Drill-Down Breadcrumbs", "Double-click any folder row to drill down; click breadcrumb segments or Up arrow to return", nil)
+		card.Card(func() {
+			card.Header(icons.Folder, "Dashed Tree Rails & Drill-Down Breadcrumbs", "Double-click any folder row to drill down; click breadcrumb segments or Up arrow to return", nil)
 
 			ui.Dynamic(func() {
 				focus := a.treeFocus.Get()
@@ -312,7 +280,7 @@ func (a *showcaseState) renderTreeAndIconsDemo() {
 				tree.RenderBreadcrumbBar(parentFocus, parentFocus, segments, func(target string) {
 					a.treeFocus.Set(target)
 				}, nil, func() {
-					components.GhostPillButton("Reset", "Back to root", focus != "root", func() {
+					button.GhostPill("Reset", "Back to root", focus != "root", func() {
 						a.treeFocus.Set("root")
 					})
 				})
@@ -390,9 +358,9 @@ func (a *showcaseState) renderTreeAndIconsDemo() {
 		})
 
 		// 2. Complete 70+ Pure-Path Vector Icon Gallery
-		components.Card(func() {
+		card.Card(func() {
 			allIcons := icons.All()
-			components.SectionHeader(
+			card.Header(
 				icons.Star,
 				fmt.Sprintf("Vector Icon Registry (%d Icons)", len(allIcons)),
 				"16x16 pure-path SVGs from nothing/icons rendered directly on the GPU",

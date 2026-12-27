@@ -38,7 +38,7 @@ jobs:
         run: go test -count=1 -v ./...
 
   hygiene:
-    name: Format, SPDX & Hygiene
+    name: Format, SPDX, Atomic Decoupling & Hygiene
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +54,20 @@ jobs:
             echo "$UNFMT"
             exit 1
           fi
+      - name: Check Zero Sibling Coupling Across 16 Atomic Packages
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          ATOMIC_PKGS="badge button card dialog feedback icons input keymap layout palette table theme topology tree window zoom"
+          for pkg in $ATOMIC_PKGS; do
+            SIBLINGS=$(go list -f '{{join .Imports "\n"}}' "./$pkg" | grep '^github.com/scriptk1d/nothing' || true)
+            if [ -n "$SIBLINGS" ]; then
+              echo "Atomic package ./$pkg has forbidden sibling coupling:"
+              echo "$SIBLINGS"
+              exit 1
+            fi
+          done
+          echo "All 16 atomic packages verified: 0 sibling imports."
       - name: Check SPDX Headers & ASCII Hygiene
         run: |
           python3 - << 'EOF'

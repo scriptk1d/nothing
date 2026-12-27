@@ -9,9 +9,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/scriptk1d/nothing/components"
-	"github.com/scriptk1d/nothing/icons"
 )
 
 func renderMultiSelectionInspector(st *State, cfg Config, nodes []*LayoutNode) {
@@ -37,7 +34,7 @@ func renderMultiSelectionInspector(st *State, cfg Config, nodes []*LayoutNode) {
 					s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.NoWrap(true),
 				)
 			})
-			components.GhostIconButton(icons.Close, "Clear selection", false, func() {
+			topoGhostIconBtn(svgClose, "Clear selection", false, func() {
 				st.ClearSelection()
 			})
 		})
@@ -48,27 +45,27 @@ func renderMultiSelectionInspector(st *State, cfg Config, nodes []*LayoutNode) {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 						ui.Text("ALIGN & DISTRIBUTE").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
 						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
-							components.SecondaryButtonSM("Align Left", func() {
+							topoSecondaryBtnSM("Align Left", func() {
 								if st.AlignSelected("left") && cfg.OnGraphChange != nil {
 									cfg.OnGraphChange(st.Graph.Peek())
 								}
 							})
-							components.SecondaryButtonSM("Center X", func() {
+							topoSecondaryBtnSM("Center X", func() {
 								if st.AlignSelected("center-x") && cfg.OnGraphChange != nil {
 									cfg.OnGraphChange(st.Graph.Peek())
 								}
 							})
-							components.SecondaryButtonSM("Align Top", func() {
+							topoSecondaryBtnSM("Align Top", func() {
 								if st.AlignSelected("top") && cfg.OnGraphChange != nil {
 									cfg.OnGraphChange(st.Graph.Peek())
 								}
 							})
-							components.SecondaryButtonSM("Center Y", func() {
+							topoSecondaryBtnSM("Center Y", func() {
 								if st.AlignSelected("center-y") && cfg.OnGraphChange != nil {
 									cfg.OnGraphChange(st.Graph.Peek())
 								}
 							})
-							components.SecondaryButtonSM("Distribute H", func() {
+							topoSecondaryBtnSM("Distribute H", func() {
 								if st.AlignSelected("distribute-x") && cfg.OnGraphChange != nil {
 									cfg.OnGraphChange(st.Graph.Peek())
 								}
@@ -88,12 +85,12 @@ func renderMultiSelectionInspector(st *State, cfg Config, nodes []*LayoutNode) {
 					})
 
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
-						components.SecondaryButtonSM("Duplicate All", func() {
+						topoSecondaryBtnSM("Duplicate All", func() {
 							if len(st.DuplicateSelected()) > 0 && cfg.OnGraphChange != nil {
 								cfg.OnGraphChange(st.Graph.Peek())
 							}
 						})
-						components.DangerButtonSM("Delete Selected", func() {
+						topoDangerBtnSM("Delete Selected", func() {
 							if st.DeleteSelected() > 0 && cfg.OnGraphChange != nil {
 								cfg.OnGraphChange(st.Graph.Peek())
 							}
@@ -155,7 +152,7 @@ func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 					s.NoWrap(true), s.Overflow(s.Clip),
 				)
 			})
-			components.GhostIconButton(icons.Close, "Close inspector", false, func() {
+			topoGhostIconBtn(svgClose, "Close inspector", false, func() {
 				st.ClearSelection()
 			})
 		})
@@ -251,11 +248,11 @@ func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 					ui.Text("FOCUS ISOLATION").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
-						components.SecondaryButtonSM("Focus Branch", func() {
+						topoSecondaryBtnSM("Focus Branch", func() {
 							st.FocusSubtree(node.ID)
 						})
 						if st.FocusNodeID.Peek() != "" {
-							components.SecondaryButtonSM("Clear Focus", func() {
+							topoSecondaryBtnSM("Clear Focus", func() {
 								st.ClearFocus()
 							})
 						}
@@ -308,7 +305,7 @@ func renderNodeEditControls(st *State, cfg Config, node *LayoutNode) {
 				for _, v := range AllVariants() {
 					variant := v
 					lbl := strings.ToUpper(string(variant)[:1]) + string(variant)[1:]
-					components.ChipButton(lbl, "", node.Variant == variant || (node.Variant == "" && variant == VariantDefault), func() {
+					topoChipBtn(lbl, "", node.Variant == variant || (node.Variant == "" && variant == VariantDefault), func() {
 						if st.UpdateNode(node.ID, func(n *Node) {
 							n.Variant = variant
 						}) && cfg.OnGraphChange != nil {
@@ -333,20 +330,20 @@ func renderNodeEditControls(st *State, cfg Config, node *LayoutNode) {
 
 		// Quick actions: + Child, Duplicate, Delete
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
-			components.PrimaryButtonSM("+ Child", func() {
+			topoPrimaryBtnSM("+ Child", func() {
 				tpls := cfg.nodeTemplates()
 				id := st.AddChildNode(node.ID, tpls[0])
 				if id != "" && cfg.OnGraphChange != nil {
 					cfg.OnGraphChange(st.Graph.Peek())
 				}
 			})
-			components.SecondaryButtonSM("Duplicate", func() {
+			topoSecondaryBtnSM("Duplicate", func() {
 				id := st.DuplicateNode(node.ID)
 				if id != "" && cfg.OnGraphChange != nil {
 					cfg.OnGraphChange(st.Graph.Peek())
 				}
 			})
-			components.DangerButtonSM("Delete", func() {
+			topoDangerBtnSM("Delete", func() {
 				deletedID := node.ID
 				if st.DeleteNode(deletedID) {
 					if cfg.OnNodeDelete != nil {
@@ -407,7 +404,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 					s.NoWrap(true), s.Overflow(s.Clip),
 				)
 			})
-			components.GhostIconButton(icons.Close, "Close inspector", false, func() {
+			topoGhostIconBtn(svgClose, "Close inspector", false, func() {
 				st.ClearSelection()
 			})
 		})
@@ -445,7 +442,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 							for _, et := range AllEdgeTypes() {
 								edgeType := et
 								lbl := formatEdgeTypeLabel(edgeType)
-								components.ChipButton(lbl, "", curType == edgeType, func() {
+								topoChipBtn(lbl, "", curType == edgeType, func() {
 									if st.UpdateEdge(edge.ID, func(e *Edge) {
 										e.Type = edgeType
 									}) && cfg.OnGraphChange != nil {
@@ -462,7 +459,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 						ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
 							for _, ps := range AllPortSides() {
 								side := ps
-								components.ChipButton(formatPortSideLabel(side), "", edge.SourceSide == side, func() {
+								topoChipBtn(formatPortSideLabel(side), "", edge.SourceSide == side, func() {
 									if st.UpdateEdge(edge.ID, func(e *Edge) {
 										e.SourceSide = side
 									}) && cfg.OnGraphChange != nil {
@@ -477,7 +474,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 						ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
 							for _, ps := range AllPortSides() {
 								side := ps
-								components.ChipButton(formatPortSideLabel(side), "", edge.TargetSide == side, func() {
+								topoChipBtn(formatPortSideLabel(side), "", edge.TargetSide == side, func() {
 									if st.UpdateEdge(edge.ID, func(e *Edge) {
 										e.TargetSide = side
 									}) && cfg.OnGraphChange != nil {
@@ -492,14 +489,14 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 						ui.Text("Stroke Style").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 						ui.Row().Style(s.Gap(4)).Children(func() {
-							components.ChipButton("Solid", "", !edge.Dashed, func() {
+							topoChipBtn("Solid", "", !edge.Dashed, func() {
 								if st.UpdateEdge(edge.ID, func(e *Edge) {
 									e.Dashed = false
 								}) && cfg.OnGraphChange != nil {
 									cfg.OnGraphChange(st.Graph.Peek())
 								}
 							})
-							components.ChipButton("Dashed", "", edge.Dashed, func() {
+							topoChipBtn("Dashed", "", edge.Dashed, func() {
 								if st.UpdateEdge(edge.ID, func(e *Edge) {
 									e.Dashed = true
 								}) && cfg.OnGraphChange != nil {
@@ -523,12 +520,12 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 
 					// Edge Actions
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
-						components.SecondaryButtonSM("Reverse", func() {
+						topoSecondaryBtnSM("Reverse", func() {
 							if st.ReverseEdge(edge.ID) && cfg.OnGraphChange != nil {
 								cfg.OnGraphChange(st.Graph.Peek())
 							}
 						})
-						components.DangerButtonSM("Delete Edge", func() {
+						topoDangerBtnSM("Delete Edge", func() {
 							deletedID := edge.ID
 							if st.DeleteEdge(deletedID) {
 								if cfg.OnEdgeDelete != nil {
@@ -575,7 +572,7 @@ func renderInspectorInput(label string, sig *ui.Signal[string], placeholder stri
 					s.Grow(1), s.Basis(0), s.MinWidth(0),
 					s.FontSize(11), s.BorderWidth(0), s.Background(s.Transparent), s.Padding(0),
 				)
-			components.GhostIconButton(icons.Check, "Apply", false, onCommit)
+			topoGhostIconBtn(svgCheck, "Apply", false, onCommit)
 		})
 	})
 }

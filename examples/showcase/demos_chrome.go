@@ -9,7 +9,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/scriptk1d/nothing/components"
+	"github.com/scriptk1d/nothing/badge"
+	"github.com/scriptk1d/nothing/button"
+	"github.com/scriptk1d/nothing/card"
+	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/window"
@@ -28,7 +31,7 @@ func (a *showcaseState) renderOverviewDemo() {
 	).Children(func() {
 		// Row 1: 4 TailwindAdmin-style KPI Summary Cards
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			renderKPICard("Packages", "9", "Pure-Go CGO_ENABLED=0", icons.Container, s.Hex("#3b82f6"), func() {
+			renderKPICard("Atomic Packages", "16", "Zero sibling coupling", icons.Container, s.Hex("#3b82f6"), func() {
 				a.activeSection.Set("controls")
 			})
 			renderKPICard("Built-In Themes", fmt.Sprintf("%d", len(allThemes)), "OKLab dark & light", icons.Star, s.Hex("#a78bfa"), func() {
@@ -37,7 +40,7 @@ func (a *showcaseState) renderOverviewDemo() {
 			renderKPICard("Vector Icons", fmt.Sprintf("%d", len(allIcons)), "16x16 pure-path SVG", icons.Bolt, s.Hex("#22d3ee"), func() {
 				a.activeSection.Set("tree_icons")
 			})
-			renderKPICard("Topology Nodes", "21 Nodes · 4 Tiers", "Collapsible tree canvas", icons.Globe, s.Hex("#34d399"), func() {
+			renderKPICard("Topology Editor", "23 Nodes · LR/TB", "ReactFlow-aligned canvas", icons.Globe, s.Hex("#34d399"), func() {
 				a.activeSection.Set("topology")
 			})
 		})
@@ -46,19 +49,19 @@ func (a *showcaseState) renderOverviewDemo() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start)).Children(func() {
 			// Left: Quick Launch Component Directory
 			ui.Column().Style(s.Grow(3), s.Basis(0), s.MinWidth(0), s.Gap(12)).Children(func() {
-				components.Card(func() {
-					components.SectionHeader(
+				card.Card(func() {
+					card.Header(
 						icons.Display,
 						"Component Directory",
 						"Jump directly to any interactive gallery section",
 						func() {
-							components.PrimaryButtonSM("Open Topology", func() {
+							button.PrimarySM("Open Topology", func() {
 								a.activeSection.Set("topology")
 							})
 						},
 					)
 
-					catalogRow := func(icon *ui.SVG, name, pkg, desc, section, badge string, tone components.BadgeTone) {
+					catalogRow := func(icon *ui.SVG, name, pkg, desc, section, badgeLabel string, tone badge.Tone) {
 						ui.Row().
 							OnClick(func() { a.activeSection.Set(section) }).
 							Style(
@@ -91,25 +94,25 @@ func (a *showcaseState) renderOverviewDemo() {
 										ui.Text(desc).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.Overflow(s.Clip))
 									})
 								})
-								components.StatusBadge(badge, tone)
+								badge.Status(badgeLabel, tone)
 							})
 					}
 
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-						catalogRow(icons.Globe, "Topology", "nothing/topology", "4-level collapsible tree, Bezier edges, protocol pills, floating HUDs & Inspector", "topology", "Canvas", components.ToneSuccess)
-						catalogRow(icons.Display, "Windows & Tabs", "nothing/window", "Frameless GPU titlebar, z-ordered draggable/resizable floating sub-windows & pinned tabs", "windows", "Chrome", components.ToneAccent)
-						catalogRow(icons.Edit, "Controls & Table", "nothing/components", "3-tier buttons, chips, badges, modals, ISO 9241-115 inputs & sortable table", "controls", "UI Kit", components.ToneNeutral)
-						catalogRow(icons.SplitH, "Split Panes", "nothing/layout", "4-directional recursive split-pane tree with zoom & edge snap-collapse", "split", "Layout", components.ToneWarning)
-						catalogRow(icons.Star, "Theme Studio", "nothing/theme", "OKLab palette derivation across 617 themes plus 16-color ANSI editor", "theme", "OKLab", components.ToneAccent)
-						catalogRow(icons.Command, "Keymap & Palette", "nothing/keymap", "Live shortcut chord recorder, conflict detector & Ctrl+K Command Palette", "keymap", "Input", components.ToneNeutral)
+						catalogRow(icons.Globe, "Topology", "nothing/topology", "4-level collapsible tree, Bezier edges, protocol pills, floating HUDs & Inspector", "topology", "Canvas", badge.ToneSuccess)
+						catalogRow(icons.Display, "Windows & Tabs", "nothing/window", "Frameless GPU titlebar, z-ordered draggable/resizable floating sub-windows & pinned tabs", "windows", "Chrome", badge.ToneAccent)
+						catalogRow(icons.Edit, "Controls & Table", "button · badge · input · table", "Decoupled atomic packages: button, badge, card, input, feedback, dialog, table, zoom", "controls", "UI Kit", badge.ToneNeutral)
+						catalogRow(icons.SplitH, "Split Panes", "nothing/layout", "4-directional recursive split-pane tree with zoom & edge snap-collapse", "split", "Layout", badge.ToneWarning)
+						catalogRow(icons.Star, "Theme Studio", "nothing/theme", "OKLab palette derivation across 617 themes plus 16-color ANSI editor", "theme", "OKLab", badge.ToneAccent)
+						catalogRow(icons.Command, "Keymap & Palette", "nothing/keymap", "Live shortcut chord recorder, conflict detector & Ctrl+K Command Palette", "keymap", "Input", badge.ToneNeutral)
 					})
 				})
 			})
 
 			// Right: Live Theme Preview & Architecture Highlights
 			ui.Column().Style(s.Grow(2), s.Basis(0), s.MinWidth(0), s.Gap(12)).Children(func() {
-				components.Card(func() {
-					components.SectionHeader(
+				card.Card(func() {
+					card.Header(
 						icons.Star,
 						"Instant Theme Preview",
 						"Switch themes live across every widget",
@@ -120,7 +123,7 @@ func (a *showcaseState) renderOverviewDemo() {
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 							for _, name := range theme.Featured() {
 								n := name
-								components.ChipButton(n, "Apply "+n, cur == n, func() {
+								button.Chip(n, "Apply "+n, cur == n, func() {
 									a.themeMgr.SetByName(n)
 									a.statusToast.Set("Switched theme to " + n)
 								})
@@ -129,8 +132,8 @@ func (a *showcaseState) renderOverviewDemo() {
 					})
 				})
 
-				components.Card(func() {
-					components.SectionHeader(
+				card.Card(func() {
+					card.Header(
 						icons.Shield,
 						"Design Guarantees",
 						"Production constraints enforced by CI",
@@ -147,7 +150,7 @@ func (a *showcaseState) renderOverviewDemo() {
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						bullet("100% Pure Go (CGO_ENABLED=0)", "Zero C toolchains on Linux, macOS, and Windows", s.Hex("#34d399"))
-						bullet("Zero Domain Coupling", "Single dependency: github.com/egoist/mygo", s.Hex("#3b82f6"))
+						bullet("16 Zero-Coupled Atomic Packages", "Import individual primitives without transitive bloat", s.Hex("#3b82f6"))
 						bullet("OKLab Contrast Engine", "Automatic dark & light surface derivation", s.Hex("#a78bfa"))
 						bullet("Dual SPDX Licensed", "MIT AND LicenseRef-MITNC-1.0 across all packages", s.Hex("#fbbf24"))
 					})
@@ -200,31 +203,34 @@ func (a *showcaseState) renderWindowsDemo() {
 		// Top controls bar for spawning floating sub-windows & opening modal
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				components.PrimaryButtonSM("Open Metrics Window", func() {
+				button.PrimarySM("Open Metrics Window", func() {
 					a.winMgr.Open(window.SubWindowSpec{
 						ID: "metrics", Title: "Cluster Metrics", Badge: "LIVE", Icon: icons.Cpu,
 						X: 28, Y: 22, Width: 360, Height: 220,
 					})
 				})
-				components.SecondaryButtonSM("Open Inspector Window", func() {
+				button.SecondarySM("Open Inspector Window", func() {
 					a.winMgr.Open(window.SubWindowSpec{
 						ID: "inspector", Title: "Route Inspector", Badge: "FLOAT", Icon: icons.Globe,
 						X: 416, Y: 44, Width: 370, Height: 230,
 					})
 				})
-				components.SecondaryButtonSM("Open Log Tail", func() {
+				button.SecondarySM("Open Log Tail", func() {
 					a.winMgr.Open(window.SubWindowSpec{
 						ID: "logs", Title: "Audit Stream", Badge: "TAIL", Icon: icons.Terminal,
 						X: 160, Y: 140, Width: 390, Height: 200,
 					})
 				})
-				components.SecondaryButtonSM("Compact Modal", func() {
+				button.SecondarySM("Cascade", func() {
+					a.winMgr.Cascade(28, 22, 30)
+				})
+				button.SecondarySM("Modal", func() {
 					a.modalOpen.Set(true)
 				})
 			})
 			ui.Dynamic(func() {
 				cnt := len(a.winMgr.Windows.Get())
-				components.StatusBadge(fmt.Sprintf("%d Floating Windows", cnt), components.ToneAccent)
+				badge.Status(fmt.Sprintf("%d Floating Windows", cnt), badge.ToneAccent)
 			})
 		})
 
@@ -336,7 +342,7 @@ func (a *showcaseState) renderWindowsDemo() {
 				// Subtle background hint when all windows are closed
 				ui.Dynamic(func() {
 					if len(a.winMgr.Windows.Get()) == 0 {
-						components.RenderEmptyState(
+						feedback.EmptyState(
 							icons.Display,
 							"No Floating Sub-Windows Open",
 							"Use the toolbar buttons above to spawn draggable, resizable, shadeable sub-windows.",
@@ -368,7 +374,7 @@ func (a *showcaseState) renderWindowsDemo() {
 						case "inspector":
 							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
 								ui.Text("Primary Gateway").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-								components.StatusBadge("REACHABLE", components.ToneSuccess)
+								badge.Status("REACHABLE", badge.ToneSuccess)
 							})
 							ui.Box().Style(
 								s.Width(s.Fill), s.Padding(8, 10), s.Radius(6),
@@ -379,8 +385,8 @@ func (a *showcaseState) renderWindowsDemo() {
 								)
 							})
 							ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-								components.SecondaryButtonSM("Shade", func() { a.winMgr.ToggleShade(sw.ID) })
-								components.PrimaryButtonSM("Open Topology", func() { a.activeSection.Set("topology") })
+								button.SecondarySM("Shade", func() { a.winMgr.ToggleShade(sw.ID) })
+								button.PrimarySM("Open Topology", func() { a.activeSection.Set("topology") })
 							})
 						default:
 							ui.Box().Style(

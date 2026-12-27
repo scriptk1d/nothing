@@ -6,8 +6,13 @@ package tree
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
 
-	"github.com/scriptk1d/nothing/icons"
+var (
+	svgArrowUp = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M8 2.5 3.25 7.25l1.06 1.06 2.94-2.94V13.5h1.5V5.37l2.94 2.94 1.06-1.06z"/></svg>`))
+	svgChevronRight = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M5.97 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L9.69 8 5.97 4.28a.75.75 0 0 1 0-1.06z"/></svg>`))
 )
 
 // BreadcrumbSegment describes one clickable segment in a drill-down breadcrumb trail.
@@ -16,6 +21,13 @@ type BreadcrumbSegment struct {
 	FocusValue string
 	DropTarget string
 	AccentHex  string
+}
+
+// BreadcrumbOptions optionally overrides icons and tooltips in RenderBreadcrumbBarWithOptions.
+type BreadcrumbOptions struct {
+	UpIcon        *ui.SVG
+	SeparatorIcon *ui.SVG
+	UpTooltip     string
 }
 
 // RenderBreadcrumbBar renders a file-manager style directory navigation bar
@@ -28,9 +40,35 @@ func RenderBreadcrumbBar(
 	bindDrop func(el ui.Element, dropTarget string) ui.Element,
 	rightExtra func(),
 ) {
+	RenderBreadcrumbBarWithOptions(parentFocus, parentDropTarget, segments, onNavigate, bindDrop, rightExtra, BreadcrumbOptions{})
+}
+
+// RenderBreadcrumbBarWithOptions renders a drill-down breadcrumb bar with customizable vector icons.
+func RenderBreadcrumbBarWithOptions(
+	parentFocus string,
+	parentDropTarget string,
+	segments []BreadcrumbSegment,
+	onNavigate func(targetFocus string),
+	bindDrop func(el ui.Element, dropTarget string) ui.Element,
+	rightExtra func(),
+	opts BreadcrumbOptions,
+) {
 	if len(segments) == 0 {
 		return
 	}
+	upIcon := opts.UpIcon
+	if upIcon == nil {
+		upIcon = svgArrowUp
+	}
+	sepIcon := opts.SeparatorIcon
+	if sepIcon == nil {
+		sepIcon = svgChevronRight
+	}
+	upTip := opts.UpTooltip
+	if upTip == "" {
+		upTip = "Navigate Up"
+	}
+
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
@@ -47,7 +85,7 @@ func RenderBreadcrumbBar(
 		Children(func() {
 			upBtn := ui.ButtonBase().
 				Label("Up").
-				Tooltip("Navigate Up").
+				Tooltip(upTip).
 				Style(
 					s.Height(20),
 					s.Padding(0, 5),
@@ -68,7 +106,7 @@ func RenderBreadcrumbBar(
 				upBtn = bindDrop(upBtn, parentDropTarget)
 			}
 			upBtn.Children(func() {
-				ui.Icon(icons.ArrowUp).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Accent), s.Shrink(0))
+				ui.Icon(upIcon).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Accent), s.Shrink(0))
 			})
 
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
@@ -76,7 +114,7 @@ func RenderBreadcrumbBar(
 					segCopy := seg
 					isLast := idx == len(segments)-1
 					if idx > 0 {
-						ui.Icon(icons.ChevronRight).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
+						ui.Icon(sepIcon).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
 					}
 					fg := s.Palette.TextMuted
 					weight := s.Regular

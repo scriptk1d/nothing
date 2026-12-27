@@ -166,7 +166,7 @@ func RelativeLuminance(c s.Color) float64 {
 		}
 		return math.Pow((x+0.055)/1.055, 2.4)
 	}
-	return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.722*0 + 0.0722*lin(c.B)
+	return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
 }
 
 // Manager provides reactive MyGo signals for live theme switching across an application.
@@ -211,4 +211,40 @@ func (m *Manager) SetPalette(pal *PaletteTheme) *ui.Theme {
 		m.UITheme.Set(uiTh)
 	}
 	return uiTh
+}
+
+// Bind wires m to the active MyGo ui.Context inside a root ui.View so theme switches apply live.
+func Bind(m *Manager) {
+	ctx := ui.Current()
+	if ctx == nil || m == nil {
+		return
+	}
+	ui.Effect(func() {
+		if th := m.UITheme.Get(); th != nil {
+			ctx.SetTheme(th)
+		}
+	})
+}
+
+// ThemeNames returns featured or all available theme names, satisfying palette.ThemeSource.
+func (m *Manager) ThemeNames(featuredOnly bool) []string {
+	if featuredOnly {
+		return Featured()
+	}
+	var dirs []string
+	if m != nil {
+		dirs = m.ExtraDirs
+	}
+	names := List(dirs...)
+	if len(names) == 0 {
+		return Featured()
+	}
+	return names
+}
+
+// SelectTheme switches the active theme by name, satisfying palette.ThemeSource.
+func (m *Manager) SelectTheme(name string) {
+	if m != nil {
+		m.SetByName(name)
+	}
 }

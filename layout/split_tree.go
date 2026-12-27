@@ -110,9 +110,33 @@ func (t *SplitTree) LeafIDs() []string {
 	return t.Root.Peek().LeafIDs()
 }
 
+// Count returns the number of mounted leaf panes.
+func (t *SplitTree) Count() int {
+	return len(t.LeafIDs())
+}
+
 // IsSplit reports whether 2 or more panes are currently mounted.
 func (t *SplitTree) IsSplit() bool {
-	return len(t.LeafIDs()) >= 2
+	return t.Count() >= 2
+}
+
+// Equalize resets every internal split branch ratio in the tree back to 50/50.
+func (t *SplitTree) Equalize() {
+	if t == nil || t.Root == nil {
+		return
+	}
+	var walk func(n *SplitNode)
+	walk = func(n *SplitNode) {
+		if n == nil || n.IsLeaf() {
+			return
+		}
+		if n.Pct != nil {
+			n.Pct.Set(50)
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(t.Root.Peek())
 }
 
 // Split splits targetPaneID in dir, mounting newPaneID beside it, and focuses newPaneID.
