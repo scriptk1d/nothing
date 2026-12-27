@@ -60,6 +60,10 @@ var (
 		`<svg viewBox="0 0 16 16"><path d="M4.22 5.97a.75.75 0 0 1 1.06 0L8 8.69l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.03a.75.75 0 0 1 0-1.06z"/></svg>`))
 	ChevronRight = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M5.97 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L9.69 8 5.97 4.28a.75.75 0 0 1 0-1.06z"/></svg>`))
+	Check = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+			`<path d="M3.5 8.5L6.5 11.5L12.5 4.5"/>` +
+			`</svg>`))
 	Close = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M4.28 3.22a.75.75 0 0 0-1.06 1.06L6.94 8l-3.72 3.72a.75.75 0 1 0 1.06 1.06L8 9.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L9.06 8l3.72-3.72a.75.75 0 0 0-1.06-1.06L8 6.94z"/></svg>`))
 	Search = ui.MustParseSVG([]byte(
@@ -180,7 +184,7 @@ func All() []*ui.SVG {
 		CheckSquare, SquareEmpty, Copy, Scissors, ClipboardPaste, ArchiveZip, FilePlus,
 		ArrowLeft, ArrowRight, LedBlink, Info,
 		Menu, WinMinimize, WinMaximize, WinRestore,
-		Plus, ChevronUp, MoreDots, ChevronDown, ChevronRight, Close, Search, Command,
+		Plus, ChevronUp, MoreDots, ChevronDown, ChevronRight, Check, Close, Search, Command,
 		SidebarLeft, SidebarRight, PanelBottom, SplitH, SplitV, Clone, Maximize, DockMove, Float, DockIn,
 		Explorer, Folder, FolderOpen, File, Outline, Bolt, Tunnel, Peers, Server, Database, Container, Display,
 		Upload, Download, NewFolder, Trash, Refresh, ArrowUp, Home, Save,

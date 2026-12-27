@@ -41,13 +41,12 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "topology",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				snap := app.topoState.Snapshot.Peek()
-				app.topoState.SelectedNodeID.Set("hop:eth0:gateway|203.0.113.1")
-				// Canvas width = 1280 - 218 (sidebar) - 268 (inspector) = 794; height = 800 - 30 - 44 - 40 - 24 = 662
+				g := app.topoState.Graph.Peek()
+				app.topoState.SelectedNodeID.Set("router:wan")
 				app.topoState.SetViewport(794, 662)
-				if snap != nil {
-					tree := topology.BuildHostTopologyTree(*snap, app.topoState.FilterOptions())
-					app.topoState.FitToTree(tree, true)
+				if g != nil {
+					tree := topology.BuildLayout(*g, app.topoState.FilterOptions())
+					app.topoState.FitToLayout(tree, true)
 				}
 				app.statusToast.Set("Topology (Catppuccin Mocha) - Click any node to inspect routes & flows")
 			},
@@ -57,13 +56,12 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "topology",
 			Theme:    "Catppuccin Latte",
 			Prepare: func(app *showcaseState) {
-				snap := app.topoState.Snapshot.Peek()
+				g := app.topoState.Graph.Peek()
 				app.topoState.SelectedNodeID.Set("")
-				// Canvas width = 1280 - 218 (sidebar) = 1062; height = 662
 				app.topoState.SetViewport(1062, 662)
-				if snap != nil {
-					tree := topology.BuildHostTopologyTree(*snap, app.topoState.FilterOptions())
-					app.topoState.FitToTree(tree, false)
+				if g != nil {
+					tree := topology.BuildLayout(*g, app.topoState.FilterOptions())
+					app.topoState.FitToLayout(tree, false)
 				}
 				app.statusToast.Set("Topology (Catppuccin Latte) - Automatic OKLab light-theme derivation")
 			},

@@ -4,9 +4,9 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/scriptk1d/nothing.svg)](https://pkg.go.dev/github.com/scriptk1d/nothing)
 [![License](https://img.shields.io/badge/license-MIT%20AND%20MITNC--1.0-blue.svg)](LICENSE)
 
-A **100% pure-Go (`CGO_ENABLED=0`)**, domain-decoupled desktop UI component library for [MyGo](https://github.com/egoist/mygo), extracted from [scriptk1d/myterm](https://github.com/scriptk1d/myterm).
+A **100% pure-Go (`CGO_ENABLED=0`)**, general-purpose desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-Zero SSH, terminal, database, or application-specific coupling. Your only direct dependency is `github.com/egoist/mygo`.
+Zero application-specific coupling. Your only direct dependency is `github.com/egoist/mygo`.
 
 ---
 
@@ -65,10 +65,10 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 | Package | Purpose | Key Exports |
 | :--- | :--- | :--- |
 | `github.com/scriptk1d/nothing` | High-level facade | `NewThemeManager`, `NewTopologyState`, `NewWindowManager`, `NewSplitTree`, `NewKeymapRegistry`, `NewPaletteController`, `BindThemeAndZoom` |
-| `github.com/scriptk1d/nothing/topology` | 4-level collapsible Network Topology canvas & Inspector | `HostSnapshot`, `BuildHostTopologyTree`, `DefaultCollapsedNodes`, `BuildSampleSnapshot`, `State`, `Config`, `Render` |
+| `github.com/scriptk1d/nothing/topology` | 4-level collapsible Network Topology canvas & Inspector | `Graph`, `Node`, `Edge`, `BuildLayout`, `DefaultCollapsedNodes`, `BuildSampleGraph`, `State`, `Config`, `Render` |
 | `github.com/scriptk1d/nothing/window` | Frameless GPU titlebar, z-ordered floating sub-windows & tab strip | `RenderTitleBar`, `RenderWindowControls`, `Manager`, `SubWindow`, `RenderLayer`, `RenderTabStrip`, `BuiltInTabColorPresets` |
 | `github.com/scriptk1d/nothing/theme` | OKLab UI theme derivation, 617 built-in schemes & 16-color editor | `Manager`, `DeriveUITheme`, `List`, `Featured`, `ParseGhostty`, `ParseJSON`, `ParseTOML`, `RenderEditor` |
-| `github.com/scriptk1d/nothing/components` | Buttons, cards, badges, modals, ISO 9241-115 inputs, sortable tables & zoom | `PrimaryButton`, `SecondaryButton`, `DangerButton`, `ChipButton`, `GhostIconButton`, `Card`, `SectionHeader`, `StatusBadge`, `InfoHelpPopover`, `SearchInput`, `PasswordInput`, `SortableHeaderCell`, `ZoomController` |
+| `github.com/scriptk1d/nothing/components` | Buttons, cards, badges, modals, ISO 9241-115 inputs, sortable tables & zoom | `PrimaryButton`, `SecondaryButton`, `DangerButton`, `Alert`, `ProgressBar`, `ToggleSwitch`, `Checkbox`, `SegmentedControl`, `Avatar`, `Card`, `StatusBadge`, `InfoHelpPopover`, `SearchInput`, `SortableHeaderCell`, `ZoomController` |
 | `github.com/scriptk1d/nothing/icons` | 78 pure-path 16x16 vector SVG icons | `All()`, `Close`, `Search`, `Command`, `Globe`, `Server`, `WinMinimize`, `WinMaximize`, `WinRestore`, `Pin`, ... |
 | `github.com/scriptk1d/nothing/tree` | GPU dashed parent-child connector rails & drill-down breadcrumbs | `ComputeRails`, `PaintDashedRails`, `DoubleClickTracker`, `RenderBreadcrumbBar` |
 | `github.com/scriptk1d/nothing/layout` | 4-directional recursive split-pane tree | `SplitTree`, `SplitLeft`/`Right`/`Up`/`Down`, `ToggleZoom`, `Render` |
@@ -104,8 +104,8 @@ func main() {
 	zoomCtrl := nothing.NewZoomController(100)
 	topoState := nothing.NewTopologyState()
 
-	snap := topology.BuildSampleSnapshot()
-	topoState.SetSnapshot(&snap, true)
+	graph := topology.BuildSampleGraph()
+	topoState.SetGraph(&graph, true)
 
 	mygo.App.OnReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
@@ -143,7 +143,7 @@ CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
 ## Usage Recommendations
 
 1. **Always bind theme and zoom inside the root `ui.View`**: call `nothing.BindThemeAndZoom(themeMgr, zoomCtrl)` once at the top of your root view so live OKLab theme switches and interface zoom updates propagate across every component.
-2. **Use `DefaultCollapsedNodes` for dense topologies**: seeding `State.SetSnapshot(&snap, true)` expands up to 2 primary active NICs and collapses secondary NICs (`+N` handle) and dense listener groups (>4), keeping large hosts legible.
+2. **Use `DefaultCollapsedNodes` for large graphs**: seeding `State.SetGraph(&graph, true)` expands the first 2 tier-1 branches and collapses remaining branches into `+N` badges so dense hierarchies stay readable.
 3. **Keep `Element.Draw` reactive**: MyGo's `Draw` callbacks do not auto-track signal reads; pair custom canvas painters with `ui.Effect(func() { _ = sig.Get(); el.Repaint() })` as implemented in `topology/render.go`.
 4. **Use `ui.NewSignalFunc(val, nil)` for non-comparable state**: maps and slices (such as `CollapsedIDs`, `NodeOffsets`, or floating window lists) must use `ui.NewSignalFunc` rather than `ui.NewSignal`.
 5. **Respect the 3-tier button height hierarchy**: `28px` standard (`PrimaryButton` / `SecondaryButton` / `DangerButton`), `24px` compact (`*SM`), and `21px` micro toolbar (`ChipButton` / `GhostIconButton`).

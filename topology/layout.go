@@ -5,726 +5,231 @@ package topology
 
 import (
 	"fmt"
-	"math"
-	"sort"
 	"strings"
-	"time"
 )
 
-// BuildHostTopologyTree builds and lays out the 4-level collapsible Remote Host
-// Topology tree (Host -> NIC -> Gateway/Hop/Listener -> Remote Peer) with
-// collision-free monotonic per-column Y tracking.
-func BuildHostTopologyTree(snap HostSnapshot, opts TreeFilterOptions) TreeGraph {
-	graph := TreeGraph{
-		NICCount:      len(snap.NICs),
-		ActiveConnCnt: len(snap.Connections),
-		ListenerCount: len(snap.Listeners),
+// BuildLayout filters graph according to opts and computes a collision-free
+// horizontal collapsible tree layout with monotonic per-column Y tracking.
+func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
+	out := LayoutGraph{
+		CategoryCounts: map[string]int{},
+		TotalNodes:     len(graph.Nodes),
+		TotalEdges:     len(graph.Edges),
+	}
+	if len(graph.Nodes) == 0 {
+		return out
 	}
 
-	protoSet := map[string]bool{}
-	for _, c := range snap.Connections {
-		graph.CountAll++
-		if c.Direction == DirInbound {
-			graph.CountInbound++
-		} else {
-			graph.CountOutbound++
-		}
-		if c.L7Proto != "" {
-			protoSet[c.L7Proto] = true
-		}
-	}
-	for _, l := range snap.Listeners {
-		graph.CountAll++
-		graph.CountListening++
-		if l.L7Proto != "" {
-			protoSet[l.L7Proto] = true
-		}
-	}
-	for p := range protoSet {
-		graph.Protocols = append(graph.Protocols, p)
-	}
-	sort.Strings(graph.Protocols)
+	nodeMap := make(map[string]Node, len(graph.Nodes))
+	childrenRaw := make(map[string][]string, len(graph.Nodes))
+	var roots []string
 
-	dirFilter := strings.ToLower(strings.TrimSpace(opts.Direction))
-	if dirFilter == "" {
-		dirFilter = "all"
+	for _, n := range graph.Nodes {
+		nodeMap[n.ID] = n
 	}
-	protoFilter := strings.ToLower(strings.TrimSpace(opts.Protocol))
-	if protoFilter == "" {
-		protoFilter = "all"
+	for _, n := range graph.Nodes {
+		if n.ParentID != "" {
+			if _, ok := nodeMap[n.ParentID]; ok {
+				childrenRaw[n.ParentID] = append(childrenRaw[n.ParentID], n.ID)
+				continue
+			}
+		}
+		roots = append(roots, n.ID)
+	}
+	if len(roots) == 0 {
+		roots = append(roots, graph.Nodes[0].ID)
+	}
+
+	// Count category occurrences across leaf/categorized nodes for toolbar chips.
+	out.CategoryCounts["all"] = 0
+	for _, n := range graph.Nodes {
+		if len(n.Categories) == 0 {
+			continue
+		}
+		out.CategoryCounts["all"]++
+		seen := map[string]bool{}
+		for _, c := range n.Categories {
+			ck := strings.ToLower(strings.TrimSpace(c))
+			if ck != "" && !seen[ck] {
+				seen[ck] = true
+				out.CategoryCounts[ck]++
+			}
+		}
+	}
+	if out.CategoryCounts["all"] == 0 {
+		out.CategoryCounts["all"] = len(graph.Nodes)
+	}
+
+	catFilter := strings.ToLower(strings.TrimSpace(opts.Category))
+	if catFilter == "" {
+		catFilter = "all"
 	}
 	query := strings.ToLower(strings.TrimSpace(opts.SearchQuery))
 
-	matchesConn := func(c SocketConn) bool {
-		if opts.FocusListenOnly {
+	// Focus isolation set: ancestors + focused node + all descendants.
+	focusSet := map[string]bool{}
+	if opts.FocusNodeID != "" {
+		if _, exists := nodeMap[opts.FocusNodeID]; exists {
+			cur := opts.FocusNodeID
+			for cur != "" {
+				focusSet[cur] = true
+				cur = nodeMap[cur].ParentID
+			}
+			var markDesc func(id string)
+			markDesc = func(id string) {
+				focusSet[id] = true
+				for _, cid := range childrenRaw[id] {
+					markDesc(cid)
+				}
+			}
+			markDesc(opts.FocusNodeID)
+		}
+	}
+
+	nodeMatchesSelf := func(n Node) bool {
+		if len(focusSet) > 0 && !focusSet[n.ID] {
 			return false
 		}
-		if opts.FocusNIC != "" && c.OutNIC != opts.FocusNIC {
-			return false
-		}
-		if opts.FocusRemoteIP != "" && c.RemoteIP != opts.FocusRemoteIP {
-			return false
-		}
-		if dirFilter == "listening" {
-			return false
-		}
-		if dirFilter == "outbound" && c.Direction != DirOutbound {
-			return false
-		}
-		if dirFilter == "inbound" && c.Direction != DirInbound {
-			return false
-		}
-		if protoFilter != "all" && !strings.EqualFold(c.L7Proto, protoFilter) && !strings.EqualFold(c.Proto, protoFilter) {
-			return false
+		if catFilter != "all" {
+			matched := false
+			for _, c := range n.Categories {
+				if strings.EqualFold(strings.TrimSpace(c), catFilter) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
 		}
 		if query != "" {
-			hay := strings.ToLower(fmt.Sprintf("%s %s %s %s %d %d %s %s %s",
-				c.OutNIC, c.GatewayIP, c.RemoteIP, c.RouteCIDR, c.LocalPort, c.RemotePort, c.Process, c.L7Proto, c.PeerHint))
-			if !strings.Contains(hay, query) {
+			var b strings.Builder
+			b.WriteString(n.Title)
+			b.WriteByte(' ')
+			b.WriteString(n.Subtitle)
+			b.WriteByte(' ')
+			b.WriteString(n.MetaLine)
+			b.WriteByte(' ')
+			b.WriteString(n.KindLabel)
+			b.WriteByte(' ')
+			b.WriteString(n.SearchText)
+			for _, f := range n.Fields {
+				b.WriteByte(' ')
+				b.WriteString(f.Value)
+			}
+			if !strings.Contains(strings.ToLower(b.String()), query) {
 				return false
 			}
 		}
 		return true
 	}
 
-	matchesListener := func(l SocketListener) bool {
-		if opts.FocusRemoteIP != "" {
+	// Keep any node that matches itself OR has at least one matching descendant.
+	activeFilter := catFilter != "all" || query != "" || len(focusSet) > 0
+	keepSet := map[string]bool{}
+	var evalKeep func(id string) bool
+	evalKeep = func(id string) bool {
+		n := nodeMap[id]
+		if len(focusSet) > 0 && !focusSet[id] {
 			return false
 		}
-		if opts.FocusNIC != "" && l.NIC != opts.FocusNIC {
-			return false
-		}
-		if dirFilter == "outbound" || dirFilter == "inbound" {
-			return false
-		}
-		if protoFilter != "all" && !strings.EqualFold(l.L7Proto, protoFilter) && !strings.EqualFold(l.Proto, protoFilter) {
-			return false
-		}
-		if query != "" {
-			hay := strings.ToLower(fmt.Sprintf("%s %s %d %s %s listen", l.NIC, l.BindIP, l.Port, l.Process, l.L7Proto))
-			if !strings.Contains(hay, query) {
-				return false
+		childMatched := false
+		for _, cid := range childrenRaw[id] {
+			if evalKeep(cid) {
+				childMatched = true
 			}
 		}
-		return true
+		selfMatched := !activeFilter || nodeMatchesSelf(n)
+		if selfMatched || childMatched {
+			keepSet[id] = true
+			return true
+		}
+		return false
+	}
+	for _, rID := range roots {
+		evalKeep(rID)
 	}
 
-	connsByNIC := map[string][]SocketConn{}
-	for _, c := range snap.Connections {
-		if matchesConn(c) {
-			connsByNIC[c.OutNIC] = append(connsByNIC[c.OutNIC], c)
+	// Build visible LayoutNode hierarchy respecting opts.Collapsed.
+	var allNodes []*LayoutNode
+	visibleMap := map[string]*LayoutNode{}
+	childrenVis := map[string][]*LayoutNode{}
+
+	var buildNode func(id string, level int) *LayoutNode
+	buildNode = func(id string, level int) *LayoutNode {
+		if !keepSet[id] {
+			return nil
+		}
+		n := nodeMap[id]
+		var keptKids []string
+		for _, cid := range childrenRaw[id] {
+			if keepSet[cid] {
+				keptKids = append(keptKids, cid)
+			}
+		}
+
+		w, h := defaultCardSize(n, level)
+		collapsed := len(keptKids) > 0 && opts.Collapsed[id]
+		ln := &LayoutNode{
+			Node:        n,
+			Level:       level,
+			Collapsible: len(keptKids) > 0,
+			Collapsed:   collapsed,
+			W:           w,
+			H:           h,
+		}
+		allNodes = append(allNodes, ln)
+		visibleMap[id] = ln
+
+		if collapsed {
+			ln.HiddenChildren = len(keptKids)
+			return ln
+		}
+		for _, cid := range keptKids {
+			if childLN := buildNode(cid, level+1); childLN != nil {
+				childrenVis[id] = append(childrenVis[id], childLN)
+			}
+		}
+		return ln
+	}
+
+	var visRoots []*LayoutNode
+	for _, rID := range roots {
+		if rn := buildNode(rID, 0); rn != nil {
+			visRoots = append(visRoots, rn)
 		}
 	}
-	listByNIC := map[string][]SocketListener{}
-	allListByNIC := map[string][]SocketListener{}
-	for _, l := range snap.Listeners {
-		if opts.FocusNIC == "" || l.NIC == opts.FocusNIC {
-			allListByNIC[l.NIC] = append(allListByNIC[l.NIC], l)
-		}
-		if matchesListener(l) {
-			listByNIC[l.NIC] = append(listByNIC[l.NIC], l)
-		}
-	}
 
-	gwSet := map[string]bool{}
-	for _, c := range snap.Connections {
-		key := c.OutNIC + "|" + string(c.HopKind) + "|" + firstNonEmpty(c.GatewayIP, c.RouteCIDR)
-		gwSet[key] = true
-	}
-	graph.GatewayCount = len(gwSet)
-
-	// Level 0: Root Host Node
-	hostID := "host:root"
-	hostCollapsed := opts.Collapsed[hostID]
-	hostSub := firstNonEmpty(snap.HostAddr, snap.Hostname)
-	if snap.Username != "" {
-		hostSub = fmt.Sprintf("%s@%s", snap.Username, hostSub)
-	}
-	hostMeta := fmt.Sprintf("%d NICs", len(snap.NICs))
-	if snap.OSFamily != "" {
-		hostMeta = fmt.Sprintf("%s · %d NICs", strings.ToUpper(snap.OSFamily), len(snap.NICs))
-	}
-	hostNode := &TreeNode{
-		ID:          hostID,
-		Level:       0,
-		Kind:        NodeKindHost,
-		Title:       firstNonEmpty(snap.Hostname, "remote-host"),
-		Subtitle:    hostSub,
-		MetaLine:    hostMeta,
-		Badge:       "HOST",
-		AccentKind:  "host",
-		Collapsible: len(snap.NICs) > 0,
-		Collapsed:   hostCollapsed,
-		W:           224,
-		H:           84,
-	}
-
-	childrenOf := map[string][]*TreeNode{}
-	allNodes := []*TreeNode{hostNode}
-	var edges []TreeEdge
-
-	visibleNICs := make([]NICInfo, 0, len(snap.NICs))
-	for _, nic := range snap.NICs {
-		if opts.FocusNIC != "" && nic.Name != opts.FocusNIC {
+	// Build visible edges: use explicit graph.Edges when both endpoints are visible,
+	// and synthesize parent->child edges for any tree link not explicitly declared.
+	explicitPair := map[string]bool{}
+	var visEdges []Edge
+	for _, e := range graph.Edges {
+		if _, ok1 := visibleMap[e.FromID]; !ok1 {
 			continue
 		}
-		if query != "" || dirFilter != "all" || protoFilter != "all" || opts.FocusListenOnly || opts.FocusRemoteIP != "" {
-			nicMatch := query != "" && strings.Contains(strings.ToLower(nic.Name+" "+nic.PrimaryCIDR()), query)
-			if !nicMatch && len(connsByNIC[nic.Name]) == 0 && len(listByNIC[nic.Name]) == 0 {
-				continue
-			}
+		if _, ok2 := visibleMap[e.ToID]; !ok2 {
+			continue
 		}
-		visibleNICs = append(visibleNICs, nic)
+		explicitPair[e.FromID+"->"+e.ToID] = true
+		visEdges = append(visEdges, e)
 	}
-
-	// On high-density hosts (>8 NICs), group completely idle non-primary NICs into a collapsible group node.
-	var idleNICs []NICInfo
-	if !hostCollapsed && len(visibleNICs) > 8 && opts.FocusNIC == "" && query == "" {
-		activeNICs := make([]NICInfo, 0, len(visibleNICs))
-		for _, nic := range visibleNICs {
-			hasTraffic := len(connsByNIC[nic.Name]) > 0 || len(listByNIC[nic.Name]) > 0
-			if !hasTraffic && nic.Type != NICTypeWAN && nic.Type != NICTypeLAN {
-				idleNICs = append(idleNICs, nic)
-				continue
-			}
-			activeNICs = append(activeNICs, nic)
+	for _, ln := range allNodes {
+		if ln.ParentID == "" {
+			continue
 		}
-		if len(idleNICs) >= 3 {
-			visibleNICs = activeNICs
-		} else {
-			idleNICs = nil
+		if _, ok := visibleMap[ln.ParentID]; !ok {
+			continue
 		}
-	}
-
-	if hostCollapsed {
-		hostNode.HiddenChildren = len(visibleNICs) + len(idleNICs)
-	} else {
-		for idx := range visibleNICs {
-			nic := visibleNICs[idx]
-			nicCopy := nic
-			nicID := "nic:" + nic.Name
-			nicConns := connsByNIC[nic.Name]
-			nicLists := listByNIC[nic.Name]
-
-			listenKey := func(proto string, port int) string {
-				return fmt.Sprintf("%s|%d", proto, port)
-			}
-			nicListenerByKey := map[string]SocketListener{}
-			nicListenerOrder := []string{}
-			for _, ls := range allListByNIC[nic.Name] {
-				lk := listenKey(ls.Proto, ls.Port)
-				if _, exists := nicListenerByKey[lk]; !exists {
-					nicListenerByKey[lk] = ls
-					nicListenerOrder = append(nicListenerOrder, lk)
-				}
-			}
-
-			inboundByListener := map[string][]SocketConn{}
-			var hopConns []SocketConn
-			for _, c := range nicConns {
-				if c.Direction == DirInbound {
-					lk := listenKey(c.Proto, c.LocalPort)
-					if _, hasListener := nicListenerByKey[lk]; hasListener {
-						inboundByListener[lk] = append(inboundByListener[lk], c)
-						continue
-					}
-				}
-				hopConns = append(hopConns, c)
-			}
-
-			var activeListeners []SocketListener
-			activeListenerKeys := map[string]bool{}
-			if !opts.FocusListenOnly && dirFilter != "listening" {
-				for _, lk := range nicListenerOrder {
-					if len(inboundByListener[lk]) > 0 {
-						activeListeners = append(activeListeners, nicListenerByKey[lk])
-						activeListenerKeys[lk] = true
-					}
-				}
-			}
-			var idleListeners []SocketListener
-			for _, ls := range nicLists {
-				if activeListenerKeys[listenKey(ls.Proto, ls.Port)] {
-					continue
-				}
-				idleListeners = append(idleListeners, ls)
-			}
-
-			type hopBucket struct {
-				key       string
-				kind      HopKind
-				gwIP      string
-				gwMAC     string
-				routeCIDR string
-				routeRaw  string
-				metric    int
-				conns     []SocketConn
-			}
-			bucketOrder := []string{}
-			buckets := map[string]*hopBucket{}
-			for _, c := range hopConns {
-				hk := string(c.HopKind) + "|" + firstNonEmpty(c.GatewayIP, c.RouteCIDR)
-				b, ok := buckets[hk]
-				if !ok {
-					b = &hopBucket{
-						key:       hk,
-						kind:      c.HopKind,
-						gwIP:      c.GatewayIP,
-						gwMAC:     c.GatewayMAC,
-						routeCIDR: c.RouteCIDR,
-						routeRaw:  c.RouteRaw,
-						metric:    c.RouteMetric,
-					}
-					buckets[hk] = b
-					bucketOrder = append(bucketOrder, hk)
-				}
-				b.conns = append(b.conns, c)
-			}
-
-			childCount := len(bucketOrder) + len(activeListeners) + len(idleListeners)
-			nicCollapsed := opts.Collapsed[nicID]
-			nicNode := &TreeNode{
-				ID:          nicID,
-				ParentID:    hostID,
-				Level:       1,
-				Kind:        NodeKindNIC,
-				Title:       nic.Name,
-				Subtitle:    firstNonEmpty(nic.PrimaryCIDR(), nic.MAC),
-				MetaLine:    FormatRateCompact(nic.RxRateBps, nic.TxRateBps),
-				Badge:       strings.ToUpper(string(nic.Type)),
-				AccentKind:  string(nic.Type),
-				Collapsible: childCount > 0,
-				Collapsed:   nicCollapsed,
-				NICName:     nic.Name,
-				NICRef:      &nicCopy,
-				Conns:       nicConns,
-				W:           202,
-				H:           68,
-			}
-			allNodes = append(allNodes, nicNode)
-			childrenOf[hostID] = append(childrenOf[hostID], nicNode)
-			edges = append(edges, TreeEdge{
-				ID:     hostID + "->" + nicID,
-				FromID: hostID,
-				ToID:   nicID,
-				Accent: string(nic.Type),
+		pair := ln.ParentID + "->" + ln.ID
+		if !explicitPair[pair] {
+			visEdges = append(visEdges, Edge{
+				ID:     pair,
+				FromID: ln.ParentID,
+				ToID:   ln.ID,
+				Accent: ln.Accent,
+				Dashed: ln.Variant == VariantDashed,
 			})
-
-			if nicCollapsed {
-				nicNode.HiddenChildren = childCount
-				continue
-			}
-
-			// Level-2 Hop/Gateway nodes
-			for _, hk := range bucketOrder {
-				b := buckets[hk]
-				hopID := fmt.Sprintf("hop:%s:%s", nic.Name, hk)
-				hopTitle, hopSub, hopBadge, hopAccent := formatHopPresentation(b.kind, b.gwIP, b.routeCIDR, b.metric)
-
-				peerOrder := []string{}
-				peerConns := map[string][]SocketConn{}
-				for _, c := range b.conns {
-					if _, ok := peerConns[c.RemoteIP]; !ok {
-						peerOrder = append(peerOrder, c.RemoteIP)
-					}
-					peerConns[c.RemoteIP] = append(peerConns[c.RemoteIP], c)
-				}
-
-				hopCollapsed := opts.Collapsed[hopID]
-				hopNode := &TreeNode{
-					ID:          hopID,
-					ParentID:    nicID,
-					Level:       2,
-					Kind:        NodeKindGateway,
-					Title:       hopTitle,
-					Subtitle:    hopSub,
-					MetaLine:    b.gwMAC,
-					Badge:       hopBadge,
-					AccentKind:  hopAccent,
-					Collapsible: len(peerOrder) > 0,
-					Collapsed:   hopCollapsed,
-					NICName:     nic.Name,
-					GatewayIP:   b.gwIP,
-					GatewayMAC:  b.gwMAC,
-					RouteCIDR:   b.routeCIDR,
-					RouteRaw:    b.routeRaw,
-					HopKind:     b.kind,
-					NICRef:      &nicCopy,
-					Conns:       b.conns,
-					W:           204,
-					H:           64,
-				}
-				allNodes = append(allNodes, hopNode)
-				childrenOf[nicID] = append(childrenOf[nicID], hopNode)
-				edges = append(edges, TreeEdge{
-					ID:     nicID + "->" + hopID,
-					FromID: nicID,
-					ToID:   hopID,
-					Accent: hopAccent,
-				})
-
-				if hopCollapsed {
-					hopNode.HiddenChildren = len(peerOrder)
-					continue
-				}
-
-				// Level-3 Remote Peer IP nodes
-				for _, peerIP := range peerOrder {
-					pConns := peerConns[peerIP]
-					first := pConns[0]
-					peerID := fmt.Sprintf("peer:%s:%s", hopID, peerIP)
-					svcPort := first.RemotePort
-					if first.Direction == DirInbound {
-						svcPort = first.LocalPort
-					}
-					edgeLbl := fmt.Sprintf("%s :%d", first.L7Proto, svcPort)
-					if len(pConns) > 1 {
-						edgeLbl = fmt.Sprintf("%s +%d", edgeLbl, len(pConns)-1)
-					}
-					peerSub := firstNonEmpty(first.PeerHint, first.Process)
-					if first.PID > 0 && first.Process != "" {
-						peerSub = fmt.Sprintf("%s [PID %d]", first.Process, first.PID)
-					}
-					accent := "outbound"
-					if first.Direction == DirInbound {
-						accent = "inbound"
-					}
-					peerNode := &TreeNode{
-						ID:         peerID,
-						ParentID:   hopID,
-						Level:      3,
-						Kind:       NodeKindPeer,
-						Title:      peerIP,
-						Subtitle:   peerSub,
-						MetaLine:   fmt.Sprintf("%s :%d -> :%d", strings.ToUpper(first.Proto), first.LocalPort, first.RemotePort),
-						Badge:      first.L7Proto,
-						AccentKind: accent,
-						NICName:    nic.Name,
-						GatewayIP:  b.gwIP,
-						GatewayMAC: b.gwMAC,
-						RouteCIDR:  b.routeCIDR,
-						RouteRaw:   b.routeRaw,
-						HopKind:    b.kind,
-						PeerIP:     peerIP,
-						Direction:  first.Direction,
-						Proto:      first.Proto,
-						Port:       svcPort,
-						PID:        first.PID,
-						Process:    first.Process,
-						L7Proto:    first.L7Proto,
-						NICRef:     &nicCopy,
-						Conns:      pConns,
-						W:          204,
-						H:          60,
-					}
-					allNodes = append(allNodes, peerNode)
-					childrenOf[hopID] = append(childrenOf[hopID], peerNode)
-					edges = append(edges, TreeEdge{
-						ID:        hopID + "->" + peerID,
-						FromID:    hopID,
-						ToID:      peerID,
-						Label:     AbbreviateEdgeLabel(edgeLbl),
-						Direction: first.Direction,
-						Accent:    accent,
-					})
-				}
-			}
-
-			// Level-2 Active Listening Socket nodes with Level-3 Inbound Client Peers
-			for ai := range activeListeners {
-				ls := activeListeners[ai]
-				lsCopy := ls
-				lk := listenKey(ls.Proto, ls.Port)
-				inConns := inboundByListener[lk]
-				peerOrder := []string{}
-				peerConns := map[string][]SocketConn{}
-				for _, c := range inConns {
-					if _, ok := peerConns[c.RemoteIP]; !ok {
-						peerOrder = append(peerOrder, c.RemoteIP)
-					}
-					peerConns[c.RemoteIP] = append(peerConns[c.RemoteIP], c)
-				}
-				lid := fmt.Sprintf("listen:%s:%s:%d", nic.Name, ls.Proto, ls.Port)
-				lCollapsed := opts.Collapsed[lid]
-				procSub := ls.Process
-				if ls.PID > 0 && ls.Process != "" {
-					procSub = fmt.Sprintf("%s · PID %d", ls.Process, ls.PID)
-				}
-				listenNode := &TreeNode{
-					ID:          lid,
-					ParentID:    nicID,
-					Level:       2,
-					Kind:        NodeKindListener,
-					Title:       fmt.Sprintf("LISTEN :%d", ls.Port),
-					Subtitle:    firstNonEmpty(procSub, ls.BindIP),
-					MetaLine:    fmt.Sprintf("%d inbound · %s", len(inConns), ls.BindIP),
-					Badge:       ls.L7Proto,
-					AccentKind:  "listener",
-					Dashed:      true,
-					Collapsible: len(peerOrder) > 0,
-					Collapsed:   lCollapsed,
-					NICName:     nic.Name,
-					Direction:   DirListening,
-					Proto:       ls.Proto,
-					Port:        ls.Port,
-					PID:         ls.PID,
-					Process:     ls.Process,
-					L7Proto:     ls.L7Proto,
-					Exposure:    ls.Exposure,
-					NICRef:      &nicCopy,
-					Conns:       inConns,
-					Listener:    &lsCopy,
-					W:           204,
-					H:           64,
-				}
-				allNodes = append(allNodes, listenNode)
-				childrenOf[nicID] = append(childrenOf[nicID], listenNode)
-				edges = append(edges, TreeEdge{
-					ID:        nicID + "->" + lid,
-					FromID:    nicID,
-					ToID:      lid,
-					Direction: DirListening,
-					Dashed:    true,
-					Accent:    "listener",
-				})
-				if lCollapsed {
-					listenNode.HiddenChildren = len(peerOrder)
-					continue
-				}
-				for _, peerIP := range peerOrder {
-					pConns := peerConns[peerIP]
-					first := pConns[0]
-					peerID := fmt.Sprintf("peer:%s:%s", lid, peerIP)
-					edgeLbl := fmt.Sprintf("%s :%d", first.L7Proto, first.LocalPort)
-					if len(pConns) > 1 {
-						edgeLbl = fmt.Sprintf("%s +%d", edgeLbl, len(pConns)-1)
-					}
-					peerSub := firstNonEmpty(first.PeerHint, first.Process)
-					if first.GatewayIP != "" {
-						if peerSub != "" {
-							peerSub = fmt.Sprintf("%s · via %s", peerSub, first.GatewayIP)
-						} else {
-							peerSub = "via " + first.GatewayIP
-						}
-					} else if first.PID > 0 && first.Process != "" {
-						peerSub = fmt.Sprintf("%s [PID %d]", first.Process, first.PID)
-					}
-					peerNode := &TreeNode{
-						ID:         peerID,
-						ParentID:   lid,
-						Level:      3,
-						Kind:       NodeKindPeer,
-						Title:      peerIP,
-						Subtitle:   peerSub,
-						MetaLine:   fmt.Sprintf("%s :%d <- :%d", strings.ToUpper(first.Proto), first.LocalPort, first.RemotePort),
-						Badge:      first.L7Proto,
-						AccentKind: "inbound",
-						NICName:    nic.Name,
-						GatewayIP:  first.GatewayIP,
-						GatewayMAC: first.GatewayMAC,
-						RouteCIDR:  first.RouteCIDR,
-						RouteRaw:   first.RouteRaw,
-						HopKind:    first.HopKind,
-						PeerIP:     peerIP,
-						Direction:  DirInbound,
-						Proto:      first.Proto,
-						Port:       first.LocalPort,
-						PID:        first.PID,
-						Process:    first.Process,
-						L7Proto:    first.L7Proto,
-						NICRef:     &nicCopy,
-						Conns:      pConns,
-						W:          204,
-						H:          60,
-					}
-					allNodes = append(allNodes, peerNode)
-					childrenOf[lid] = append(childrenOf[lid], peerNode)
-					edges = append(edges, TreeEdge{
-						ID:        lid + "->" + peerID,
-						FromID:    lid,
-						ToID:      peerID,
-						Label:     AbbreviateEdgeLabel(edgeLbl),
-						Direction: DirInbound,
-						Accent:    "inbound",
-					})
-				}
-			}
-
-			// Level-2 Idle Listening Socket nodes (group dense >4 idle listeners into a collapsible node)
-			groupListeners := len(idleListeners) > 4 && !opts.FocusListenOnly && query == "" && dirFilter != "listening"
-			listenParentID := nicID
-			listenLevel := 2
-			skipIndividualListeners := false
-			if groupListeners {
-				grpID := "listengrp:" + nic.Name
-				grpCollapsed := opts.Collapsed[grpID]
-				previewPorts := make([]string, 0, 4)
-				for li := 0; li < len(idleListeners) && li < 4; li++ {
-					previewPorts = append(previewPorts, fmt.Sprintf(":%d", idleListeners[li].Port))
-				}
-				sub := strings.Join(previewPorts, ", ")
-				if len(idleListeners) > 4 {
-					sub += fmt.Sprintf(" +%d", len(idleListeners)-4)
-				}
-				grpTitle := fmt.Sprintf("LISTEN · %d Ports", len(idleListeners))
-				if len(activeListeners) > 0 {
-					grpTitle = fmt.Sprintf("Idle LISTEN · %d Ports", len(idleListeners))
-				}
-				grpNode := &TreeNode{
-					ID:             grpID,
-					ParentID:       nicID,
-					Level:          2,
-					Kind:           NodeKindListener,
-					Title:          grpTitle,
-					Subtitle:       sub,
-					MetaLine:       nic.Name + " · TCP/UDP",
-					Badge:          "LISTEN",
-					AccentKind:     "listener",
-					Dashed:         true,
-					Collapsible:    true,
-					Collapsed:      grpCollapsed,
-					HiddenChildren: len(idleListeners),
-					NICName:        nic.Name,
-					Direction:      DirListening,
-					NICRef:         &nicCopy,
-					W:              202,
-					H:              60,
-				}
-				allNodes = append(allNodes, grpNode)
-				childrenOf[nicID] = append(childrenOf[nicID], grpNode)
-				edges = append(edges, TreeEdge{
-					ID:        nicID + "->" + grpID,
-					FromID:    nicID,
-					ToID:      grpID,
-					Label:     fmt.Sprintf("%d LISTEN", len(idleListeners)),
-					Direction: DirListening,
-					Dashed:    true,
-					Accent:    "listener",
-				})
-				if grpCollapsed {
-					skipIndividualListeners = true
-				} else {
-					grpNode.HiddenChildren = 0
-					listenParentID = grpID
-					listenLevel = 3
-				}
-			}
-			if !skipIndividualListeners {
-				for li := range idleListeners {
-					ls := idleListeners[li]
-					lsCopy := ls
-					lid := fmt.Sprintf("listen:%s:%s:%s:%d:%d", nic.Name, ls.Proto, ls.BindIP, ls.Port, li)
-					procSub := ls.Process
-					if ls.PID > 0 && ls.Process != "" {
-						procSub = fmt.Sprintf("%s · PID %d", ls.Process, ls.PID)
-					}
-					listenNode := &TreeNode{
-						ID:         lid,
-						ParentID:   listenParentID,
-						Level:      listenLevel,
-						Kind:       NodeKindListener,
-						Title:      fmt.Sprintf("LISTEN :%d", ls.Port),
-						Subtitle:   firstNonEmpty(procSub, ls.BindIP),
-						MetaLine:   fmt.Sprintf("%s · %s", ls.BindIP, strings.ToUpper(ls.Proto)),
-						Badge:      ls.L7Proto,
-						AccentKind: "listener",
-						Dashed:     true,
-						NICName:    nic.Name,
-						Direction:  DirListening,
-						Proto:      ls.Proto,
-						Port:       ls.Port,
-						PID:        ls.PID,
-						Process:    ls.Process,
-						L7Proto:    ls.L7Proto,
-						Exposure:   ls.Exposure,
-						NICRef:     &nicCopy,
-						Listener:   &lsCopy,
-						W:          202,
-						H:          60,
-					}
-					allNodes = append(allNodes, listenNode)
-					childrenOf[listenParentID] = append(childrenOf[listenParentID], listenNode)
-					edgeLbl := fmt.Sprintf("%s :%d", abbreviateEdgeProto(ls.L7Proto), ls.Port)
-					if listenParentID != nicID {
-						edgeLbl = ""
-					}
-					edges = append(edges, TreeEdge{
-						ID:        listenParentID + "->" + lid,
-						FromID:    listenParentID,
-						ToID:      lid,
-						Label:     edgeLbl,
-						Direction: DirListening,
-						Dashed:    true,
-						Accent:    "listener",
-					})
-				}
-			}
-		}
-
-		if len(idleNICs) > 0 {
-			grpID := "nicgrp:idle"
-			grpCollapsed := opts.Collapsed[grpID]
-			names := make([]string, 0, 3)
-			for i := 0; i < len(idleNICs) && i < 3; i++ {
-				names = append(names, idleNICs[i].Name)
-			}
-			sub := strings.Join(names, ", ")
-			if len(idleNICs) > 3 {
-				sub += fmt.Sprintf(" +%d", len(idleNICs)-3)
-			}
-			grpNode := &TreeNode{
-				ID:             grpID,
-				ParentID:       hostID,
-				Level:          1,
-				Kind:           NodeKindNIC,
-				Title:          fmt.Sprintf("Idle NICs (%d)", len(idleNICs)),
-				Subtitle:       sub,
-				MetaLine:       "0 active conns · 0 listeners",
-				AccentKind:     string(NICTypeOther),
-				Collapsible:    true,
-				Collapsed:      grpCollapsed,
-				HiddenChildren: len(idleNICs),
-				W:              220,
-				H:              76,
-			}
-			allNodes = append(allNodes, grpNode)
-			childrenOf[hostID] = append(childrenOf[hostID], grpNode)
-			edges = append(edges, TreeEdge{
-				ID:     hostID + "->" + grpID,
-				FromID: hostID,
-				ToID:   grpID,
-				Accent: string(NICTypeOther),
-			})
-			if !grpCollapsed {
-				grpNode.HiddenChildren = 0
-				for i := range idleNICs {
-					nic := idleNICs[i]
-					nicCopy := nic
-					nid := "nic:" + nic.Name
-					nNode := &TreeNode{
-						ID:         nid,
-						ParentID:   grpID,
-						Level:      2,
-						Kind:       NodeKindNIC,
-						Title:      nic.Name,
-						Subtitle:   firstNonEmpty(nic.PrimaryCIDR(), nic.MAC),
-						MetaLine:   FormatRateCompact(nic.RxRateBps, nic.TxRateBps),
-						AccentKind: string(nic.Type),
-						NICName:    nic.Name,
-						NICRef:     &nicCopy,
-						W:          210,
-						H:          72,
-					}
-					allNodes = append(allNodes, nNode)
-					childrenOf[grpID] = append(childrenOf[grpID], nNode)
-					edges = append(edges, TreeEdge{
-						ID:     grpID + "->" + nid,
-						FromID: grpID,
-						ToID:   nid,
-						Accent: string(nic.Type),
-					})
-				}
-			}
 		}
 	}
 
@@ -739,10 +244,11 @@ func BuildHostTopologyTree(snap HostSnapshot, opts TreeFilterOptions) TreeGraph 
 	)
 	nextY := topPadY
 	levelBottom := map[int]float32{}
-	var layoutSubtree func(n *TreeNode) (minY, maxY float32)
-	layoutSubtree = func(n *TreeNode) (float32, float32) {
+
+	var layoutSubtree func(n *LayoutNode) (minY, maxY float32)
+	layoutSubtree = func(n *LayoutNode) (float32, float32) {
 		n.X = colStartX + float32(n.Level)*colStepX
-		kids := childrenOf[n.ID]
+		kids := childrenVis[n.ID]
 		if len(kids) == 0 {
 			y := nextY
 			if lb := levelBottom[n.Level]; lb > y {
@@ -790,7 +296,17 @@ func BuildHostTopologyTree(snap HostSnapshot, opts TreeFilterOptions) TreeGraph 
 		}
 		return firstMin, lastMax
 	}
-	_, maxY := layoutSubtree(hostNode)
+
+	var maxY float32 = 520
+	for i, rn := range visRoots {
+		if i > 0 {
+			nextY += subtreeGapY * 1.5
+		}
+		_, mx := layoutSubtree(rn)
+		if mx > maxY {
+			maxY = mx
+		}
+	}
 
 	var maxX float32 = 960
 	for _, n := range allNodes {
@@ -798,186 +314,256 @@ func BuildHostTopologyTree(snap HostSnapshot, opts TreeFilterOptions) TreeGraph 
 			maxX = right
 		}
 	}
-	graph.Nodes = allNodes
-	graph.Edges = edges
-	graph.CanvasW = maxX
-	graph.CanvasH = maxY + 90
-	if graph.CanvasH < 520 {
-		graph.CanvasH = 520
-	}
-	return graph
+
+	out.Nodes = allNodes
+	out.Edges = visEdges
+	out.CanvasW = maxX
+	out.CanvasH = maxY + 90
+	return out
 }
 
-// DefaultCollapsedNodes keeps up to 2 primary active NICs expanded, collapses
-// secondary NICs, and collapses dense (>4) listener groups for an uncluttered initial view.
-func DefaultCollapsedNodes(snap HostSnapshot) map[string]bool {
+// DefaultCollapsedNodes keeps up to maxExpanded Tier-1 branches expanded and collapses
+// remaining Tier-1 branches so large topologies open cleanly with "+N" badges.
+func DefaultCollapsedNodes(graph Graph, maxExpanded int) map[string]bool {
 	out := map[string]bool{}
-	listenCount := map[string]int{}
-	connCount := map[string]int{}
-	for _, l := range snap.Listeners {
-		listenCount[l.NIC]++
+	if maxExpanded <= 0 {
+		maxExpanded = 2
 	}
-	for _, c := range snap.Connections {
-		connCount[c.OutNIC]++
-	}
-	for nicName, cnt := range listenCount {
-		if cnt > 4 {
-			out["listengrp:"+nicName] = true
+	roots := map[string]bool{}
+	hasChildren := map[string]bool{}
+	for _, n := range graph.Nodes {
+		if n.ParentID == "" {
+			roots[n.ID] = true
+		} else {
+			hasChildren[n.ParentID] = true
 		}
 	}
-	if len(snap.NICs) > 8 {
-		out["nicgrp:idle"] = true
-	}
-	if len(snap.NICs) <= 2 {
-		return out
-	}
 	expanded := 0
-	for _, nic := range snap.NICs {
-		active := connCount[nic.Name] > 0 || listenCount[nic.Name] > 0
-		if (nic.Type == NICTypeWAN || nic.Type == NICTypeLAN) && active && expanded < 2 {
+	for _, n := range graph.Nodes {
+		if !roots[n.ParentID] || !hasChildren[n.ID] {
+			continue
+		}
+		if expanded < maxExpanded {
 			expanded++
 			continue
 		}
-		out["nic:"+nic.Name] = true
+		out[n.ID] = true
 	}
 	return out
 }
 
-// BuildSampleSnapshot returns a realistic multi-NIC production gateway snapshot
-// suitable for demos, unit tests, and visual verification.
-func BuildSampleSnapshot() HostSnapshot {
-	return HostSnapshot{
-		Hostname:    "prod-gateway-01",
-		Username:    "ops",
-		HostAddr:    "10.10.0.12",
-		OSFamily:    "linux",
-		CollectedAt: time.Now(),
-		NICs: []NICInfo{
-			{Name: "eth0", Type: NICTypeWAN, State: "UP", MAC: "52:54:00:1a:2b:3c", MTU: 1500, IPv4s: []string{"203.0.113.18/24"}, RxRateBps: 42.6 * 1024 * 1024, TxRateBps: 18.2 * 1024 * 1024},
-			{Name: "eth1", Type: NICTypeLAN, State: "UP", MAC: "52:54:00:1a:2b:3d", MTU: 1500, IPv4s: []string{"10.10.0.12/24"}, RxRateBps: 118.4 * 1024 * 1024, TxRateBps: 94.1 * 1024 * 1024},
-			{Name: "wg0", Type: NICTypeWireGuard, State: "UP", MTU: 1420, IPv4s: []string{"10.88.0.1/24"}, RxRateBps: 8.2 * 1024 * 1024, TxRateBps: 6.4 * 1024 * 1024},
-			{Name: "docker0", Type: NICTypeBridge, State: "UP", MAC: "02:42:ac:11:00:01", MTU: 1500, IPv4s: []string{"172.17.0.1/16"}, RxRateBps: 24.5 * 1024 * 1024, TxRateBps: 12.1 * 1024 * 1024},
-			{Name: "lo", Type: NICTypeLoopback, State: "UP", MTU: 65536, IPv4s: []string{"127.0.0.1/8"}, RxRateBps: 4.1 * 1024 * 1024, TxRateBps: 4.1 * 1024 * 1024},
+// BuildSampleGraph returns a general-purpose 4-level distributed service & routing
+// topology suitable for demos, showcases, and unit tests.
+func BuildSampleGraph() Graph {
+	return Graph{
+		Title:      "edge-cluster-01",
+		StatusText: "Live · 5s",
+		Categories: []CategoryOption{
+			{Key: "all", Label: "All"},
+			{Key: "egress", Label: "Egress"},
+			{Key: "ingress", Label: "Ingress"},
+			{Key: "listener", Label: "Endpoints"},
 		},
-		Routes: []RouteEntry{
-			{Dst: "0.0.0.0/0", Gateway: "203.0.113.1", Dev: "eth0", Metric: 100, Table: "main", RawLine: "default via 203.0.113.1 dev eth0 metric 100"},
-			{Dst: "203.0.113.0/24", Dev: "eth0", Scope: "link", Table: "main", RawLine: "203.0.113.0/24 dev eth0 proto kernel scope link"},
-			{Dst: "10.10.0.0/24", Dev: "eth1", Scope: "link", Table: "main", RawLine: "10.10.0.0/24 dev eth1 proto kernel scope link"},
-			{Dst: "10.20.0.0/16", Gateway: "10.10.0.254", Dev: "eth1", Metric: 50, Table: "main", RawLine: "10.20.0.0/16 via 10.10.0.254 dev eth1 metric 50"},
-			{Dst: "10.88.0.0/24", Dev: "wg0", Scope: "link", Table: "main", RawLine: "10.88.0.0/24 dev wg0 scope link"},
-			{Dst: "172.17.0.0/16", Dev: "docker0", Scope: "link", Table: "main", RawLine: "172.17.0.0/16 dev docker0 scope link"},
+		Stats: []StatItem{
+			{Label: "Tiers", Value: "5"},
+			{Label: "Routers", Value: "6"},
+			{Label: "Flows", Value: "9"},
+			{Label: "Endpoints", Value: "5"},
 		},
-		Neighbors: []NeighborEntry{
-			{Dst: "203.0.113.1", Dev: "eth0", LLAddr: "aa:bb:cc:11:22:33", State: "REACHABLE"},
-			{Dst: "10.10.0.254", Dev: "eth1", LLAddr: "ac:1f:6b:99:00:fe", State: "REACHABLE"},
+		Legend: []LegendItem{
+			{Label: "Router", Tone: ToneBlue},
+			{Label: "Egress", Tone: ToneCyan},
+			{Label: "Ingress", Tone: ToneViolet},
+			{Label: "Endpoint", Tone: ToneAmber, Dashed: true},
 		},
-		Connections: []SocketConn{
-			{Proto: "tcp", Direction: DirOutbound, LocalIP: "203.0.113.18", LocalPort: 51422, RemoteIP: "140.82.121.4", RemotePort: 443, State: "ESTAB", PID: 3104, Process: "webhook-sync", L7Proto: "HTTPS", PeerHint: "GitHub API", OutNIC: "eth0", HopKind: HopKindGateway, GatewayIP: "203.0.113.1", GatewayMAC: "aa:bb:cc:11:22:33", RouteCIDR: "0.0.0.0/0", RouteRaw: "default via 203.0.113.1 dev eth0 metric 100", RouteMetric: 100},
-			{Proto: "udp", Direction: DirOutbound, LocalIP: "203.0.113.18", LocalPort: 49210, RemoteIP: "1.1.1.1", RemotePort: 53, State: "ESTAB", PID: 612, Process: "systemd-resolved", L7Proto: "DNS", PeerHint: "Cloudflare DNS", OutNIC: "eth0", HopKind: HopKindGateway, GatewayIP: "203.0.113.1", GatewayMAC: "aa:bb:cc:11:22:33", RouteCIDR: "0.0.0.0/0", RouteRaw: "default via 203.0.113.1 dev eth0 metric 100", RouteMetric: 100},
-			{Proto: "tcp", Direction: DirInbound, LocalIP: "203.0.113.18", LocalPort: 22, RemoteIP: "198.51.100.77", RemotePort: 58314, State: "ESTAB", PID: 4210, Process: "sshd", L7Proto: "SSH", PeerHint: "Admin Workstation", OutNIC: "eth0", HopKind: HopKindOnLink, RouteCIDR: "203.0.113.0/24", RouteRaw: "203.0.113.0/24 dev eth0 proto kernel scope link"},
-			{Proto: "tcp", Direction: DirOutbound, LocalIP: "10.10.0.12", LocalPort: 44120, RemoteIP: "10.10.0.45", RemotePort: 5432, State: "ESTAB", PID: 2184, Process: "gateway-svc", L7Proto: "PostgreSQL", PeerHint: "db-primary", OutNIC: "eth1", HopKind: HopKindOnLink, RouteCIDR: "10.10.0.0/24", RouteRaw: "10.10.0.0/24 dev eth1 proto kernel scope link"},
-			{Proto: "tcp", Direction: DirOutbound, LocalIP: "10.10.0.12", LocalPort: 44128, RemoteIP: "10.10.0.52", RemotePort: 6379, State: "ESTAB", PID: 2184, Process: "gateway-svc", L7Proto: "Redis", PeerHint: "redis-cluster-01", OutNIC: "eth1", HopKind: HopKindOnLink, RouteCIDR: "10.10.0.0/24", RouteRaw: "10.10.0.0/24 dev eth1 proto kernel scope link"},
-			{Proto: "tcp", Direction: DirOutbound, LocalIP: "10.10.0.12", LocalPort: 52804, RemoteIP: "10.20.8.15", RemotePort: 8443, State: "ESTAB", PID: 2184, Process: "gateway-svc", L7Proto: "HTTPS", PeerHint: "payment-core", OutNIC: "eth1", HopKind: HopKindGateway, GatewayIP: "10.10.0.254", GatewayMAC: "ac:1f:6b:99:00:fe", RouteCIDR: "10.20.0.0/16", RouteRaw: "10.20.0.0/16 via 10.10.0.254 dev eth1 metric 50", RouteMetric: 50},
-			{Proto: "tcp", Direction: DirOutbound, LocalIP: "10.88.0.1", LocalPort: 38210, RemoteIP: "10.88.0.9", RemotePort: 8080, State: "ESTAB", PID: 2184, Process: "gateway-svc", L7Proto: "gRPC", PeerHint: "edge-tokyo", OutNIC: "wg0", HopKind: HopKindWGTunnel, RouteCIDR: "10.88.0.0/24", RouteRaw: "10.88.0.0/24 dev wg0 scope link"},
-			{Proto: "tcp", Direction: DirOutbound, LocalIP: "172.17.0.1", LocalPort: 39100, RemoteIP: "172.17.0.3", RemotePort: 8080, State: "ESTAB", PID: 2184, Process: "gateway-svc", L7Proto: "gRPC", PeerHint: "api-worker-01", OutNIC: "docker0", HopKind: HopKindBridge, RouteCIDR: "172.17.0.0/16", RouteRaw: "172.17.0.0/16 dev docker0 scope link"},
-			{Proto: "tcp", Direction: DirInbound, LocalIP: "172.17.0.1", LocalPort: 9100, RemoteIP: "172.17.0.5", RemotePort: 46112, State: "ESTAB", PID: 1120, Process: "node_exporter", L7Proto: "Metrics", PeerHint: "prometheus", OutNIC: "docker0", HopKind: HopKindBridge, RouteCIDR: "172.17.0.0/16", RouteRaw: "172.17.0.0/16 dev docker0 scope link"},
+		Nodes: []Node{
+			// Level 0: Root Hub
+			{
+				ID: "hub:root", Title: "edge-cluster-01", Subtitle: "ap-southeast-1 · primary",
+				MetaLine: "5 Zones · 9 Flows", KindLabel: "CLUSTER", Accent: ToneBlue, Variant: VariantRoot,
+				Fields: []Field{
+					{Label: "Cluster", Value: "edge-cluster-01"},
+					{Label: "Region", Value: "ap-southeast-1"},
+					{Label: "Zones", Value: "5 Active"},
+					{Label: "Active Flows", Value: "9"},
+					{Label: "Endpoints", Value: "5"},
+				},
+			},
+			// Level 1: 5 Tier-1 Groups (2 expanded by default, 3 collapsed with +N handles)
+			{
+				ID: "zone:public", ParentID: "hub:root", Title: "public-edge", Subtitle: "203.0.113.18/24",
+				MetaLine: "IN 42.6 MB/s · OUT 18.2 MB/s", KindLabel: "ZONE", Accent: ToneCyan, Variant: VariantStripe,
+				Fields: []Field{
+					{Label: "Zone", Value: "public-edge"},
+					{Label: "CIDR", Value: "203.0.113.18/24"},
+					{Label: "State", Value: "HEALTHY"},
+					{Label: "Throughput", Value: "42.6 / 18.2 MB/s"},
+				},
+			},
+			{
+				ID: "zone:internal", ParentID: "hub:root", Title: "service-mesh", Subtitle: "10.10.0.12/24",
+				MetaLine: "IN 118.4 MB/s · OUT 94.1 MB/s", KindLabel: "ZONE", Accent: ToneCyan, Variant: VariantStripe,
+				Fields: []Field{
+					{Label: "Zone", Value: "service-mesh"},
+					{Label: "CIDR", Value: "10.10.0.12/24"},
+					{Label: "State", Value: "HEALTHY"},
+					{Label: "Throughput", Value: "118.4 / 94.1 MB/s"},
+				},
+			},
+			{
+				ID: "zone:tunnel", ParentID: "hub:root", Title: "mesh-overlay", Subtitle: "10.88.0.1/24",
+				MetaLine: "IN 8.2 MB/s · OUT 6.4 MB/s", KindLabel: "OVERLAY", Accent: ToneViolet, Variant: VariantStripe,
+			},
+			{
+				ID: "zone:containers", ParentID: "hub:root", Title: "worker-bridge", Subtitle: "172.17.0.1/16",
+				MetaLine: "IN 24.5 MB/s · OUT 12.1 MB/s", KindLabel: "BRIDGE", Accent: ToneEmerald, Variant: VariantStripe,
+			},
+			{
+				ID: "zone:local", ParentID: "hub:root", Title: "local-bus", Subtitle: "127.0.0.1/8",
+				MetaLine: "IN 4.1 MB/s · OUT 4.1 MB/s", KindLabel: "LOCAL", Accent: ToneSlate, Variant: VariantStripe,
+			},
+
+			// Level 2 under public-edge
+			{
+				ID: "router:wan", ParentID: "zone:public", Title: "GW 203.0.113.1", Subtitle: "Default Route · 0.0.0.0/0",
+				KindLabel: "GATEWAY", Accent: ToneBlue, Variant: VariantDefault,
+				Fields: []Field{
+					{Label: "Router Kind", Value: "GATEWAY"},
+					{Label: "Zone", Value: "public-edge"},
+					{Label: "Next Hop", Value: "203.0.113.1"},
+					{Label: "Prefix", Value: "0.0.0.0/0"},
+					{Label: "Active Flows", Value: "2"},
+				},
+				CodeBlockTitle: "ROUTING RULE",
+				CodeBlock:      "default via 203.0.113.1 zone public-edge metric 100",
+				RelatedTitle:   "ACTIVE FLOWS (2)",
+				Related: []RelatedItem{
+					{Title: "api.partner.io:443", Subtitle: "webhook-sync", Badge: "HTTPS", Tone: ToneCyan},
+					{Title: "1.1.1.1:53", Subtitle: "dns-resolver", Badge: "DNS", Tone: ToneAmber},
+				},
+			},
+			{
+				ID: "router:direct-pub", ParentID: "zone:public", Title: "Direct Ingress", Subtitle: "203.0.113.0/24",
+				KindLabel: "ON-LINK", Accent: ToneSlate, Variant: VariantDefault,
+			},
+			{
+				ID: "ep:https", ParentID: "zone:public", Title: "LISTEN :443", Subtitle: "edge-proxy · PID 1042",
+				KindLabel: "ENDPOINT", Accent: ToneAmber, Variant: VariantDashed, Categories: []string{"listener"},
+				Fields: []Field{
+					{Label: "Bind", Value: "0.0.0.0:443"},
+					{Label: "Protocol", Value: "TLS / HTTP3"},
+					{Label: "Exposure", Value: "Public"},
+					{Label: "Service", Value: "edge-proxy"},
+				},
+			},
+
+			// Level 3 under public-edge
+			{
+				ID: "peer:partner", ParentID: "router:wan", Title: "140.82.121.4", Subtitle: "webhook-sync [PID 3104]",
+				KindLabel: "TARGET", Accent: ToneCyan, Variant: VariantDefault, Categories: []string{"egress"},
+			},
+			{
+				ID: "peer:dns", ParentID: "router:wan", Title: "1.1.1.1", Subtitle: "dns-resolver [PID 612]",
+				KindLabel: "TARGET", Accent: ToneCyan, Variant: VariantDefault, Categories: []string{"egress"},
+			},
+			{
+				ID: "peer:client", ParentID: "router:direct-pub", Title: "198.51.100.77", Subtitle: "admin-console [PID 4210]",
+				KindLabel: "CLIENT", Accent: ToneViolet, Variant: VariantDefault, Categories: []string{"ingress"},
+			},
+
+			// Level 2 under service-mesh
+			{
+				ID: "router:lan-direct", ParentID: "zone:internal", Title: "Direct Mesh", Subtitle: "10.10.0.0/24",
+				KindLabel: "ON-LINK", Accent: ToneSlate, Variant: VariantDefault,
+			},
+			{
+				ID: "router:lan-gw", ParentID: "zone:internal", Title: "GW 10.10.0.254", Subtitle: "Route · 10.20.0.0/16 · m50",
+				KindLabel: "GATEWAY", Accent: ToneBlue, Variant: VariantDefault,
+				CodeBlockTitle: "ROUTING RULE",
+				CodeBlock:      "10.20.0.0/16 via 10.10.0.254 zone service-mesh metric 50",
+			},
+			{
+				ID: "ep:grpc", ParentID: "zone:internal", Title: "LISTEN :8080", Subtitle: "api-router · PID 2184",
+				KindLabel: "ENDPOINT", Accent: ToneAmber, Variant: VariantDashed, Categories: []string{"listener"},
+			},
+
+			// Level 3 under service-mesh
+			{
+				ID: "peer:pg", ParentID: "router:lan-direct", Title: "10.10.0.45", Subtitle: "db-primary · api-router",
+				KindLabel: "DATA", Accent: ToneCyan, Variant: VariantDefault, Categories: []string{"egress"},
+			},
+			{
+				ID: "peer:redis", ParentID: "router:lan-direct", Title: "10.10.0.52", Subtitle: "cache-01 · api-router",
+				KindLabel: "CACHE", Accent: ToneCyan, Variant: VariantDefault, Categories: []string{"egress"},
+			},
+			{
+				ID: "peer:billing", ParentID: "router:lan-gw", Title: "10.20.8.15", Subtitle: "billing-core · api-router",
+				KindLabel: "SERVICE", Accent: ToneCyan, Variant: VariantDefault, Categories: []string{"egress"},
+			},
+
+			// Collapsed children under mesh-overlay, worker-bridge, local-bus (so +2, +1, +2 appear)
+			{
+				ID: "router:overlay", ParentID: "zone:tunnel", Title: "Overlay Mesh", Subtitle: "10.88.0.0/24",
+				KindLabel: "OVERLAY", Accent: ToneViolet, Variant: VariantDefault, Categories: []string{"egress"},
+			},
+			{
+				ID: "ep:overlay", ParentID: "zone:tunnel", Title: "LISTEN :51820", Subtitle: "mesh-daemon",
+				KindLabel: "ENDPOINT", Accent: ToneAmber, Variant: VariantDashed, Categories: []string{"listener"},
+			},
+			{
+				ID: "router:bridge", ParentID: "zone:containers", Title: "Worker Subnet", Subtitle: "172.17.0.0/16",
+				KindLabel: "BRIDGE", Accent: ToneEmerald, Variant: VariantDefault, Categories: []string{"egress", "ingress"},
+			},
+			{
+				ID: "ep:local-metrics", ParentID: "zone:local", Title: "LISTEN :9090", Subtitle: "metrics-agent",
+				KindLabel: "ENDPOINT", Accent: ToneAmber, Variant: VariantDashed, Categories: []string{"listener"},
+			},
+			{
+				ID: "ep:local-cache", ParentID: "zone:local", Title: "LISTEN :6379", Subtitle: "local-cache",
+				KindLabel: "ENDPOINT", Accent: ToneAmber, Variant: VariantDashed, Categories: []string{"listener"},
+			},
 		},
-		Listeners: []SocketListener{
-			{Proto: "tcp", BindIP: "0.0.0.0", Port: 443, NIC: "eth0", Exposure: ExposurePublic, PID: 1042, Process: "nginx", L7Proto: "HTTPS"},
-			{Proto: "tcp", BindIP: "10.10.0.12", Port: 8080, NIC: "eth1", Exposure: ExposureLAN, PID: 2184, Process: "gateway-svc", L7Proto: "gRPC"},
-			{Proto: "udp", BindIP: "0.0.0.0", Port: 51820, NIC: "wg0", Exposure: ExposurePublic, PID: 0, Process: "wireguard-kernel", L7Proto: "WireGuard"},
-			{Proto: "tcp", BindIP: "127.0.0.1", Port: 22, NIC: "lo", Exposure: ExposureLoopback, PID: 892, Process: "sshd", L7Proto: "SSH"},
-			{Proto: "tcp", BindIP: "127.0.0.1", Port: 6379, NIC: "lo", Exposure: ExposureLoopback, PID: 904, Process: "redis-server", L7Proto: "Redis"},
+		Edges: []Edge{
+			{ID: "e-wan-partner", FromID: "router:wan", ToID: "peer:partner", Label: "HTTPS :443", Accent: ToneCyan, Category: "egress"},
+			{ID: "e-wan-dns", FromID: "router:wan", ToID: "peer:dns", Label: "DNS :53", Accent: ToneCyan, Category: "egress"},
+			{ID: "e-pub-client", FromID: "router:direct-pub", ToID: "peer:client", Label: "TLS :443", Accent: ToneViolet, Category: "ingress"},
+			{ID: "e-pub-ep", FromID: "zone:public", ToID: "ep:https", Label: "HTTPS :443", Accent: ToneAmber, Dashed: true, Category: "listener"},
+			{ID: "e-lan-pg", FromID: "router:lan-direct", ToID: "peer:pg", Label: "PG :5432", Accent: ToneCyan, Category: "egress"},
+			{ID: "e-lan-redis", FromID: "router:lan-direct", ToID: "peer:redis", Label: "Redis :6379", Accent: ToneCyan, Category: "egress"},
+			{ID: "e-gw-billing", FromID: "router:lan-gw", ToID: "peer:billing", Label: "HTTPS :8443", Accent: ToneCyan, Category: "egress"},
+			{ID: "e-int-ep", FromID: "zone:internal", ToID: "ep:grpc", Label: "gRPC :8080", Accent: ToneAmber, Dashed: true, Category: "listener"},
 		},
 	}
 }
 
-// FormatRateCompact formats RX/TX bytes-per-second for compact NIC card display.
-func FormatRateCompact(rxBps, txBps float64) string {
-	if rxBps+txBps <= 0 {
-		return "Idle · 0 B/s"
-	}
-	return fmt.Sprintf("RX %s/s · TX %s/s", humanBytesFloat(rxBps), humanBytesFloat(txBps))
-}
-
-// FormatShortBytes formats a byte count into a compact human-readable string.
-func FormatShortBytes(b uint64) string {
-	if b >= 1024*1024*1024 {
-		return fmt.Sprintf("%.1f GB", float64(b)/(1024*1024*1024))
-	}
-	if b >= 1024*1024 {
-		return fmt.Sprintf("%.1f MB", float64(b)/(1024*1024))
-	}
-	if b >= 1024 {
-		return fmt.Sprintf("%.1f KB", math.Round(float64(b)/102.4)/10.0)
-	}
-	return fmt.Sprintf("%d B", b)
-}
-
-// AbbreviateEdgeLabel shortens verbose L7 protocol names inside mid-edge pill badges.
-func AbbreviateEdgeLabel(lbl string) string {
-	parts := strings.SplitN(strings.TrimSpace(lbl), " ", 2)
-	if len(parts) == 2 {
-		return abbreviateEdgeProto(parts[0]) + " " + parts[1]
-	}
-	return abbreviateEdgeProto(lbl)
-}
-
-func abbreviateEdgeProto(proto string) string {
-	switch strings.ToLower(strings.TrimSpace(proto)) {
-	case "wireguard":
-		return "WG"
-	case "postgresql":
-		return "PG"
-	case "metrics":
-		return "Prom"
-	case "elasticsearch":
-		return "ES"
-	default:
-		return proto
-	}
-}
-
-func formatHopPresentation(kind HopKind, gwIP, cidr string, metric int) (title, sub, badge, accent string) {
-	switch kind {
-	case HopKindGateway:
-		title = "GW " + gwIP
-		if cidr == "0.0.0.0/0" || cidr == "::/0" {
-			sub = "Default Route · " + cidr
-		} else {
-			sub = "Route · " + cidr
+func defaultCardSize(n Node, level int) (float32, float32) {
+	w, h := n.Width, n.Height
+	if w <= 0 {
+		switch {
+		case level == 0 || n.Variant == VariantRoot:
+			w = 224
+		case n.Variant == VariantStripe:
+			w = 202
+		default:
+			w = 204
 		}
-		if metric > 0 {
-			sub += fmt.Sprintf(" · m%d", metric)
-		}
-		return title, sub, "GATEWAY", "gateway"
-	case HopKindWGTunnel:
-		return "WG Tunnel", firstNonEmpty(cidr, "WireGuard Mesh"), "WG", "wireguard"
-	case HopKindBridge:
-		return "Bridge Subnet", firstNonEmpty(cidr, "Container Bridge"), "BRIDGE", "bridge"
-	default:
-		return "Direct On-Link", firstNonEmpty(cidr, "Local Subnet"), "ON-LINK", "onlink"
 	}
-}
-
-func humanBytesFloat(b float64) string {
-	switch {
-	case b >= 1024*1024*1024:
-		return fmt.Sprintf("%.1f GB", b/(1024*1024*1024))
-	case b >= 1024*1024:
-		return fmt.Sprintf("%.1f MB", b/(1024*1024))
-	case b >= 1024:
-		return fmt.Sprintf("%.1f KB", b/1024)
-	default:
-		return fmt.Sprintf("%.0f B", b)
-	}
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
+	if h <= 0 {
+		switch {
+		case level == 0 || n.Variant == VariantRoot:
+			h = 84
+		case n.Variant == VariantStripe:
+			h = 68
+		case level == 2:
+			h = 64
+		default:
+			h = 60
 		}
 	}
-	return ""
+	return w, h
+}
+
+// FormatCompactCount returns a concise count string for stats bars.
+func FormatCompactCount(n int) string {
+	return fmt.Sprintf("%d", n)
 }

@@ -2,11 +2,11 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package nothing provides a high-level facade over the reusable pure-Go (CGO_ENABLED=0)
-// MyGo GPU UI component library extracted from scriptk1d/myterm.
+// MyGo GPU UI component library for building cross-platform desktop applications.
 //
 // For fine-grained imports, applications can import individual subpackages directly:
 //   - github.com/scriptk1d/nothing/theme      (OKLab UI theme derivation, 400+ schemes & 16-color editor)
-//   - github.com/scriptk1d/nothing/topology   (4-level collapsible Remote Host Network Topology canvas & Inspector)
+//   - github.com/scriptk1d/nothing/topology   (Collapsible multi-level Topology canvas & Node Inspector)
 //   - github.com/scriptk1d/nothing/components (Buttons, modals, cards, ISO 9241-115 inputs, table headers, zoom)
 //   - github.com/scriptk1d/nothing/icons      (70+ pure-path 16x16 vector SVG icons)
 //   - github.com/scriptk1d/nothing/tree       (GPU dashed parent-child rails & drill-down breadcrumbs)

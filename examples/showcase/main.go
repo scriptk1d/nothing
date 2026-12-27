@@ -91,7 +91,7 @@ func newShowcaseState() *showcaseState {
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
 			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
 			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
-			{ID: "tab_topology", Label: "Topology", Description: "4-level collapsible network topology canvas", DefaultBinding: "Ctrl+2"},
+			{ID: "tab_topology", Label: "Topology", Description: "Collapsible multi-level topology canvas", DefaultBinding: "Ctrl+2"},
 			{ID: "tab_windows", Label: "Windows & Tabs", Description: "Frameless titlebar, floating sub-windows & tab strip", DefaultBinding: "Ctrl+3"},
 			{ID: "tab_controls", Label: "Controls & Table", Description: "Buttons, badges, inputs, modals, sortable table", DefaultBinding: "Ctrl+4"},
 			{ID: "tab_tree_icons", Label: "Tree & Icons", Description: "Dashed tree rails, breadcrumbs & 78 vector icons", DefaultBinding: "Ctrl+5"},
@@ -105,11 +105,11 @@ func newShowcaseState() *showcaseState {
 		winMaximized:  ui.NewSignal(false),
 		previewWinMax: ui.NewSignal(false),
 		demoTabs: ui.NewSignalFunc([]window.TabItem{
-			{ID: "prod-gw", Title: "prod-gateway-01", BadgeHex: "#ef4444", Pinned: true, Icon: icons.Server},
-			{ID: "stage-api", Title: "staging-api-02", BadgeHex: "#f59e0b", Pinned: false, Icon: icons.Terminal},
-			{ID: "dev-db", Title: "dev-postgres", BadgeHex: "#10b981", Pinned: false, Icon: icons.Database},
+			{ID: "tab-dash", Title: "Overview", BadgeHex: "#3b82f6", Pinned: true, Icon: icons.Home},
+			{ID: "tab-analytics", Title: "Analytics", BadgeHex: "#f59e0b", Pinned: false, Icon: icons.Display},
+			{ID: "tab-data", Title: "Dataset", BadgeHex: "#10b981", Pinned: false, Icon: icons.Database},
 		}, nil),
-		demoActiveTab: ui.NewSignal("prod-gw"),
+		demoActiveTab: ui.NewSignal("tab-dash"),
 		searchQuery:   ui.NewSignal(""),
 		secretText:    ui.NewSignal("sk-demo-nothing-2026"),
 		chipActive:    ui.NewSignal(true),
@@ -120,10 +120,10 @@ func newShowcaseState() *showcaseState {
 		dblClick:      &tree.DoubleClickTracker{},
 	}
 
-	snap := topology.BuildSampleSnapshot()
-	st.topoState.SetSnapshot(&snap, true)
-	topoTree := topology.BuildHostTopologyTree(snap, st.topoState.FilterOptions())
-	st.topoState.FitToTree(topoTree, false)
+	graph := topology.BuildSampleGraph()
+	st.topoState.SetGraph(&graph, true)
+	topoTree := topology.BuildLayout(graph, st.topoState.FilterOptions())
+	st.topoState.FitToLayout(topoTree, false)
 
 	st.winMgr.Open(window.SubWindowSpec{
 		ID: "metrics", Title: "Cluster Metrics", Badge: "LIVE", Icon: icons.Cpu,

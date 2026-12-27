@@ -8,7 +8,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 - **Module**: `github.com/scriptk1d/nothing`
 - **Build constraint**: **100% pure Go (`CGO_ENABLED=0`)** across Linux, macOS, and Windows. Never introduce CGo dependencies or OS-specific syscalls unless cleanly isolated behind build-tagged files with pure-Go fallbacks.
-- **Dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific packages (`myterm`, SSH, terminal, database, or product domain logic).
+- **Dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific or product-domain packages; every package in `nothing` must remain general-purpose.
 - **License headers**: Every authored `.go` file (excluding generated `theme/builtin_themes.go`, which retains upstream MIT) MUST begin with:
   ```go
   // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
@@ -23,10 +23,10 @@ This file is the authoritative engineering contract for AI coding agents and hum
 | Package | Responsibility | Key Files |
 | :--- | :--- | :--- |
 | `/` (`nothing`) | Root facade constructors & `BindThemeAndZoom` | `nothing.go`, `nothing_test.go` |
-| `topology/` | 4-level collapsible Network Topology (`Host -> NIC -> Hop/Listener -> Peer`), Bezier edges, protocol pills, floating HUDs & Inspector | `model.go`, `layout.go`, `state.go`, `render.go`, `topology_test.go` |
+| `topology/` | General-purpose collapsible multi-level Topology (`Graph`, `Node`, `Edge`, `BuildLayout`), Bezier edges, protocol pills, floating HUDs & Inspector | `model.go`, `layout.go`, `state.go`, `render.go`, `topology_test.go` |
 | `window/` | Frameless GPU title/menu bar, OS window chrome controls, z-ordered draggable/resizable/shadeable floating sub-windows & pinnable/color-tagged tab strip | `titlebar.go`, `floating.go`, `tabs.go`, `window_test.go` |
 | `theme/` | OKLab palette derivation, 617 built-in schemes, Ghostty/JSON/TOML parsers, reactive `Manager`, 16-color `RenderEditor` | `manager.go`, `oklab.go`, `parse.go`, `editor.go`, `builtin_themes.go` |
-| `components/` | 3-tier buttons, cards, badges, modals, ISO 9241-115 inputs, sortable table headers, zoom controller | `buttons.go`, `surface.go`, `modals.go`, `inputs.go`, `table.go`, `zoom.go` |
+| `components/` | 3-tier buttons, alerts, progress bars, toggles, checkboxes, segmented controls, avatars, cards, badges, modals, ISO 9241-115 inputs, sortable tables, zoom controller | `buttons.go`, `surface.go`, `modals.go`, `inputs.go`, `table.go`, `zoom.go` |
 | `icons/` | 78 pure-path 16x16 vector SVG icons (`All()` validation) | `icons.go`, `icons_test.go` |
 | `tree/` | GPU dashed parent-child rails, double-click tracker, drill-down breadcrumbs | `tree.go`, `tree_test.go` |
 | `layout/` | 4-directional recursive `SplitTree` with `ToggleZoom` and edge snap-collapse | `split.go`, `split_test.go` |

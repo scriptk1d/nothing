@@ -22,17 +22,17 @@ func (a *showcaseState) renderTopologyDemo() {
 	cfg.StatusText = "Live · 5s"
 	cfg.StatusColor = s.Hex("#34d399")
 	cfg.OnRefresh = func() {
-		snap := topology.BuildSampleSnapshot()
-		a.topoState.SetSnapshot(&snap, false)
-		a.statusToast.Set("Refreshed remote host topology snapshot for " + snap.Hostname)
+		g := topology.BuildSampleGraph()
+		a.topoState.SetGraph(&g, false)
+		a.statusToast.Set("Refreshed topology graph: " + g.Title)
 	}
 	cfg.OnCopy = func(text string) {
 		a.statusToast.Set("Copied to clipboard: " + text)
 	}
-	cfg.RenderInspectorFooter = func(n *topology.TreeNode) {
+	cfg.RenderInspectorFooter = func(n *topology.LayoutNode) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			components.PrimaryButtonSM("Inspect Flows", func() {
-				a.statusToast.Set("Inspecting live flows on " + n.Title)
+			components.PrimaryButtonSM("Inspect Details", func() {
+				a.statusToast.Set("Inspecting node: " + n.Title)
 			})
 			components.SecondaryButtonSM("Reset Pos", func() {
 				a.topoState.ResetNodeOffset(n.ID)

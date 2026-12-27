@@ -1,250 +1,152 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-// Package topology provides an interactive 4-level Network Topology
-// canvas for MyGo: Host -> NIC -> Gateway/Hop/Listener -> Remote Peer.
-// It supports collision-free horizontal tree layout, collapsible subtrees with
-// "+N" badges, smooth cubic Bezier edges with mid-edge protocol/port pill badges,
-// pan/zoom/node-drag camera controls, focus isolation, direction/protocol/search
-// filtering, floating HUD overlays, and a collapsible Node Inspector.
+// Package topology provides a general-purpose, interactive collapsible tree
+// topology canvas for MyGo. It supports arbitrary multi-level hierarchies,
+// collision-free horizontal layout, collapsible subtrees with "+N" badges,
+// smooth cubic Bezier edges with mid-edge pill badges, pan/zoom/node-drag
+// camera controls, subtree focus isolation, category & text filtering,
+// floating HUD overlays, and a collapsible Node Inspector.
 package topology
 
-import "time"
-
-// NICType categorizes host network interfaces for semantic coloring and grouping.
-type NICType string
+// AccentTone selects the semantic color for a topology node or edge.
+type AccentTone string
 
 const (
-	NICTypeWAN       NICType = "wan"
-	NICTypeLAN       NICType = "lan"
-	NICTypeWireGuard NICType = "wireguard"
-	NICTypeBridge    NICType = "bridge"
-	NICTypeTunnel    NICType = "tunnel"
-	NICTypeLoopback  NICType = "loopback"
-	NICTypeOther     NICType = "other"
+	ToneBlue    AccentTone = "blue"
+	ToneCyan    AccentTone = "cyan"
+	ToneViolet  AccentTone = "violet"
+	ToneAmber   AccentTone = "amber"
+	ToneEmerald AccentTone = "emerald"
+	ToneRose    AccentTone = "rose"
+	ToneSlate   AccentTone = "slate"
 )
 
-// HopKind classifies the Level-2 routing hop node under a NIC.
-type HopKind string
+// CardVariant controls the visual card treatment of a node on the canvas.
+type CardVariant string
 
 const (
-	HopKindGateway  HopKind = "gateway"
-	HopKindOnLink   HopKind = "onlink"
-	HopKindWGTunnel HopKind = "wg_tunnel"
-	HopKindBridge   HopKind = "bridge"
+	// VariantDefault renders a standard rounded surface card with a subtle accent border.
+	VariantDefault CardVariant = "default"
+	// VariantRoot renders a highlighted root/hub card with a tinted accent background.
+	VariantRoot CardVariant = "root"
+	// VariantStripe renders a left 4px semantic accent stripe (ideal for tier-1 groups/interfaces).
+	VariantStripe CardVariant = "stripe"
+	// VariantDashed renders a pill-rounded amber/accent dashed card (ideal for endpoints, listeners, or queues).
+	VariantDashed CardVariant = "dashed"
 )
 
-// ConnDirection classifies active socket traffic direction.
-type ConnDirection string
-
-const (
-	DirOutbound  ConnDirection = "outbound"
-	DirInbound   ConnDirection = "inbound"
-	DirListening ConnDirection = "listening"
-)
-
-// ExposureScope classifies listener network reachability.
-type ExposureScope string
-
-const (
-	ExposurePublic   ExposureScope = "public"
-	ExposureLAN      ExposureScope = "lan"
-	ExposureLoopback ExposureScope = "loopback"
-)
-
-// NICInfo describes one host network interface.
-type NICInfo struct {
-	Name      string
-	Type      NICType
-	State     string // "UP", "DOWN", "UNKNOWN"
-	MAC       string
-	MTU       int
-	IPv4s     []string // CIDR strings e.g. "203.0.113.18/24"
-	IPv6s     []string
-	RxBytes   uint64
-	TxBytes   uint64
-	RxRateBps float64
-	TxRateBps float64
+// Field is a single key-value row displayed inside the Node Inspector.
+type Field struct {
+	Label string
+	Value string
 }
 
-// PrimaryCIDR returns the first IPv4 CIDR (or IPv6 if no IPv4) assigned to the NIC.
-func (n NICInfo) PrimaryCIDR() string {
-	if len(n.IPv4s) > 0 {
-		return n.IPv4s[0]
-	}
-	if len(n.IPv6s) > 0 {
-		return n.IPv6s[0]
-	}
-	return ""
+// RelatedItem is a compact item displayed in the Inspector's related-items list.
+type RelatedItem struct {
+	Title    string
+	Subtitle string
+	Badge    string
+	Tone     AccentTone
 }
 
-// RouteEntry represents one kernel routing table entry.
-type RouteEntry struct {
-	Dst      string // "default", "0.0.0.0/0", or CIDR
-	Gateway  string
-	Dev      string
-	Protocol string
-	Scope    string
-	Metric   int
-	Table    string
-	PrefSrc  string
-	IsIPv6   bool
-	RawLine  string
-}
-
-// NeighborEntry represents one ARP/NDP neighbor cache entry.
-type NeighborEntry struct {
-	Dst    string
-	Dev    string
-	LLAddr string
-	State  string
-}
-
-// SocketConn represents one active TCP/UDP connection attributed to a NIC and next-hop.
-type SocketConn struct {
-	Proto      string // "tcp", "udp"
-	Direction  ConnDirection
-	LocalIP    string
-	LocalPort  int
-	RemoteIP   string
-	RemotePort int
-	State      string
-	PID        int
-	Process    string
-	L7Proto    string // "HTTPS", "SSH", "DNS", "PostgreSQL", "Redis", "gRPC", etc.
-	PeerHint   string // optional short service/role hint
-
-	// Resolved routing metadata
-	OutNIC      string
-	HopKind     HopKind
-	GatewayIP   string
-	GatewayMAC  string
-	RouteCIDR   string
-	RouteRaw    string
-	RouteMetric int
-}
-
-// SocketListener represents one listening TCP/UDP socket on the host.
-type SocketListener struct {
-	Proto    string // "tcp", "udp"
-	BindIP   string
-	Port     int
-	NIC      string // resolved NIC name or "wildcard"
-	Exposure ExposureScope
-	PID      int
-	Process  string
-	L7Proto  string
-}
-
-// HostSnapshot is the complete network stack snapshot rendered by the topology view.
-type HostSnapshot struct {
-	Hostname         string
-	Username         string
-	HostAddr         string
-	OSFamily         string // "linux", "darwin", "freebsd", "unknown"
-	PartialTelemetry bool
-	CollectedAt      time.Time
-
-	NICs        []NICInfo
-	Routes      []RouteEntry
-	Neighbors   []NeighborEntry
-	Connections []SocketConn
-	Listeners   []SocketListener
-}
-
-// TreeNodeKind identifies the 4-level hierarchical node types rendered on the canvas.
-type TreeNodeKind string
-
-const (
-	NodeKindHost     TreeNodeKind = "host"
-	NodeKindNIC      TreeNodeKind = "nic"
-	NodeKindGateway  TreeNodeKind = "gateway"
-	NodeKindListener TreeNodeKind = "listener"
-	NodeKindPeer     TreeNodeKind = "peer"
-)
-
-// TreeNode is one laid-out visual node in the 4-column collapsible topology tree.
-type TreeNode struct {
-	ID       string
-	ParentID string
-	Level    int // 0=Host, 1=NIC, 2=Gateway/Hop/Listener, 3=Remote Peer IP
-	Kind     TreeNodeKind
-
+// Node defines one domain-agnostic node in a hierarchical topology graph.
+type Node struct {
+	ID         string
+	ParentID   string // empty for root node(s)
 	Title      string
 	Subtitle   string
 	MetaLine   string
-	Badge      string
-	AccentKind string // "host", "wan", "lan", "wireguard", "bridge", "loopback", "gateway", "onlink", "listener", "outbound", "inbound"
-	Dashed     bool   // true for LISTEN nodes
+	KindLabel  string // short badge shown in Inspector header (e.g. "HUB", "GROUP", "ROUTER", "ENDPOINT")
+	Accent     AccentTone
+	Variant    CardVariant
+	Categories []string // optional filter category keys (e.g. "egress", "ingress", "event")
+	CopyValue  string   // optional text copied via context menu (defaults to Title)
+	SearchText string   // optional extra keywords matched by search
 
-	// Tree collapse state
+	// Inspector details
+	Fields         []Field
+	CodeBlockTitle string
+	CodeBlock      string
+	RelatedTitle   string
+	Related        []RelatedItem
+
+	// Optional explicit card dimensions (defaults based on depth/variant when 0)
+	Width  float32
+	Height float32
+}
+
+// Edge defines a directed connection between two nodes.
+type Edge struct {
+	ID       string
+	FromID   string
+	ToID     string
+	Label    string // optional mid-edge pill badge (e.g. "HTTPS :443", "gRPC", "SQL")
+	Category string // optional filter category key
+	Accent   AccentTone
+	Dashed   bool
+}
+
+// CategoryOption defines one filter chip shown in the topology toolbar.
+type CategoryOption struct {
+	Key   string // "all" matches everything
+	Label string
+}
+
+// StatItem is one metric displayed in the top-left floating stats bar.
+type StatItem struct {
+	Label string
+	Value string
+}
+
+// LegendItem is one entry displayed in the top-right floating legend bar.
+type LegendItem struct {
+	Label  string
+	Tone   AccentTone
+	Dashed bool
+}
+
+// Graph is the domain-agnostic topology input model.
+type Graph struct {
+	Title      string
+	StatusText string
+	Nodes      []Node
+	Edges      []Edge
+	Categories []CategoryOption
+	Stats      []StatItem
+	Legend     []LegendItem
+}
+
+// LayoutNode is a visible, positioned node computed by BuildLayout.
+type LayoutNode struct {
+	Node
+	Level          int
 	Collapsible    bool
 	Collapsed      bool
-	HiddenChildren int // aggregate count shown on "+N" badge when collapsed
-
-	// Domain references for Inspector & host callbacks
-	NICName    string
-	GatewayIP  string
-	GatewayMAC string
-	RouteCIDR  string
-	RouteRaw   string
-	HopKind    HopKind
-	PeerIP     string
-	Direction  ConnDirection
-	Proto      string
-	Port       int
-	PID        int
-	Process    string
-	L7Proto    string
-	Exposure   ExposureScope
-	NICRef     *NICInfo
-	Conns      []SocketConn
-	Listener   *SocketListener
-
-	// Computed canvas coordinates (logical pixels)
-	X float32
-	Y float32
-	W float32
-	H float32
+	HiddenChildren int
+	X              float32
+	Y              float32
+	W              float32
+	H              float32
 }
 
-// TreeEdge is a directed edge connecting two visible TreeNodes on the canvas.
-type TreeEdge struct {
-	ID        string
-	FromID    string
-	ToID      string
-	Label     string // e.g. "HTTPS :443", "PG :5432"
-	Direction ConnDirection
-	Dashed    bool
-	Accent    string
+// FilterOptions controls category, text search, collapse, and subtree focus isolation.
+type FilterOptions struct {
+	Category    string          // "all" or empty shows all categories
+	SearchQuery string          // case-insensitive substring filter
+	Collapsed   map[string]bool // node IDs currently collapsed
+	FocusNodeID string          // when non-empty, isolates this node's ancestor path + subtree
 }
 
-// TreeFilterOptions controls direction, protocol, search, collapse, and focus isolation.
-type TreeFilterOptions struct {
-	Direction       string          // "all", "outbound", "inbound", "listening"
-	Protocol        string          // "all" or L7/L4 protocol name (case-insensitive)
-	SearchQuery     string          // matches NIC, IP, CIDR, gateway, port, process, L7
-	Collapsed       map[string]bool // node IDs explicitly collapsed
-	FocusNIC        string          // isolate single NIC subtree
-	FocusListenOnly bool            // isolate Host -> NICs -> Listening Ports only
-	FocusRemoteIP   string          // isolate exact route path to one Remote IP
-}
-
-// TreeGraph is the filtered, laid-out visual graph ready for MyGo canvas rendering.
-type TreeGraph struct {
-	Nodes          []*TreeNode
-	Edges          []TreeEdge
+// LayoutGraph is the filtered, laid-out visual graph ready for canvas rendering.
+type LayoutGraph struct {
+	Nodes          []*LayoutNode
+	Edges          []Edge
 	CanvasW        float32
 	CanvasH        float32
-	CountAll       int
-	CountOutbound  int
-	CountInbound   int
-	CountListening int
-	NICCount       int
-	GatewayCount   int
-	ActiveConnCnt  int
-	ListenerCount  int
-	Protocols      []string
+	CategoryCounts map[string]int
+	TotalNodes     int
+	TotalEdges     int
 }
 
 // Point stores a user-dragged delta offset (in logical canvas coordinates) for one node.

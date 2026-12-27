@@ -183,7 +183,7 @@ func ReadThemeFile(path string) (*PaletteTheme, error) {
 	return th, nil
 }
 
-// Parse parses a key=value theme file (compatible with Ghostty / iTerm2 / myterm theme format):
+// Parse parses a key=value theme file (compatible with Ghostty / iTerm2 key=value theme format):
 //
 //	palette = 0=#45475a
 //	background = #1e1e2e

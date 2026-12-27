@@ -18,12 +18,12 @@ type TabColorPreset struct {
 
 // BuiltInTabColorPresets lists the 6 semantic environment badge colors.
 var BuiltInTabColorPresets = []TabColorPreset{
-	{Hex: "#ef4444", Label: "Production"},
-	{Hex: "#f59e0b", Label: "Staging"},
-	{Hex: "#10b981", Label: "Development"},
-	{Hex: "#3b82f6", Label: "Network"},
-	{Hex: "#a855f7", Label: "Bastion"},
-	{Hex: "#64748b", Label: "Neutral"},
+	{Hex: "#ef4444", Label: "Red"},
+	{Hex: "#f59e0b", Label: "Amber"},
+	{Hex: "#10b981", Label: "Emerald"},
+	{Hex: "#3b82f6", Label: "Blue"},
+	{Hex: "#a855f7", Label: "Violet"},
+	{Hex: "#64748b", Label: "Slate"},
 }
 
 // TabItem describes one tab in a TabStrip.

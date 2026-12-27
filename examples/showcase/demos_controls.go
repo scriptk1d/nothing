@@ -75,7 +75,7 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 
 			ui.Text("Status Bar Pills (21px) & Semantic StatusBadges").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-				components.GhostPillButton("v0.1.0", "Release tag", false, nil)
+				components.GhostPillButton("v0.2.0", "Release tag", false, nil)
 				components.GhostIconTextPillButton(icons.Lock, "Encrypted", "Security status", true, nil)
 				components.StatusBadge("Neutral", components.ToneNeutral)
 				components.StatusBadge("Accent", components.ToneAccent)
@@ -83,6 +83,42 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 				components.StatusBadge("Warning", components.ToneWarning)
 				components.StatusBadge("Critical", components.ToneDanger)
 			})
+		})
+
+		// 1b. General-Purpose Form Controls, Alerts, Progress & Avatars
+		components.Card(func() {
+			components.SectionHeader(icons.Bolt, "Switches, Checkboxes, Segmented Controls & Feedback", "General-purpose interactive widgets for dashboards and forms", nil)
+			toggleSig := ui.NewSignal(true)
+			checkSig := ui.NewSignal(true)
+			segSig := ui.NewSignal("weekly")
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(14), s.Wrap(true)).Children(func() {
+					components.ToggleSwitch(toggleSig, "Auto-sync", nil)
+					components.Checkbox(checkSig, "Enable notifications", nil)
+					components.SegmentedControl([]components.SegmentOption{
+						{Key: "daily", Label: "Daily"},
+						{Key: "weekly", Label: "Weekly"},
+						{Key: "monthly", Label: "Monthly"},
+					}, segSig, nil)
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					components.Avatar("AL", components.ToneAccent, 26)
+					components.Avatar("MK", components.ToneSuccess, 26)
+					components.Avatar("SR", components.ToneWarning, 26)
+				})
+			})
+
+			components.Divider("Progress & Alerts")
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+					components.ProgressBar(76, components.ToneAccent, "Build Pipeline")
+				})
+				ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+					components.ProgressBar(92, components.ToneSuccess, "Test Coverage")
+				})
+			})
+			components.Alert("Deployment Ready", "All packages compiled cleanly with CGO_ENABLED=0 across Linux, macOS, and Windows.", components.ToneSuccess, nil)
 		})
 
 		// 2. ISO 9241-115 Ergonomic Inputs & Empty State Row

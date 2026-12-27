@@ -6,17 +6,14 @@ package topology
 import "github.com/egoist/mygo/ui"
 
 // State holds all reactive camera, filter, collapse, focus, and selection signals
-// for one Topology view.
+// for one Topology canvas.
 type State struct {
-	Snapshot *ui.Signal[*HostSnapshot]
+	Graph *ui.Signal[*Graph]
 
-	DirFilter       *ui.Signal[string]
-	ProtoFilter     *ui.Signal[string]
-	SearchQuery     *ui.Signal[string]
-	CollapsedIDs    *ui.Signal[map[string]bool]
-	FocusNIC        *ui.Signal[string]
-	FocusPeerIP     *ui.Signal[string]
-	FocusListenOnly *ui.Signal[bool]
+	CategoryFilter *ui.Signal[string]
+	SearchQuery    *ui.Signal[string]
+	CollapsedIDs   *ui.Signal[map[string]bool]
+	FocusNodeID    *ui.Signal[string]
 
 	ZoomPercent    *ui.Signal[int]
 	PanX           *ui.Signal[float32]
@@ -36,39 +33,36 @@ type State struct {
 // NewState initializes reactive state for a Topology canvas.
 func NewState() *State {
 	return &State{
-		Snapshot:        ui.NewSignal[*HostSnapshot](nil),
-		DirFilter:       ui.NewSignal("all"),
-		ProtoFilter:     ui.NewSignal("all"),
-		SearchQuery:     ui.NewSignal(""),
-		CollapsedIDs:    ui.NewSignalFunc(map[string]bool{}, nil),
-		FocusNIC:        ui.NewSignal(""),
-		FocusPeerIP:     ui.NewSignal(""),
-		FocusListenOnly: ui.NewSignal(false),
-		ZoomPercent:     ui.NewSignal(100),
-		PanX:            ui.NewSignal(float32(24)),
-		PanY:            ui.NewSignal(float32(28)),
-		NodeOffsets:     ui.NewSignalFunc(map[string]Point{}, nil),
-		SelectedNodeID:  ui.NewSignal(""),
-		Revision:        ui.NewSignal(uint64(1)),
-		CompactCanvas:   ui.NewSignal(false),
+		Graph:          ui.NewSignal[*Graph](nil),
+		CategoryFilter: ui.NewSignal("all"),
+		SearchQuery:    ui.NewSignal(""),
+		CollapsedIDs:   ui.NewSignalFunc(map[string]bool{}, nil),
+		FocusNodeID:    ui.NewSignal(""),
+		ZoomPercent:    ui.NewSignal(100),
+		PanX:           ui.NewSignal(float32(24)),
+		PanY:           ui.NewSignal(float32(28)),
+		NodeOffsets:    ui.NewSignalFunc(map[string]Point{}, nil),
+		SelectedNodeID: ui.NewSignal(""),
+		Revision:       ui.NewSignal(uint64(1)),
+		CompactCanvas:  ui.NewSignal(false),
 	}
 }
 
-// SetSnapshot installs a new host topology snapshot. When applyDefaultCollapse is true,
-// CollapsedIDs is seeded with DefaultCollapsedNodes so dense hosts open cleanly.
-func (st *State) SetSnapshot(snap *HostSnapshot, applyDefaultCollapse bool) {
+// SetGraph installs a new topology graph. When applyDefaultCollapse is true,
+// CollapsedIDs is seeded with DefaultCollapsedNodes(graph, 2) so large graphs open cleanly.
+func (st *State) SetGraph(g *Graph, applyDefaultCollapse bool) {
 	if st == nil {
 		return
 	}
-	st.Snapshot.Set(snap)
-	if snap != nil && applyDefaultCollapse {
-		st.CollapsedIDs.Set(DefaultCollapsedNodes(*snap))
+	st.Graph.Set(g)
+	if g != nil && applyDefaultCollapse {
+		st.CollapsedIDs.Set(DefaultCollapsedNodes(*g, 2))
 	}
 	st.userPannedOrZoomed = false
 	st.Bump()
 }
 
-// SetViewport records the logical canvas viewport dimensions for FitToTree and ZoomAt.
+// SetViewport records logical canvas dimensions for FitToLayout and ZoomAt.
 func (st *State) SetViewport(w, h float32) {
 	if st == nil {
 		return
@@ -78,7 +72,7 @@ func (st *State) SetViewport(w, h float32) {
 	st.CompactCanvas.Set(w > 0 && w < 780)
 }
 
-// Bump increments Revision to force a reactive tree rebuild.
+// Bump increments Revision to force a reactive layout rebuild.
 func (st *State) Bump() {
 	if st == nil {
 		return
@@ -86,19 +80,16 @@ func (st *State) Bump() {
 	st.Revision.Set(st.Revision.Peek() + 1)
 }
 
-// FilterOptions builds a TreeFilterOptions snapshot from the current reactive signals.
-func (st *State) FilterOptions() TreeFilterOptions {
+// FilterOptions returns the current filter snapshot from reactive signals.
+func (st *State) FilterOptions() FilterOptions {
 	if st == nil {
-		return TreeFilterOptions{Direction: "all", Protocol: "all"}
+		return FilterOptions{Category: "all"}
 	}
-	return TreeFilterOptions{
-		Direction:       st.DirFilter.Peek(),
-		Protocol:        st.ProtoFilter.Peek(),
-		SearchQuery:     st.SearchQuery.Peek(),
-		Collapsed:       st.CollapsedIDs.Peek(),
-		FocusNIC:        st.FocusNIC.Peek(),
-		FocusListenOnly: st.FocusListenOnly.Peek(),
-		FocusRemoteIP:   st.FocusPeerIP.Peek(),
+	return FilterOptions{
+		Category:    st.CategoryFilter.Peek(),
+		SearchQuery: st.SearchQuery.Peek(),
+		Collapsed:   st.CollapsedIDs.Peek(),
+		FocusNodeID: st.FocusNodeID.Peek(),
 	}
 }
 
@@ -121,7 +112,7 @@ func (st *State) ToggleCollapse(nodeID string) {
 	st.Bump()
 }
 
-// ExpandAll expands every collapsible node in the tree.
+// ExpandAll expands every collapsible node.
 func (st *State) ExpandAll() {
 	if st == nil {
 		return
@@ -130,75 +121,21 @@ func (st *State) ExpandAll() {
 	st.Bump()
 }
 
-// CollapseDefaults restores the default smart collapse state for the current snapshot.
-func (st *State) CollapseDefaults() {
+// FocusSubtree isolates the branch rooted at nodeID along with its ancestor chain.
+func (st *State) FocusSubtree(nodeID string) {
 	if st == nil {
 		return
 	}
-	if snap := st.Snapshot.Peek(); snap != nil {
-		st.CollapsedIDs.Set(DefaultCollapsedNodes(*snap))
-	} else {
-		st.CollapsedIDs.Set(map[string]bool{})
-	}
+	st.FocusNodeID.Set(nodeID)
 	st.Bump()
 }
 
-// CollapseAllNICs collapses every NIC subtree under the host node.
-func (st *State) CollapseAllNICs() {
-	if st == nil {
-		return
-	}
-	next := map[string]bool{}
-	if snap := st.Snapshot.Peek(); snap != nil {
-		for _, nic := range snap.NICs {
-			next["nic:"+nic.Name] = true
-		}
-	}
-	st.CollapsedIDs.Set(next)
-	st.Bump()
-}
-
-// FocusOnNIC isolates the subtree for one network interface.
-func (st *State) FocusOnNIC(nicName string) {
-	if st == nil {
-		return
-	}
-	st.FocusListenOnly.Set(false)
-	st.FocusPeerIP.Set("")
-	st.FocusNIC.Set(nicName)
-	st.Bump()
-}
-
-// FocusOnPeer isolates the exact routing path to one remote peer IP.
-func (st *State) FocusOnPeer(peerIP string) {
-	if st == nil {
-		return
-	}
-	st.FocusListenOnly.Set(false)
-	st.FocusNIC.Set("")
-	st.FocusPeerIP.Set(peerIP)
-	st.Bump()
-}
-
-// FocusListening isolates Host -> NICs -> Listening Ports only.
-func (st *State) FocusListening() {
-	if st == nil {
-		return
-	}
-	st.FocusNIC.Set("")
-	st.FocusPeerIP.Set("")
-	st.FocusListenOnly.Set(true)
-	st.Bump()
-}
-
-// ClearFocus removes any active NIC, peer, or listener focus filter.
+// ClearFocus removes any active subtree focus isolation.
 func (st *State) ClearFocus() {
 	if st == nil {
 		return
 	}
-	st.FocusNIC.Set("")
-	st.FocusPeerIP.Set("")
-	st.FocusListenOnly.Set(false)
+	st.FocusNodeID.Set("")
 	st.Bump()
 }
 
@@ -220,9 +157,9 @@ func (st *State) ResetNodeOffset(nodeID string) {
 	st.NodeOffsets.Set(next)
 }
 
-// FitToTree computes zoom and pan so all visible nodes fit comfortably inside the
+// FitToLayout computes zoom and pan so all visible nodes fit comfortably inside the
 // canvas viewport while respecting floating top/bottom HUD overlays.
-func (st *State) FitToTree(tree TreeGraph, inspectorOpen bool) {
+func (st *State) FitToLayout(tree LayoutGraph, inspectorOpen bool) {
 	if st == nil || len(tree.Nodes) == 0 {
 		return
 	}
@@ -290,11 +227,9 @@ func (st *State) FitToTree(tree TreeGraph, inspectorOpen bool) {
 		availH = 180
 	}
 
-	scaleX := availW / contentW
-	scaleY := availH / contentH
-	scale := scaleX
-	if scaleY < scale {
-		scale = scaleY
+	scale := availW / contentW
+	if sy := availH / contentH; sy < scale {
+		scale = sy
 	}
 	if scale > 1.05 {
 		scale = 1.05
@@ -358,29 +293,25 @@ func (st *State) ZoomAt(deltaPct int, cx, cy float32) {
 	st.userPannedOrZoomed = true
 }
 
-// ResetLayout clears manual node drag offsets, filters, and focus, restores
-// default collapse state, and re-fits the tree to the viewport.
+// ResetLayout clears manual drag offsets, filters, and focus, restores default
+// collapse state, and re-fits the graph to the viewport.
 func (st *State) ResetLayout() {
 	if st == nil {
 		return
 	}
 	st.NodeOffsets.Set(map[string]Point{})
-	st.FocusNIC.Set("")
-	st.FocusPeerIP.Set("")
-	st.FocusListenOnly.Set(false)
-	st.DirFilter.Set("all")
-	st.ProtoFilter.Set("all")
+	st.FocusNodeID.Set("")
+	st.CategoryFilter.Set("all")
 	st.SearchQuery.Set("")
 	st.userPannedOrZoomed = false
-	if snap := st.Snapshot.Peek(); snap != nil {
-		defCol := DefaultCollapsedNodes(*snap)
+	if g := st.Graph.Peek(); g != nil {
+		defCol := DefaultCollapsedNodes(*g, 2)
 		st.CollapsedIDs.Set(defCol)
-		freshTree := BuildHostTopologyTree(*snap, TreeFilterOptions{
-			Direction: "all",
-			Protocol:  "all",
+		fresh := BuildLayout(*g, FilterOptions{
+			Category:  "all",
 			Collapsed: defCol,
 		})
-		st.FitToTree(freshTree, st.SelectedNodeID.Peek() != "")
+		st.FitToLayout(fresh, st.SelectedNodeID.Peek() != "")
 	}
 	st.Bump()
 }

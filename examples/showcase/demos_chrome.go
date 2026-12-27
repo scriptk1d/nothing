@@ -37,7 +37,7 @@ func (a *showcaseState) renderOverviewDemo() {
 			renderKPICard("Vector Icons", fmt.Sprintf("%d", len(allIcons)), "16x16 pure-path SVG", icons.Bolt, s.Hex("#22d3ee"), func() {
 				a.activeSection.Set("tree_icons")
 			})
-			renderKPICard("Topology Nodes", "5 NICs · 9 Flows", "4-level collapsible tree", icons.Globe, s.Hex("#34d399"), func() {
+			renderKPICard("Topology Nodes", "21 Nodes · 4 Tiers", "Collapsible tree canvas", icons.Globe, s.Hex("#34d399"), func() {
 				a.activeSection.Set("topology")
 			})
 		})
@@ -243,7 +243,7 @@ func (a *showcaseState) renderWindowsDemo() {
 			// Embedded Frameless TitleBar preview
 			window.RenderTitleBar(window.TitleBarConfig{
 				BrandIcon:     icons.Terminal,
-				BrandTitle:    "workbench",
+				BrandTitle:    "workspace",
 				VersionBadge:  "v0.2",
 				ShowWinChrome: true,
 				CenterTitle: func() string {
@@ -388,9 +388,9 @@ func (a *showcaseState) renderWindowsDemo() {
 								s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 							).Children(func() {
 								ui.Column().Style(s.Gap(4)).Children(func() {
-									ui.Text("[19:42:01] eth0  link UP 10Gbps full-duplex").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#34d399")))
-									ui.Text("[19:42:04] wg0   handshake ok peer=10.88.0.9").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#a78bfa")))
-									ui.Text("[19:42:08] nginx listening 0.0.0.0:443 (TLS)").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#fbbf24")))
+									ui.Text("[19:42:01] INFO  worker pool scaled to 8 instances").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#34d399")))
+									ui.Text("[19:42:04] INFO  cache warmup completed in 140ms").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#a78bfa")))
+									ui.Text("[19:42:08] WARN  rate-limiter threshold at 82%").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Hex("#fbbf24")))
 								})
 							})
 						}
