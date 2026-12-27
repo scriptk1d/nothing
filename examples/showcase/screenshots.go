@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
+package main
+
+import (
+	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/scriptk1d/nothing/layout"
+)
+
+type shotSpec struct {
+	Filename string
+	Section  string
+	Theme    string
+	Prepare  func(app *showcaseState)
+}
+
+func captureAllScreenshots(outDir string) error {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+
+	specs := []shotSpec{
+		{
+			Filename: "topology-dark.png",
+			Section:  "topology",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.topoState.SetViewport(1020, 740)
+				app.topoState.SelectNode("db-prod")
+				app.topoState.FitToGraph(app.topoGraph, true)
+				app.statusToast.Set("Topology Studio (Catppuccin Mocha) - Click any node to inspect metadata")
+			},
+		},
+		{
+			Filename: "topology-light.png",
+			Section:  "topology",
+			Theme:    "Catppuccin Latte",
+			Prepare: func(app *showcaseState) {
+				app.topoState.SetViewport(1340, 740)
+				app.topoState.ClearSelection()
+				app.topoState.FitToGraph(app.topoGraph, false)
+				app.statusToast.Set("Topology Studio (Catppuccin Latte) - Automatic OKLab light-theme derivation")
+			},
+		},
+		{
+			Filename: "controls-table.png",
+			Section:  "controls",
+			Theme:    "Tokyo Night",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Controls, ISO 9241-115 Inputs & Sortable Table (Tokyo Night)")
+			},
+		},
+		{
+			Filename: "tree-icons.png",
+			Section:  "tree_icons",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Dashed Tree Connector Rails, Breadcrumbs & 70+ Pure-Path Vector Icons")
+			},
+		},
+		{
+			Filename: "split-layout.png",
+			Section:  "split",
+			Theme:    "Nord",
+			Prepare: func(app *showcaseState) {
+				app.splitTree.Split("workspace-1", "workspace-2", layout.SplitRight)
+				app.splitTree.Split("workspace-2", "workspace-3", layout.SplitDown)
+				app.splitTree.ActivePaneID.Set("workspace-2")
+				app.statusToast.Set("4-Directional Recursive Split-Pane Tree (Nord)")
+			},
+		},
+		{
+			Filename: "theme-editor.png",
+			Section:  "theme",
+			Theme:    "Dracula",
+			Prepare: func(app *showcaseState) {
+				app.themeEditor.SelectedSlot.Set(4)
+				app.statusToast.Set("OKLab Theme Engine & 16-Color ANSI Theme Editor (Dracula)")
+			},
+		},
+		{
+			Filename: "keymap-studio.png",
+			Section:  "keymap",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.keys.StatusMsg.Set("Saved shortcut Ctrl+K -> command_palette")
+				app.statusToast.Set("Interactive Keybinding Studio with Live Capture & Conflict Detection")
+			},
+		},
+	}
+
+	const (
+		shotW = 1280
+		shotH = 800
+		scale = float32(1.5)
+	)
+
+	for _, sp := range specs {
+		app := newShowcaseState()
+		app.themeMgr.SetByName(sp.Theme)
+		app.activeSection.Set(sp.Section)
+		if sp.Prepare != nil {
+			sp.Prepare(app)
+		}
+
+		img := ui.Render(func() {
+			app.renderRootView()
+		}, shotW, shotH, scale)
+
+		dest := filepath.Join(outDir, sp.Filename)
+		f, err := os.Create(dest)
+		if err != nil {
+			return fmt.Errorf("create %s: %w", dest, err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("encode %s: %w", dest, err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("close %s: %w", dest, err)
+		}
+		fmt.Printf("Rendered %s (%dx%d)\n", dest, img.Bounds().Dx(), img.Bounds().Dy())
+	}
+	return nil
+}

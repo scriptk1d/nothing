@@ -6,7 +6,9 @@
 package main
 
 import (
+	"flag"
 	"fmt"
+	"os"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -81,11 +83,23 @@ func newShowcaseState() *showcaseState {
 		treeSelect:    ui.NewSignal("gateway-01"),
 		dblClick:      &tree.DoubleClickTracker{},
 	}
+	topology.LayoutLayered(&st.topoGraph, topology.DefaultLayoutOptions())
 	st.topoState.FitToGraph(st.topoGraph, false)
 	return st
 }
 
 func main() {
+	shotsDir := flag.String("screenshots", "", "render showcase screenshots for all views into this directory and exit")
+	flag.Parse()
+
+	if *shotsDir != "" {
+		if err := captureAllScreenshots(*shotsDir); err != nil {
+			fmt.Fprintf(os.Stderr, "screenshot generation failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	app := newShowcaseState()
 
 	mygo.App.OnReady(func() {
@@ -96,65 +110,7 @@ func main() {
 			MinWidth:  960,
 			MinHeight: 600,
 			Page:      components.BuildWindowPageOptions(false),
-			Content: ui.View(func() {
-				nothing.BindThemeAndZoom(app.themeMgr, app.zoomCtrl)
-				app.mountCommandPalette()
-				app.renderDemoModal()
-
-				ui.Column().
-					OnKey(func(ev ui.KeyEvent) bool {
-						return app.keys.Dispatch(ev.Mods, ev.Key, func(actionID string) bool {
-							switch actionID {
-							case "command_palette":
-								app.cmdPalette.Toggle()
-							case "tab_topology":
-								app.activeSection.Set("topology")
-							case "tab_controls":
-								app.activeSection.Set("controls")
-							case "tab_tree_icons":
-								app.activeSection.Set("tree_icons")
-							case "tab_split":
-								app.activeSection.Set("split")
-							case "tab_theme":
-								app.activeSection.Set("theme")
-							case "tab_keymap":
-								app.activeSection.Set("keymap")
-							default:
-								return false
-							}
-							return true
-						})
-					}).
-					Style(
-						s.Width(s.Fill),
-						s.Height(s.Fill),
-						s.Background(s.Palette.Background),
-					).
-					Children(func() {
-						app.renderTopBar()
-
-						ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-							ui.Dynamic(func() {
-								switch app.activeSection.Get() {
-								case "controls":
-									app.renderControlsAndTableDemo()
-								case "tree_icons":
-									app.renderTreeAndIconsDemo()
-								case "split":
-									app.renderSplitLayoutDemo()
-								case "theme":
-									app.renderThemeEditorDemo()
-								case "keymap":
-									app.renderKeymapStudioDemo()
-								default:
-									app.renderTopologyDemo()
-								}
-							})
-						})
-
-						app.renderStatusBar()
-					})
-			}),
+			Content:   ui.View(app.renderRootView),
 		})
 	})
 
@@ -162,6 +118,66 @@ func main() {
 		mygo.App.Quit()
 	})
 	mygo.App.Run()
+}
+
+func (a *showcaseState) renderRootView() {
+	nothing.BindThemeAndZoom(a.themeMgr, a.zoomCtrl)
+	a.mountCommandPalette()
+	a.renderDemoModal()
+
+	ui.Column().
+		OnKey(func(ev ui.KeyEvent) bool {
+			return a.keys.Dispatch(ev.Mods, ev.Key, func(actionID string) bool {
+				switch actionID {
+				case "command_palette":
+					a.cmdPalette.Toggle()
+				case "tab_topology":
+					a.activeSection.Set("topology")
+				case "tab_controls":
+					a.activeSection.Set("controls")
+				case "tab_tree_icons":
+					a.activeSection.Set("tree_icons")
+				case "tab_split":
+					a.activeSection.Set("split")
+				case "tab_theme":
+					a.activeSection.Set("theme")
+				case "tab_keymap":
+					a.activeSection.Set("keymap")
+				default:
+					return false
+				}
+				return true
+			})
+		}).
+		Style(
+			s.Width(s.Fill),
+			s.Height(s.Fill),
+			s.Background(s.Palette.Background),
+		).
+		Children(func() {
+			a.renderTopBar()
+
+			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				ui.Dynamic(func() {
+					switch a.activeSection.Get() {
+					case "controls":
+						a.renderControlsAndTableDemo()
+					case "tree_icons":
+						a.renderTreeAndIconsDemo()
+					case "split":
+						a.renderSplitLayoutDemo()
+					case "theme":
+						a.renderThemeEditorDemo()
+					case "keymap":
+						a.renderKeymapStudioDemo()
+					default:
+						a.renderTopologyDemo()
+					}
+				})
+			})
+
+			a.renderStatusBar()
+		})
 }
 
 func (a *showcaseState) mountCommandPalette() {

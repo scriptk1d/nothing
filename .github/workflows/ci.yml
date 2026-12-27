@@ -3,11 +3,42 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
-  test:
+  verify:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Go Vet (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./...
+      - name: Go Build (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+      - name: Go Test (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -v ./...
+
+  hygiene:
+    name: Format, SPDX & Hygiene
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,15 +46,62 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
-      - name: Vet
+      - name: Check gofmt
+        run: |
+          UNFMT=$(gofmt -l .)
+          if [ -n "$UNFMT" ]; then
+            echo "Files need gofmt:"
+            echo "$UNFMT"
+            exit 1
+          fi
+      - name: Check SPDX Headers & ASCII Hygiene
+        run: |
+          python3 - << 'EOF'
+          import pathlib, re
+
+          root = pathlib.Path(".")
+          spdx = "// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0"
+          cjk_re = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+          emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+
+          issues = []
+          for p in sorted(root.rglob("*")):
+              if p.is_dir() or ".git" in p.parts:
+                  continue
+              if p.suffix in {".go", ".md", ".yml", ".yaml"} or p.name == "LICENSE":
+                  txt = p.read_text(encoding="utf-8")
+                  if cjk_re.search(txt):
+                      issues.append(f"CJK character found in {p}")
+                  if emoji_re.search(txt):
+                      issues.append(f"Emoji found in {p}")
+                  if p.suffix == ".go" and p.as_posix() != "theme/builtin_themes.go":
+                      if not txt.startswith(spdx):
+                          issues.append(f"Missing SPDX header in {p}")
+
+          if issues:
+              print("Hygiene check failed:")
+              for item in issues:
+                  print(" -", item)
+              raise SystemExit(1)
+          print("Hygiene check passed.")
+          EOF
+
+  showcase-render:
+    name: Render Showcase Screenshots
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Render All Showcase Views
         env:
           CGO_ENABLED: "0"
-        run: go vet ./...
-      - name: Build
-        env:
-          CGO_ENABLED: "0"
-        run: go build ./...
-      - name: Test
-        env:
-          CGO_ENABLED: "0"
-        run: go test -v ./...
+        run: go run ./examples/showcase -screenshots /tmp/nothing-screenshots
+      - name: Upload Rendered Screenshots Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: showcase-screenshots
+          path: /tmp/nothing-screenshots/*.png
+          retention-days: 14

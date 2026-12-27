@@ -103,8 +103,10 @@ func (a *showcaseState) renderSplitLayoutDemo() {
 						ui.Text("Click any pane to focus it, drag dividers to resize, or drag to edge to snap-collapse.").
 							Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 						if a.splitTree.IsSplit() {
-							components.DangerButtonSM("Close Pane", func() {
-								a.splitTree.Remove(paneID)
+							ui.Row().Style(s.Align(s.Center)).Children(func() {
+								components.DangerButtonSM("Close Pane", func() {
+									a.splitTree.Remove(paneID)
+								})
 							})
 						}
 					})

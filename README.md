@@ -1,23 +1,56 @@
 # nothing
 
+[![CI](https://github.com/scriptk1d/nothing/actions/workflows/ci.yml/badge.svg)](https://github.com/scriptk1d/nothing/actions/workflows/ci.yml)
+
 Reusable, 100% pure-Go (`CGO_ENABLED=0`) native GPU UI component library extracted from [scriptk1d/myterm](https://github.com/scriptk1d/myterm) and built on [MyGo](https://github.com/egoist/mygo).
 
 `nothing` packages the visual primitives, OKLab theme engine, 16-color theme editor, interactive topology studio, command palette controller, keybinding studio, tree connector rails, and recursive split-pane layout engine from `myterm` into cleanly decoupled, zero-CGO Go packages with minimal external dependencies (`github.com/egoist/mygo` only).
+
+## Showcase Gallery
+
+All screenshots below are rendered directly by `examples/showcase` (`CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots`).
+
+### Topology Studio (Dark & Light OKLab Derivation)
+
+| Catppuccin Mocha (Dark + Inspector) | Catppuccin Latte (Light) |
+| --- | --- |
+| ![Topology Studio Dark](docs/screenshots/topology-dark.png) | ![Topology Studio Light](docs/screenshots/topology-light.png) |
+
+### Design System Controls, Inputs, Modals & Sortable Table
+
+![Controls and Sortable Table](docs/screenshots/controls-table.png)
+
+### Tree Connector Rails, Breadcrumbs & 78 Vector Icons
+
+![Tree Rails and Vector Icons](docs/screenshots/tree-icons.png)
+
+### 4-Directional Recursive Split Layout
+
+![Split Layout](docs/screenshots/split-layout.png)
+
+### OKLab Theme Engine & 16-Color ANSI Editor
+
+![16-Color Theme Editor](docs/screenshots/theme-editor.png)
+
+### Keybinding Studio (Live Capture & Conflict Detection)
+
+![Keybinding Studio](docs/screenshots/keymap-studio.png)
 
 ## Package Architecture
 
 ```
 github.com/scriptk1d/nothing
 ├── nothing.go          Root facade (BindThemeAndZoom, constructors)
-├── theme/              OKLab UI theme derivation, 400+ built-in schemes, JSON/TOML/Ghostty parsers & 16-color editor UI
+├── theme/              OKLab UI theme derivation, 600+ built-in schemes, JSON/TOML/Ghostty parsers & 16-color editor UI
 ├── topology/           Interactive infinite-canvas DAG & network topology studio
 ├── components/         Buttons, cards, badges, modals, ISO 9241-115 inputs, sortable headers, UI zoom
-├── icons/              70+ crisp 16x16 pure-path vector SVG icons
+├── icons/              78 crisp 16x16 pure-path vector SVG icons
 ├── tree/               GPU dashed parent-child rails, double-click tracker, drill-down breadcrumbs
 ├── layout/             Recursive 4-directional split-pane tree with non-destructive zoom
 ├── keymap/             Cross-platform shortcut parser, conflict detector, reactive Registry & live-recording Studio UI
-├── palette/            Reusable Command Palette controller & instant 400+ built-in theme switcher entries
-└── examples/showcase/  Runnable desktop demo combining all packages
+├── palette/            Reusable Command Palette controller & instant built-in theme switcher entries
+├── docs/screenshots/   Rendered showcase screenshots
+└── examples/showcase/  Runnable desktop demo combining all packages (plus -screenshots renderer)
 ```
 
 Dependency direction is strictly acyclic:
@@ -74,7 +107,7 @@ func main() {
 
 ### 2. OKLab Theme Engine & 16-Color Editor (`theme`)
 
-- Switch live between 400+ built-in dark and light schemes (`theme.List()`, `theme.Featured()`):
+- Switch live between 600+ built-in dark and light schemes (`theme.List()`, `theme.Featured()`):
   ```go
   themeMgr.SetByName("Tokyo Night")
   ```
@@ -109,6 +142,7 @@ graph := topology.Graph{
 		{ID: "e1", FromID: "edge", ToID: "api", Label: "gRPC", Active: true, Domain: "svc"},
 	},
 }
+topology.LayoutLayered(&graph, topology.DefaultLayoutOptions())
 st.FitToGraph(graph, false)
 
 cfg := topology.DefaultConfig("Service Topology")
@@ -130,7 +164,7 @@ keys := nothing.NewKeymapRegistry([]keymap.ActionSpec{
 })
 
 palette.Mount(cmdPalette, func() []palette.Entry {
-	return palette.ThemeEntries(themeMgr, false) // Instant live search over 400+ themes
+	return palette.ThemeEntries(themeMgr, false) // Instant live search over all built-in themes
 }, nil)
 
 // Render interactive live key-recorder & conflict detector:
@@ -162,8 +196,9 @@ keymap.RenderStudio(keys, keymap.StudioOptions{})
 ```bash
 CGO_ENABLED=0 go vet ./...
 CGO_ENABLED=0 go build ./...
-CGO_ENABLED=0 go test -v ./...
+CGO_ENABLED=0 go test -count=1 -v ./...
 CGO_ENABLED=0 go run ./examples/showcase
+CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
 ```
 
 ## License

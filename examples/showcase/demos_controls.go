@@ -201,7 +201,9 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 							).Children(func() {
 								ui.Text(row.Name).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 								ui.Text(row.Region).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Width(150), s.Shrink(0), s.SingleLine(true))
-								ui.Row().Style(s.Width(100), s.Justify(s.End), s.Shrink(0)).Children(func() { ui.Text(fmt.Sprintf("%d ms", row.LatencyMS)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text)) })
+								ui.Row().Style(s.Width(100), s.Justify(s.End), s.Shrink(0)).Children(func() {
+									ui.Text(fmt.Sprintf("%d ms", row.LatencyMS)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+								})
 								ui.Row().Style(s.Width(110), s.Justify(s.End), s.Shrink(0)).Children(func() {
 									components.StatusBadge(row.Status, row.Tone)
 								})
@@ -327,6 +329,7 @@ func (a *showcaseState) renderTreeAndIconsDemo() {
 								s.Width(s.Fill),
 								s.Height(25),
 								s.Align(s.Center),
+								s.Justify(s.Start),
 								s.Gap(6),
 								s.Radius(4),
 								s.Background(bg),
