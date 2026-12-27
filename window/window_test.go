@@ -219,3 +219,63 @@ func TestReorderPinnedFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerMinimizeRestoreAndTileGrid(t *testing.T) {
+	m := NewManager()
+	m.SetHostBounds(1000, 600)
+	w1 := m.Open(SubWindowSpec{ID: "a", Title: "A"})
+	w2 := m.Open(SubWindowSpec{ID: "b", Title: "B"})
+	w3 := m.Open(SubWindowSpec{ID: "c", Title: "C"})
+
+	m.Minimize("c")
+	if !w3.Minimized.Peek() {
+		t.Fatal("expected window c to be minimized")
+	}
+	if m.Active.Peek() != "b" {
+		t.Fatalf("expected active to fall back to non-minimized b, got %q", m.Active.Peek())
+	}
+
+	// TileGrid should tile only non-minimized windows (a and b -> Left and Right halves)
+	m.TileGrid()
+	if w1.Snap.Peek() != SnapLeft || w2.Snap.Peek() != SnapRight {
+		t.Fatalf("expected a=SnapLeft, b=SnapRight, got %v, %v", w1.Snap.Peek(), w2.Snap.Peek())
+	}
+
+	m.RestoreMinimized("c")
+	if w3.Minimized.Peek() || m.Active.Peek() != "c" {
+		t.Fatal("expected RestoreMinimized to unminimize and focus c")
+	}
+}
+
+func TestMoveTabAndBatchCloseHelpers(t *testing.T) {
+	tabs := []TabItem{
+		{ID: "p1", Title: "Pinned1", Pinned: true},
+		{ID: "u1", Title: "Unpinned1", Pinned: false},
+		{ID: "u2", Title: "Unpinned2", Pinned: false},
+		{ID: "u3", Title: "Unpinned3", Pinned: false},
+	}
+
+	moved := MoveTab(tabs, "u3", "u1")
+	wantMoved := []string{"p1", "u3", "u1", "u2"}
+	for i, id := range wantMoved {
+		if moved[i].ID != id {
+			t.Fatalf("MoveTab index %d: expected %q, got %q", i, id, moved[i].ID)
+		}
+	}
+
+	// Cross-partition move between pinned and unpinned is rejected cleanly
+	noOp := MoveTab(tabs, "u2", "p1")
+	if noOp[0].ID != "p1" || noOp[2].ID != "u2" {
+		t.Fatalf("expected cross-pin MoveTab to preserve order, got %+v", noOp)
+	}
+
+	rightClosed := CloseTabsToRight(tabs, "u1")
+	if len(rightClosed) != 2 || rightClosed[0].ID != "p1" || rightClosed[1].ID != "u1" {
+		t.Fatalf("unexpected CloseTabsToRight result: %+v", rightClosed)
+	}
+
+	othersClosed := CloseOtherTabs(tabs, "u2")
+	if len(othersClosed) != 2 || othersClosed[0].ID != "p1" || othersClosed[1].ID != "u2" {
+		t.Fatalf("unexpected CloseOtherTabs result: %+v", othersClosed)
+	}
+}

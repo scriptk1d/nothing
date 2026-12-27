@@ -28,18 +28,18 @@ This file is the authoritative engineering contract for AI coding agents and hum
 | `button/` | 3-tier (`28px`/`24px`/`21px`) buttons, chips, ghost icons & configurable `Render(Options)` | **0** |
 | `badge/` | Semantic `Tone`, `Status` badges, `Pill` tags & `Avatar` initials circles | **0** |
 | `card/` | Surface `Card`, section `Header`, `Divider` & KPI `Metric` tiles | **0** |
-| `input/` | ISO 9241-115 `Search`, `Password`, `Switch`, `Checkbox`, `Segmented` & `Field` | **0** |
-| `feedback/` | `Alert` banners, `Progress` bars, `InfoPopover`, `EmptyState` & `Skeleton` | **0** |
+| `input/` | ISO 9241-115 `Search`, `Text`, `Password`, `Select`, `Slider`, `NumberStepper`, `Switch`, `Checkbox`, `Segmented` & `Field` | **0** |
+| `feedback/` | `Alert` banners, stacked `ToastManager` / `RenderToastViewport`, `Progress` bars, `InfoPopover`, `EmptyState` & `Skeleton` | **0** |
 | `dialog/` | `BackdropColor`, `ApplyPanelStyle` & declarative `Render(Config)` modal overlay | **0** |
-| `table/` | `CycleSort`, `SortableHeader` & generic reactive `Render[T]` (`DataTable`) | **0** |
+| `table/` | `CycleSort`, `SortableHeader`, multi-row checkboxes, column resize, `PaginateRows[T]`, `ExportCSV[T]` & generic reactive `Render[T]` | **0** |
 | `zoom/` | Stepped interface `Controller`, `Bind`, `ParsePct`, `PopulateMenu` & `BuildPageOptions` | **0** |
 | `icons/` | 79 pure-path 16x16 vector SVG icons (`All()` validation) | **0** |
 | `theme/` | OKLab UI derivation, `Bind`, 617 schemes, Ghostty/JSON/TOML parsers & 16-color `RenderEditor` | **0** |
 | `palette/` | Command Palette `Controller`, `Mount` & structural `ThemeSource` / `ThemeEntries` | **0** |
 | `keymap/` | Chord parser, conflict detector, reactive `Registry` & searchable live-recording `RenderStudio` | **0** |
-| `layout/` | 4-directional recursive `SplitTree` with `Equalize`, `ToggleZoom` & edge snap-collapse | **0** |
+| `layout/` | 4-directional recursive `SplitTree` with `Swap`, `FocusNext`/`FocusPrev`, `ExportJSON`/`ImportJSON`, `Equalize` & `ToggleZoom` | **0** |
 | `tree/` | GPU dashed parent-child rails, double-click tracker & customizable `RenderBreadcrumbBar` | **0** |
-| `window/` | Frameless GPU title/menu bar, 8-edge resizable floating sub-windows with Aero `Snap` & native OS `Detach`/`DockBack`, pinnable tab strip | **0** |
+| `window/` | Frameless GPU title/menu bar, 8-edge resizable floating sub-windows with Aero `Snap` picker, `Minimize` dock, `TileGrid` & OS `Detach`/`DockBack`, plus drag-reorder & tear-off tab strip | **0** |
 | `topology/` | Self-contained ReactFlow-aligned diagram editor: LR/TB auto-layout, marquee multi-select, alignment tools, 4-side port routing, Bezier/SmoothStep/Step/Straight edges, magnetic snap guides, MiniMap, JSON modal & Node/Multi/Edge Inspector | **0** |
 
 ### Convenience Barrels & Showcase

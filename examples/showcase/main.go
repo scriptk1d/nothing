@@ -18,10 +18,12 @@ import (
 	"github.com/scriptk1d/nothing"
 	"github.com/scriptk1d/nothing/button"
 	"github.com/scriptk1d/nothing/dialog"
+	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/palette"
+	"github.com/scriptk1d/nothing/table"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
 	"github.com/scriptk1d/nothing/tree"
@@ -38,6 +40,7 @@ type showcaseState struct {
 	cmdPalette  *palette.Controller
 	keys        *keymap.Registry
 	winMgr      *window.Manager
+	toastMgr    *feedback.ToastManager
 
 	activeSection *ui.Signal[string]
 	modalOpen     *ui.Signal[bool]
@@ -50,11 +53,17 @@ type showcaseState struct {
 	demoActiveTab *ui.Signal[string]
 
 	// Controls & table demo state
-	searchQuery *ui.Signal[string]
-	secretText  *ui.Signal[string]
-	chipActive  *ui.Signal[bool]
-	sortBy      *ui.Signal[string]
-	sortDesc    *ui.Signal[bool]
+	searchQuery    *ui.Signal[string]
+	secretText     *ui.Signal[string]
+	chipActive     *ui.Signal[bool]
+	sortBy         *ui.Signal[string]
+	sortDesc       *ui.Signal[bool]
+	tablePage      *ui.Signal[int]
+	tableSelected  *ui.Signal[map[string]bool]
+	regionFilter   *ui.Signal[string]
+	timeoutSlider  *ui.Signal[float64]
+	replicaStepper *ui.Signal[int]
+	savedSplitJSON *ui.Signal[string]
 
 	// Tree & breadcrumb demo state
 	treeFocus  *ui.Signal[string]
@@ -90,6 +99,7 @@ func newShowcaseState() *showcaseState {
 		splitTree:   nothing.NewSplitTree("workspace-1"),
 		cmdPalette:  nothing.NewPaletteController(),
 		winMgr:      nothing.NewWindowManager(),
+		toastMgr:    nothing.NewToastManager(4),
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
 			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
 			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
@@ -111,15 +121,21 @@ func newShowcaseState() *showcaseState {
 			{ID: "tab-analytics", Title: "Analytics", BadgeHex: "#f59e0b", Pinned: false, Icon: icons.Display},
 			{ID: "tab-data", Title: "Dataset", BadgeHex: "#10b981", Pinned: false, Icon: icons.Database},
 		}, nil),
-		demoActiveTab: ui.NewSignal("tab-dash"),
-		searchQuery:   ui.NewSignal(""),
-		secretText:    ui.NewSignal("sk-demo-nothing-2026"),
-		chipActive:    ui.NewSignal(true),
-		sortBy:        ui.NewSignal("latency"),
-		sortDesc:      ui.NewSignal(false),
-		treeFocus:     ui.NewSignal("root"),
-		treeSelect:    ui.NewSignal("gateway-01"),
-		dblClick:      &tree.DoubleClickTracker{},
+		demoActiveTab:  ui.NewSignal("tab-dash"),
+		searchQuery:    ui.NewSignal(""),
+		secretText:     ui.NewSignal("sk-demo-nothing-2026"),
+		chipActive:     ui.NewSignal(true),
+		sortBy:         ui.NewSignal("latency"),
+		sortDesc:       ui.NewSignal(false),
+		tablePage:      ui.NewSignal(0),
+		tableSelected:  table.NewSelectedKeys("edge-gateway-sg", "auth-token-api"),
+		regionFilter:   ui.NewSignal("all"),
+		timeoutSlider:  ui.NewSignal(120.0),
+		replicaStepper: ui.NewSignal(4),
+		savedSplitJSON: ui.NewSignal(""),
+		treeFocus:      ui.NewSignal("root"),
+		treeSelect:     ui.NewSignal("gateway-01"),
+		dblClick:       &tree.DoubleClickTracker{},
 	}
 
 	graph := topology.BuildSampleGraph()
@@ -224,6 +240,7 @@ func (a *showcaseState) renderRootView() {
 		Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
+			s.Position(s.Relative),
 			s.Background(s.Palette.Background),
 		).
 		Children(func() {
@@ -293,6 +310,7 @@ func (a *showcaseState) renderRootView() {
 					a.renderStatusBar()
 				})
 			})
+			feedback.RenderToastViewport(a.toastMgr)
 		})
 }
 

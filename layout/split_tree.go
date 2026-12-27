@@ -4,6 +4,8 @@
 package layout
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -80,7 +82,7 @@ func collectLeaves(n *SplitNode, out *[]string) {
 }
 
 // SplitTree manages reactive 4-directional recursive split panes, active focus,
-// non-destructive single-pane zoom, and drag-to-snap auto-collapse.
+// pane swapping, JSON persistence, non-destructive single-pane zoom, and drag-to-snap auto-collapse.
 type SplitTree struct {
 	Root         *ui.Signal[*SplitNode]
 	ActivePaneID *ui.Signal[string]
@@ -137,6 +139,199 @@ func (t *SplitTree) Equalize() {
 		walk(n.Second)
 	}
 	walk(t.Root.Peek())
+}
+
+// FocusNext advances focus to the next leaf pane in visual order (wrapping around).
+func (t *SplitTree) FocusNext() string {
+	return t.focusStep(1)
+}
+
+// FocusPrev moves focus to the previous leaf pane in visual order (wrapping around).
+func (t *SplitTree) FocusPrev() string {
+	return t.focusStep(-1)
+}
+
+func (t *SplitTree) focusStep(delta int) string {
+	if t == nil {
+		return ""
+	}
+	leaves := t.LeafIDs()
+	if len(leaves) == 0 {
+		return ""
+	}
+	cur := t.ActivePaneID.Peek()
+	idx := 0
+	for i, id := range leaves {
+		if id == cur {
+			idx = i
+			break
+		}
+	}
+	nextIdx := (idx + delta) % len(leaves)
+	if nextIdx < 0 {
+		nextIdx += len(leaves)
+	}
+	nextID := leaves[nextIdx]
+	t.ActivePaneID.Set(nextID)
+	return nextID
+}
+
+// Swap exchanges paneA and paneB in-place within the split tree while keeping split ratios intact.
+func (t *SplitTree) Swap(paneA, paneB string) bool {
+	if t == nil || paneA == "" || paneB == "" || paneA == paneB {
+		return false
+	}
+	cur := t.Root.Peek()
+	if cur == nil {
+		return false
+	}
+	cp := cur.Clone()
+	var foundA, foundB *SplitNode
+	var walk func(n *SplitNode)
+	walk = func(n *SplitNode) {
+		if n == nil {
+			return
+		}
+		if n.IsLeaf() {
+			if n.PaneID == paneA {
+				foundA = n
+			} else if n.PaneID == paneB {
+				foundB = n
+			}
+			return
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(cp)
+	if foundA == nil || foundB == nil {
+		return false
+	}
+	foundA.PaneID, foundB.PaneID = foundB.PaneID, foundA.PaneID
+	t.Root.Set(cp)
+	return true
+}
+
+type serializedSplitNode struct {
+	PaneID string               `json:"pane_id,omitempty"`
+	Axis   string               `json:"axis,omitempty"`
+	Pct    float32              `json:"pct,omitempty"`
+	First  *serializedSplitNode `json:"first,omitempty"`
+	Second *serializedSplitNode `json:"second,omitempty"`
+}
+
+type serializedSplitLayout struct {
+	ActivePaneID string               `json:"active_pane_id"`
+	ZoomedPaneID string               `json:"zoomed_pane_id,omitempty"`
+	Root         *serializedSplitNode `json:"root"`
+}
+
+func encodeSplitNode(n *SplitNode) *serializedSplitNode {
+	if n == nil {
+		return nil
+	}
+	if n.IsLeaf() {
+		return &serializedSplitNode{PaneID: n.PaneID}
+	}
+	pct := float32(50)
+	if n.Pct != nil {
+		pct = n.Pct.Peek()
+	}
+	return &serializedSplitNode{
+		Axis:   n.Axis,
+		Pct:    pct,
+		First:  encodeSplitNode(n.First),
+		Second: encodeSplitNode(n.Second),
+	}
+}
+
+func decodeSplitNode(sn *serializedSplitNode) (*SplitNode, error) {
+	if sn == nil {
+		return nil, errors.New("layout: nil split node")
+	}
+	if sn.First == nil && sn.Second == nil {
+		if sn.PaneID == "" {
+			return nil, errors.New("layout: leaf split node missing pane_id")
+		}
+		return NewLeaf(sn.PaneID), nil
+	}
+	if sn.First == nil || sn.Second == nil {
+		return nil, errors.New("layout: branch split node requires both first and second children")
+	}
+	f, err := decodeSplitNode(sn.First)
+	if err != nil {
+		return nil, err
+	}
+	sec, err := decodeSplitNode(sn.Second)
+	if err != nil {
+		return nil, err
+	}
+	axis := sn.Axis
+	if axis != "vertical" {
+		axis = "horizontal"
+	}
+	pct := sn.Pct
+	if pct <= 5 || pct >= 95 {
+		pct = 50
+	}
+	return &SplitNode{
+		ID:     fmt.Sprintf("sp-branch-%d", nodeSeq.Add(1)),
+		Axis:   axis,
+		Pct:    ui.NewSignal(pct),
+		First:  f,
+		Second: sec,
+	}, nil
+}
+
+// ExportJSON serializes the entire recursive split tree, split percentages, and active focus to JSON.
+func (t *SplitTree) ExportJSON() ([]byte, error) {
+	if t == nil {
+		return nil, errors.New("layout: nil SplitTree")
+	}
+	payload := serializedSplitLayout{
+		ActivePaneID: t.ActivePaneID.Peek(),
+		ZoomedPaneID: t.ZoomedPaneID.Peek(),
+		Root:         encodeSplitNode(t.Root.Peek()),
+	}
+	return json.MarshalIndent(payload, "", "  ")
+}
+
+// ImportJSON restores a recursive split tree layout previously produced by ExportJSON.
+func (t *SplitTree) ImportJSON(data []byte) error {
+	if t == nil {
+		return errors.New("layout: nil SplitTree")
+	}
+	var payload serializedSplitLayout
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return err
+	}
+	if payload.Root == nil {
+		return errors.New("layout: JSON payload missing root")
+	}
+	root, err := decodeSplitNode(payload.Root)
+	if err != nil {
+		return err
+	}
+	t.Root.Set(root)
+	leaves := root.LeafIDs()
+	active := payload.ActivePaneID
+	validActive := false
+	for _, id := range leaves {
+		if id == active {
+			validActive = true
+			break
+		}
+	}
+	if !validActive && len(leaves) > 0 {
+		active = leaves[0]
+	}
+	t.ActivePaneID.Set(active)
+	if len(leaves) >= 2 {
+		t.ZoomedPaneID.Set(payload.ZoomedPaneID)
+	} else {
+		t.ZoomedPaneID.Set("")
+	}
+	return nil
 }
 
 // Split splits targetPaneID in dir, mounting newPaneID beside it, and focuses newPaneID.

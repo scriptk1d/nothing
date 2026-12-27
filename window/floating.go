@@ -228,6 +228,7 @@ type SubWindow struct {
 	MinWidth  float32
 	MinHeight float32
 	Shaded    *ui.Signal[bool]
+	Minimized *ui.Signal[bool]
 	Maximized *ui.Signal[bool]
 	Snap      *ui.Signal[SnapZone]
 
@@ -300,6 +301,7 @@ func (m *Manager) Open(spec SubWindowSpec) *SubWindow {
 			existing.Title.Set(spec.Title)
 		}
 		existing.Shaded.Set(false)
+		existing.Minimized.Set(false)
 		m.BringToFront(spec.ID)
 		return existing
 	}
@@ -352,6 +354,7 @@ func (m *Manager) Open(spec SubWindowSpec) *SubWindow {
 		MinWidth:  minW,
 		MinHeight: minH,
 		Shaded:    ui.NewSignal(false),
+		Minimized: ui.NewSignal(false),
 		Maximized: ui.NewSignal(false),
 		Snap:      ui.NewSignal(SnapNone),
 	}
@@ -510,6 +513,7 @@ func (m *Manager) Cascade(startX, startY, step float32) {
 			sw.hasRestore = false
 		}
 		sw.Maximized.Set(false)
+		sw.Minimized.Set(false)
 		sw.Snap.Set(SnapNone)
 		sw.Shaded.Set(false)
 		sw.X.Set(startX + float32(i)*step)
@@ -521,6 +525,112 @@ func (m *Manager) Cascade(startX, startY, step float32) {
 func (m *Manager) ToggleShade(id string) {
 	if sw := m.Find(id); sw != nil {
 		sw.Shaded.Update(func(v bool) bool { return !v })
+	}
+}
+
+// Minimize hides a floating sub-window into the in-app bottom taskbar dock.
+func (m *Manager) Minimize(id string) {
+	if m == nil {
+		return
+	}
+	sw := m.Find(id)
+	if sw == nil {
+		return
+	}
+	sw.Minimized.Set(true)
+	if m.Active.Peek() == id {
+		nextActive := ""
+		for _, zid := range m.ZOrder.Peek() {
+			if cand := m.Find(zid); cand != nil && !cand.Minimized.Peek() {
+				nextActive = zid
+			}
+		}
+		m.Active.Set(nextActive)
+	}
+}
+
+// RestoreMinimized restores a minimized floating sub-window and focuses it.
+func (m *Manager) RestoreMinimized(id string) {
+	if m == nil {
+		return
+	}
+	if sw := m.Find(id); sw != nil {
+		sw.Minimized.Set(false)
+		m.BringToFront(id)
+	}
+}
+
+// ToggleMinimize minimizes or restores a floating sub-window.
+func (m *Manager) ToggleMinimize(id string) {
+	if sw := m.Find(id); sw != nil {
+		if sw.Minimized.Peek() {
+			m.RestoreMinimized(id)
+		} else {
+			m.Minimize(id)
+		}
+	}
+}
+
+// TileGrid arranges all visible (non-minimized) floating sub-windows in an even tiled grid
+// across the host container (1=maximize, 2=left/right halves, 3-4=quarters, 5+=grid).
+func (m *Manager) TileGrid() {
+	if m == nil {
+		return
+	}
+	visible := make([]*SubWindow, 0, len(m.Windows.Peek()))
+	for _, id := range m.ZOrder.Peek() {
+		if sw := m.Find(id); sw != nil && !sw.Minimized.Peek() {
+			visible = append(visible, sw)
+		}
+	}
+	n := len(visible)
+	if n == 0 {
+		return
+	}
+	if n == 1 {
+		m.Snap(visible[0].ID, SnapMaximize)
+		return
+	}
+	if n == 2 {
+		m.Snap(visible[0].ID, SnapLeft)
+		m.Snap(visible[1].ID, SnapRight)
+		return
+	}
+	if n <= 4 {
+		zones := []SnapZone{SnapTopLeft, SnapTopRight, SnapBottomLeft, SnapBottomRight}
+		if n == 3 {
+			m.Snap(visible[0].ID, SnapLeft)
+			m.Snap(visible[1].ID, SnapTopRight)
+			m.Snap(visible[2].ID, SnapBottomRight)
+			return
+		}
+		for i, sw := range visible {
+			m.Snap(sw.ID, zones[i])
+		}
+		return
+	}
+	hostW, hostH := m.hostW, m.hostH
+	if hostW <= 0 {
+		hostW = 960
+	}
+	if hostH <= 0 {
+		hostH = 560
+	}
+	cols := 3
+	rows := (n + cols - 1) / cols
+	const pad float32 = 8
+	cellW := (hostW - pad*float32(cols+1)) / float32(cols)
+	cellH := (hostH - pad*float32(rows+1)) / float32(rows)
+	for i, sw := range visible {
+		c := i % cols
+		r := i / cols
+		sw.Maximized.Set(false)
+		sw.Shaded.Set(false)
+		sw.Snap.Set(SnapNone)
+		sw.X.Set(pad + float32(c)*(cellW+pad))
+		sw.Y.Set(pad + float32(r)*(cellH+pad))
+		sw.Width.Set(max(sw.MinWidth, cellW))
+		sw.Height.Set(max(sw.MinHeight, cellH))
 	}
 }
 
@@ -571,6 +681,7 @@ func (m *Manager) Snap(id string, zone SnapZone) {
 	}
 
 	sw.Shaded.Set(false)
+	sw.Minimized.Set(false)
 	if zone == SnapMaximize {
 		sw.Maximized.Set(true)
 		sw.Snap.Set(SnapMaximize)
@@ -765,6 +876,7 @@ func (m *Manager) DockBack(id string) *SubWindow {
 	next[len(cur)] = sw
 	m.Windows.Set(next)
 	sw.Shaded.Set(false)
+	sw.Minimized.Set(false)
 	m.BringToFront(sw.ID)
 	if m.OnDockBack != nil {
 		m.OnDockBack(sw)
@@ -828,10 +940,75 @@ func RenderLayer(mgr *Manager, renderBody func(sw *SubWindow)) {
 				zorder := mgr.ZOrder.Get()
 				for _, id := range zorder {
 					sw := mgr.Find(id)
-					if sw != nil {
+					if sw != nil && !sw.Minimized.Get() {
 						renderSingleSubWindow(mgr, sw, renderBody)
 					}
 				}
+			})
+
+			// Minimized Taskbar Dock centered at the bottom of the host container
+			ui.Dynamic(func() {
+				wins := mgr.Windows.Get()
+				minimized := make([]*SubWindow, 0, len(wins))
+				for _, sw := range wins {
+					if sw.Minimized.Get() {
+						minimized = append(minimized, sw)
+					}
+				}
+				if len(minimized) == 0 {
+					return
+				}
+				ui.Row().
+					PassThrough(true).
+					Style(
+						s.Position(s.Absolute),
+						s.Left(8), s.Right(8), s.Bottom(8),
+						s.Justify(s.Center),
+					).
+					Children(func() {
+						ui.Row().
+							PassThrough(false).
+							Style(
+								s.Padding(4, 6),
+								s.Gap(6),
+								s.Radius(8),
+								s.Align(s.Center),
+								s.Background(s.Palette.Surface),
+								s.BorderWidth(1),
+								s.BorderColor(s.Palette.BorderStrong),
+								s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.36)}),
+							).
+							Children(func() {
+								for _, item := range minimized {
+									mw := item
+									ui.Row().Style(
+										s.Height(24),
+										s.Padding(0, 6, 0, 8),
+										s.Gap(5),
+										s.Radius(5),
+										s.Align(s.Center),
+										s.Background(s.Palette.Background),
+										s.BorderWidth(1),
+										s.BorderColor(s.Palette.Border),
+									).Children(func() {
+										ui.ButtonBase().
+											Label("Restore "+mw.Title.Peek()).
+											Tooltip("Restore window").
+											OnClick(func() { mgr.RestoreMinimized(mw.ID) }).
+											Style(s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer)).
+											Children(func() {
+												if mw.Icon != nil {
+													ui.Icon(mw.Icon).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Accent))
+												}
+												ui.Text(func() string { return mw.Title.Get() }).Style(
+													s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.SingleLine(true),
+												)
+											})
+										subWinHeaderBtn("Close", svgClose, func() { mgr.Close(mw.ID) })
+									})
+								}
+							})
+					})
 			})
 		})
 }
@@ -947,6 +1124,7 @@ func renderSingleSubWindow(mgr *Manager, sw *SubWindow, renderBody func(sw *SubW
 					} else {
 						m.Item("Maximize").OnClick(func() { mgr.Snap(sw.ID, SnapMaximize) })
 					}
+					m.Item("Minimize to Dock").OnClick(func() { mgr.Minimize(sw.ID) })
 					m.Item("Pop Out to OS Window").OnClick(func() { mgr.Detach(sw.ID, renderBody) })
 					m.Separator()
 					m.Item("Close").OnClick(func() { mgr.Close(sw.ID) })
@@ -1065,6 +1243,8 @@ func renderSingleSubWindow(mgr *Manager, sw *SubWindow, renderBody func(sw *SubW
 					}
 					ui.Spacer()
 
+					// Windows 11-style Snap Layouts Popover Picker
+					renderSnapLayoutPicker(mgr, sw, renderBody)
 					// Pop Out to Native OS Window button
 					subWinHeaderBtn("Pop Out to OS Window", svgPopOut, func() {
 						mgr.Detach(sw.ID, renderBody)
@@ -1072,6 +1252,10 @@ func renderSingleSubWindow(mgr *Manager, sw *SubWindow, renderBody func(sw *SubW
 					// Shade / Roll-up button
 					subWinHeaderBtn("Shade", svgChevronUp, func() {
 						mgr.ToggleShade(sw.ID)
+					})
+					// Minimize to In-App Taskbar Dock button
+					subWinHeaderBtn("Minimize to Dock", svgWinMinimize, func() {
+						mgr.Minimize(sw.ID)
 					})
 					// Maximize / Restore button
 					ui.Dynamic(func() {
@@ -1196,4 +1380,104 @@ func subWinHeaderBtn(tip string, ic *ui.SVG, onClick func()) {
 		Children(func() {
 			ui.Icon(ic).Style(s.Width(11), s.Height(11))
 		})
+}
+
+func renderSnapLayoutPicker(mgr *Manager, sw *SubWindow, renderBody func(sw *SubWindow)) {
+	openSig := ui.NewSignal(false)
+	btn := ui.ButtonBase().
+		Label("Snap Layouts").
+		Tooltip("Snap Layouts").
+		OnClick(func() {
+			openSig.Update(func(v bool) bool { return !v })
+		}).
+		Style(
+			s.Width(22), s.Height(22), s.Radius(4),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.TextColor(s.Palette.TextMuted),
+			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+			s.Cursor(s.CursorPointer),
+			s.Shrink(0),
+		).
+		Children(func() {
+			ui.Icon(svgSnapGrid).Style(s.Width(11), s.Height(11))
+		})
+
+	ui.Popover(btn, openSig, func(panel ui.Element) {
+		panel.Style(
+			s.Width(210),
+			s.Padding(10),
+			s.Radius(8),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.BorderStrong),
+			s.Shadow(s.BoxShadow{Y: 10, Blur: 26, Color: s.RGBA(0, 0, 0, 0.42)}),
+		)
+		snapBtn := func(label string, zone SnapZone) {
+			active := sw.Snap.Peek() == zone
+			borderCol := s.Palette.Border
+			bg := s.Palette.Background
+			fg := s.Palette.Text
+			if active {
+				borderCol = s.Palette.Accent
+				bg = s.Palette.Accent.Alpha(0.16)
+				fg = s.Palette.Accent
+			}
+			ui.ButtonBase().
+				Label(label).
+				OnClick(func() {
+					openSig.Set(false)
+					mgr.Snap(sw.ID, zone)
+				}).
+				Style(
+					s.Grow(1), s.Basis(0), s.Height(26), s.Padding(0, 6), s.Radius(4),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Background(bg), s.BorderWidth(1), s.BorderColor(borderCol),
+					s.TextColor(fg),
+					s.Hover(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.SurfaceHover)),
+					s.Cursor(s.CursorPointer),
+				).
+				Children(func() {
+					ui.Text(label).Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.SingleLine(true))
+				})
+		}
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text("Snap Layout").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+				snapBtn("Left Half", SnapLeft)
+				snapBtn("Right Half", SnapRight)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+				snapBtn("Top-Left", SnapTopLeft)
+				snapBtn("Top-Right", SnapTopRight)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+				snapBtn("Bot-Left", SnapBottomLeft)
+				snapBtn("Bot-Right", SnapBottomRight)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+				snapBtn("Maximize", SnapMaximize)
+				snapBtn("Freeform", SnapNone)
+			})
+			ui.ButtonBase().
+				Label("Pop Out to OS Window").
+				OnClick(func() {
+					openSig.Set(false)
+					mgr.Detach(sw.ID, renderBody)
+				}).
+				Style(
+					s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Gap(6), s.Radius(4),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Background(s.Palette.Accent.Alpha(0.14)),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.45)),
+					s.TextColor(s.Palette.Accent),
+					s.Hover(s.Background(s.Palette.Accent.Alpha(0.24))),
+					s.Cursor(s.CursorPointer),
+				).
+				Children(func() {
+					ui.Icon(svgPopOut).Style(s.Width(11), s.Height(11))
+					ui.Text("Pop Out to OS Window").Style(s.FontSize(10.5), s.FontWeight(s.Semibold))
+				})
+		})
+	})
 }

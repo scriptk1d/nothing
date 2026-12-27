@@ -70,18 +70,18 @@ All **16 atomic packages** below depend **only** on `github.com/egoist/mygo` and
 | `github.com/scriptk1d/nothing/button` | Primitive | `Render`, `Options`, `Primary`, `PrimarySM`, `Secondary`, `SecondarySM`, `Danger`, `DangerSM`, `Chip`, `GhostIcon`, `GhostPill`, `GhostIconTextPill` |
 | `github.com/scriptk1d/nothing/badge` | Primitive | `Tone`, `ToneColor`, `Status`, `Pill`, `Avatar` |
 | `github.com/scriptk1d/nothing/card` | Primitive | `Card`, `Header`, `Divider`, `Metric` |
-| `github.com/scriptk1d/nothing/input` | Primitive | `Search`, `Password`, `Switch`, `Checkbox`, `Segmented`, `Field` |
-| `github.com/scriptk1d/nothing/feedback` | Primitive | `Alert`, `Progress`, `InfoPopover`, `EmptyState`, `Skeleton` |
+| `github.com/scriptk1d/nothing/input` | Primitive | `Search`, `Text`, `Password`, `Select`, `Slider`, `NumberStepper`, `Switch`, `Checkbox`, `Segmented`, `Field` |
+| `github.com/scriptk1d/nothing/feedback` | Primitive | `Alert`, `ToastManager`, `RenderToastViewport`, `Progress`, `InfoPopover`, `EmptyState`, `Skeleton` |
 | `github.com/scriptk1d/nothing/dialog` | Primitive | `Render`, `Config`, `BackdropColor`, `ApplyPanelStyle` |
-| `github.com/scriptk1d/nothing/table` | Data | `Render[T]`, `Config[T]`, `Column[T]`, `SortRows[T]`, `SortableHeader`, `CycleSort` |
+| `github.com/scriptk1d/nothing/table` | Data | `Render[T]` (multi-select, resizable columns, pagination), `PaginateRows[T]`, `ExportCSV[T]`, `SortRows[T]`, `SortableHeader` |
 | `github.com/scriptk1d/nothing/zoom` | Chrome | `Controller`, `New`, `Bind`, `ParsePct`, `FormatMultiplier`, `BuildPageOptions` |
 | `github.com/scriptk1d/nothing/icons` | Assets | 79 pure-path 16x16 vector SVG icons (`All()`, `Close`, `Search`, `Command`, `Globe`, ...) |
 | `github.com/scriptk1d/nothing/theme` | Studio | `Manager`, `NewManager`, `Bind`, `DeriveUITheme`, `List` (617 schemes), `RenderEditor` |
 | `github.com/scriptk1d/nothing/palette` | Studio | `Controller`, `Mount`, `ThemeSource` (structural interface), `ThemeEntries` |
 | `github.com/scriptk1d/nothing/keymap` | Studio | `Parse`, `Canonical`, `DetectConflicts`, `Registry`, `RenderStudio` (live search + recorder) |
-| `github.com/scriptk1d/nothing/layout` | Workspace | `SplitTree`, `SplitLeft`/`Right`/`Up`/`Down`, `Equalize`, `ToggleZoom`, `Render` |
+| `github.com/scriptk1d/nothing/layout` | Workspace | `SplitTree`, `SplitLeft`/`Right`/`Up`/`Down`, `Swap`, `FocusNext`/`FocusPrev`, `ExportJSON`/`ImportJSON`, `Equalize`, `ToggleZoom` |
 | `github.com/scriptk1d/nothing/tree` | Navigation | `ComputeRails`, `PaintDashedRails`, `DoubleClickTracker`, `RenderBreadcrumbBar` |
-| `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `RenderWindowControls`, `Manager` (8-edge resize, Aero `Snap`, OS `Detach`/`DockBack`, `Cascade`), `RenderLayer`, `RenderTabStrip` |
+| `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `Manager` (8-edge resize, Aero `Snap` + Snap Layouts picker, `Minimize` dock, `TileGrid`, OS `Detach`/`DockBack`), `RenderTabStrip` (drag reorder & tear-off) |
 | `github.com/scriptk1d/nothing/topology` | Visualization | ReactFlow-aligned diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, `EdgeBezier`/`EdgeSmoothStep`/`EdgeStep`/`EdgeStraight`, 4-side `PortSide`, marquee multi-select, snap guides, MiniMap, JSON modal, `State`, `Render` |
 
 ### Optional Convenience Barrels

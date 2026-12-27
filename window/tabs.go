@@ -30,19 +30,25 @@ type TabItem struct {
 	Title    string
 	BadgeHex string
 	Pinned   bool
+	Dirty    bool
 	Icon     *ui.SVG
 }
 
 // TabStripConfig configures RenderTabStrip callbacks and chrome.
 type TabStripConfig struct {
-	Tabs        []TabItem
-	ActiveID    string
-	OnSelect    func(id string)
-	OnClose     func(id string)
-	OnTogglePin func(id string)
-	OnSetColor  func(id, hex string)
-	OnNewTab    func()
-	RenderRight func()
+	Tabs          []TabItem
+	ActiveID      string
+	OnSelect      func(id string)
+	OnClose       func(id string)
+	OnCloseOthers func(keepID string)
+	OnCloseRight  func(fromID string)
+	OnDuplicate   func(id string)
+	OnDetachTab   func(id string)
+	OnMove        func(fromID, toID string)
+	OnTogglePin   func(id string)
+	OnSetColor    func(id, hex string)
+	OnNewTab      func()
+	RenderRight   func()
 }
 
 // ReorderPinnedFirst returns a copy of tabs with all pinned tabs grouped cleanly at the left.
@@ -59,8 +65,77 @@ func ReorderPinnedFirst(tabs []TabItem) []TabItem {
 	return append(pinned, unpinned...)
 }
 
+// MoveTab reorders fromID to the position of toID while preserving the pinned-first invariant.
+// Moving across the pinned/unpinned boundary is a safe no-op unless both share Pinned state.
+func MoveTab(tabs []TabItem, fromID, toID string) []TabItem {
+	ordered := ReorderPinnedFirst(tabs)
+	if fromID == "" || toID == "" || fromID == toID {
+		return ordered
+	}
+	fromIdx, toIdx := -1, -1
+	for i, t := range ordered {
+		if t.ID == fromID {
+			fromIdx = i
+		}
+		if t.ID == toID {
+			toIdx = i
+		}
+	}
+	if fromIdx < 0 || toIdx < 0 {
+		return ordered
+	}
+	if ordered[fromIdx].Pinned != ordered[toIdx].Pinned {
+		return ordered
+	}
+	moved := ordered[fromIdx]
+	without := make([]TabItem, 0, len(ordered)-1)
+	for i, t := range ordered {
+		if i != fromIdx {
+			without = append(without, t)
+		}
+	}
+	out := make([]TabItem, 0, len(ordered))
+	out = append(out, without[:toIdx]...)
+	out = append(out, moved)
+	out = append(out, without[toIdx:]...)
+	return out
+}
+
+// CloseOtherTabs returns a slice keeping keepID and all pinned tabs, closing other unpinned tabs.
+func CloseOtherTabs(tabs []TabItem, keepID string) []TabItem {
+	ordered := ReorderPinnedFirst(tabs)
+	out := make([]TabItem, 0, len(ordered))
+	for _, t := range ordered {
+		if t.Pinned || t.ID == keepID {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// CloseTabsToRight closes all unpinned tabs positioned strictly to the right of fromID.
+func CloseTabsToRight(tabs []TabItem, fromID string) []TabItem {
+	ordered := ReorderPinnedFirst(tabs)
+	seen := false
+	out := make([]TabItem, 0, len(ordered))
+	for _, t := range ordered {
+		if !seen {
+			out = append(out, t)
+			if t.ID == fromID {
+				seen = true
+			}
+			continue
+		}
+		if t.Pinned {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // RenderTabStrip renders an ergonomic desktop tab strip with pinned-tab protection,
-// semantic environment color dots, right-click context menu, and a new-tab button.
+// semantic environment color dots, left/right arrow step-reordering, vertical drag tear-off
+// to floating/OS windows, rich right-click context menu, and a new-tab button.
 func RenderTabStrip(cfg TabStripConfig) ui.Element {
 	ordered := ReorderPinnedFirst(cfg.Tabs)
 	return ui.Row().Style(
@@ -68,13 +143,14 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 		s.Height(32),
 		s.Shrink(0),
 		s.Padding(0, 6),
-		s.Gap(2),
+		s.Gap(3),
 		s.Align(s.Center),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(s.Palette.Border),
 	).Children(func() {
-		for _, item := range ordered {
+		for idx, item := range ordered {
+			i := idx
 			t := item
 			active := t.ID == cfg.ActiveID
 			dotHex := t.BadgeHex
@@ -88,8 +164,12 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 			if active {
 				bg = s.Palette.Surface
 				textCol = s.Palette.Text
-				borderCol = s.Palette.Border
+				borderCol = s.Palette.Accent.Alpha(0.55)
 			}
+
+			var tearArmed bool
+			var tearTriggered bool
+			var pressWinX, pressWinY float32
 
 			ui.Row().
 				OnClick(func() {
@@ -98,8 +178,43 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 					}
 				}).
 				OnPointer(func(ev ui.PointerEvent) {
-					if ev.Kind == ui.PointerRelease && ev.Button == 2 && !t.Pinned && cfg.OnClose != nil {
-						cfg.OnClose(t.ID)
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Button == 0 {
+							tearArmed = true
+							tearTriggered = false
+							pressWinX = ev.Window.X
+							pressWinY = ev.Window.Y
+						}
+					case ui.PointerMove:
+						if tearArmed && !tearTriggered {
+							dy := ev.Window.Y - pressWinY
+							dx := ev.Window.X - pressWinX
+							// Tear off tab when dragged vertically outside the strip
+							if cfg.OnDetachTab != nil && !t.Pinned && (dy > 34 || dy < -30) {
+								tearTriggered = true
+								tearArmed = false
+								cfg.OnDetachTab(t.ID)
+								return
+							}
+							// Step-reorder horizontally across adjacent sibling tabs of same pin state
+							if cfg.OnMove != nil {
+								if dx > 72 && i+1 < len(ordered) && ordered[i+1].Pinned == t.Pinned {
+									pressWinX = ev.Window.X
+									cfg.OnMove(t.ID, ordered[i+1].ID)
+								} else if dx < -72 && i-1 >= 0 && ordered[i-1].Pinned == t.Pinned {
+									pressWinX = ev.Window.X
+									cfg.OnMove(t.ID, ordered[i-1].ID)
+								}
+							}
+						}
+					case ui.PointerRelease:
+						tearArmed = false
+						if ev.Button == 2 && !t.Pinned && cfg.OnClose != nil {
+							cfg.OnClose(t.ID)
+						}
+					case ui.PointerCancel:
+						tearArmed = false
 					}
 				}).
 				ContextMenu(func(m *ui.Menu) {
@@ -109,6 +224,22 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 							lbl = "Unpin Tab"
 						}
 						m.Item(lbl).OnClick(func() { cfg.OnTogglePin(t.ID) })
+					}
+					if cfg.OnDuplicate != nil {
+						m.Item("Duplicate Tab").OnClick(func() { cfg.OnDuplicate(t.ID) })
+					}
+					if cfg.OnDetachTab != nil && !t.Pinned {
+						m.Item("Pop Out Tab to Window").OnClick(func() { cfg.OnDetachTab(t.ID) })
+					}
+					if cfg.OnMove != nil {
+						if i > 0 && ordered[i-1].Pinned == t.Pinned {
+							prevID := ordered[i-1].ID
+							m.Item("Move Tab Left").OnClick(func() { cfg.OnMove(t.ID, prevID) })
+						}
+						if i+1 < len(ordered) && ordered[i+1].Pinned == t.Pinned {
+							nextID := ordered[i+1].ID
+							m.Item("Move Tab Right").OnClick(func() { cfg.OnMove(t.ID, nextID) })
+						}
 					}
 					if cfg.OnSetColor != nil {
 						m.Submenu("Environment Color", func(sub *ui.Menu) {
@@ -120,9 +251,18 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 							}
 						})
 					}
-					if !t.Pinned && cfg.OnClose != nil {
+					hasCloseActions := (!t.Pinned && cfg.OnClose != nil) || cfg.OnCloseOthers != nil || cfg.OnCloseRight != nil
+					if hasCloseActions {
 						m.Separator()
+					}
+					if !t.Pinned && cfg.OnClose != nil {
 						m.Item("Close Tab").OnClick(func() { cfg.OnClose(t.ID) })
+					}
+					if cfg.OnCloseOthers != nil {
+						m.Item("Close Other Tabs").OnClick(func() { cfg.OnCloseOthers(t.ID) })
+					}
+					if cfg.OnCloseRight != nil {
+						m.Item("Close Tabs to the Right").OnClick(func() { cfg.OnCloseRight(t.ID) })
 					}
 				}).
 				Style(
@@ -145,7 +285,11 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 					} else if t.Icon != nil {
 						ui.Icon(t.Icon).Style(s.Width(11), s.Height(11), s.TextColor(textCol), s.Shrink(0))
 					}
-					ui.Text(t.Title).Style(
+					label := t.Title
+					if t.Dirty {
+						label += " *"
+					}
+					ui.Text(label).Style(
 						s.FontSize(11),
 						s.FontWeight(s.Medium),
 						s.TextColor(textCol),

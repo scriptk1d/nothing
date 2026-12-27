@@ -224,6 +224,9 @@ func (a *showcaseState) renderWindowsDemo() {
 				button.SecondarySM("Cascade", func() {
 					a.winMgr.Cascade(28, 22, 30)
 				})
+				button.SecondarySM("Tile Grid", func() {
+					a.winMgr.TileGrid()
+				})
 				button.SecondarySM("Modal", func() {
 					a.modalOpen.Set(true)
 				})
@@ -316,6 +319,43 @@ func (a *showcaseState) renderWindowsDemo() {
 						}
 						a.demoTabs.Set(next)
 					},
+					OnMove: func(fromID, toID string) {
+						a.demoTabs.Set(window.MoveTab(a.demoTabs.Peek(), fromID, toID))
+					},
+					OnDuplicate: func(id string) {
+						cur := a.demoTabs.Peek()
+						for _, t := range cur {
+							if t.ID == id {
+								cp := t
+								cp.ID = fmt.Sprintf("%s-copy-%d", t.ID, len(cur)+1)
+								cp.Title = t.Title + " Copy"
+								cp.Pinned = false
+								a.demoTabs.Set(append(append([]window.TabItem{}, cur...), cp))
+								a.demoActiveTab.Set(cp.ID)
+								break
+							}
+						}
+					},
+					OnDetachTab: func(id string) {
+						cur := a.demoTabs.Peek()
+						var torn *window.TabItem
+						next := make([]window.TabItem, 0, len(cur))
+						for _, t := range cur {
+							if t.ID == id && !t.Pinned {
+								cp := t
+								torn = &cp
+							} else {
+								next = append(next, t)
+							}
+						}
+						if torn != nil {
+							a.demoTabs.Set(next)
+							a.winMgr.Open(window.SubWindowSpec{
+								ID: "tabwin-" + torn.ID, Title: torn.Title, Badge: "TORN TAB", Icon: torn.Icon,
+							})
+							a.toastMgr.Push("Tab Torn Off", "Converted "+torn.Title+" into a floating window.", feedback.ToneAccent)
+						}
+					},
 					OnClose: func(id string) {
 						cur := a.demoTabs.Peek()
 						next := make([]window.TabItem, 0, len(cur))
@@ -325,6 +365,12 @@ func (a *showcaseState) renderWindowsDemo() {
 							}
 						}
 						a.demoTabs.Set(next)
+					},
+					OnCloseOthers: func(keepID string) {
+						a.demoTabs.Set(window.CloseOtherTabs(a.demoTabs.Peek(), keepID))
+					},
+					OnCloseRight: func(fromID string) {
+						a.demoTabs.Set(window.CloseTabsToRight(a.demoTabs.Peek(), fromID))
 					},
 					OnNewTab: func() {
 						cur := a.demoTabs.Peek()

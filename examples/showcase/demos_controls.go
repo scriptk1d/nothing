@@ -31,8 +31,11 @@ type serviceRow struct {
 func (a *showcaseState) renderControlsAndTableDemo() {
 	baseRows := []serviceRow{
 		{Name: "edge-gateway-sg", Region: "ap-southeast-1", LatencyMS: 4, Status: "Online", Tone: badge.ToneSuccess},
+		{Name: "search-index-tk", Region: "ap-northeast-1", LatencyMS: 18, Status: "Online", Tone: badge.ToneSuccess},
 		{Name: "auth-token-api", Region: "us-west-2", LatencyMS: 38, Status: "Online", Tone: badge.ToneSuccess},
+		{Name: "stream-ingest-eu", Region: "eu-west-1", LatencyMS: 64, Status: "Online", Tone: badge.ToneSuccess},
 		{Name: "billing-worker", Region: "eu-central-1", LatencyMS: 92, Status: "Degraded", Tone: badge.ToneWarning},
+		{Name: "audit-archiver", Region: "us-east-1", LatencyMS: 135, Status: "Degraded", Tone: badge.ToneWarning},
 		{Name: "legacy-smtp-relay", Region: "us-east-1", LatencyMS: 240, Status: "Offline", Tone: badge.ToneDanger},
 	}
 
@@ -56,6 +59,9 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 					button.Secondary("Secondary", func() { a.statusToast.Set("Clicked button.Secondary (28px)") })
 					button.Danger("Danger", func() { a.statusToast.Set("Clicked button.Danger (28px)") })
 					button.Secondary("Modal", func() { a.modalOpen.Set(true) })
+					button.Secondary("Push Toast", func() {
+						a.toastMgr.Push("Deployment Ready", "All 16 atomic UI packages passed zero-coupling checks.", feedback.ToneSuccess)
+					})
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
 					button.PrimarySM("Save 24px", func() { a.statusToast.Set("Clicked button.PrimarySM (24px)") })
@@ -135,10 +141,37 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 						})
 					})
 					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+						input.Field("Region Dropdown (input.Select)", "", "", func() {
+							input.Select([]input.SelectOption{
+								{Key: "all", Label: "All Regions", Detail: "Show every cluster"},
+								{Key: "ap-", Label: "Asia Pacific (ap-*)", Detail: "Singapore & Tokyo"},
+								{Key: "us-", Label: "North America (us-*)", Detail: "US East & West"},
+								{Key: "eu-", Label: "Europe (eu-*)", Detail: "Frankfurt & Ireland"},
+							}, a.regionFilter, input.SelectOptions{
+								OnChange: func(key string) {
+									a.tablePage.Set(0)
+								},
+							})
+						})
+					})
+					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
 						input.Field("API Secret", "", "", func() {
 							input.Password(a.secretText, input.PasswordOptions{
 								Placeholder: "Enter API secret...",
 							})
+						})
+					})
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.End)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+						input.Slider(a.timeoutSlider, 20, 300, 10, input.SliderOptions{
+							Label:       "Latency SLA Budget (input.Slider)",
+							FormatValue: func(v float64) string { return fmt.Sprintf("%.0f ms", v) },
+						})
+					})
+					ui.Box().Style(s.Width(150), s.Shrink(0)).Children(func() {
+						input.Field("Replicas (Stepper)", "", "", func() {
+							input.NumberStepper(a.replicaStepper, 1, 32, 1, nil)
 						})
 					})
 				})
@@ -161,25 +194,59 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 
 		// Row 3: Generic Declarative DataTable (github.com/scriptk1d/nothing/table)
 		selRowKey := ui.NewSignal("edge-gateway-sg")
+		colWidths := table.NewColumnWidths()
 		card.Card(func() {
-			card.Header(icons.Sort, "Generic Reactive DataTable (nothing/table)", "Click any column header to sort or click any row to select via table.Render[T]", func() {
-				badge.Pill("ATOMIC TABLE", badge.ToneAccent)
+			card.Header(icons.Sort, "Generic Reactive DataTable (nothing/table)", "Multi-row checkboxes, draggable column dividers, client-side pagination & RFC 4180 CSV export", func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					button.SecondarySM("Export CSV", func() {
+						cols := []table.Column[serviceRow]{
+							{ID: "name", Title: "Service"},
+							{ID: "region", Title: "Region"},
+							{ID: "latency", Title: "LatencyMS"},
+							{ID: "status", Title: "Status"},
+						}
+						csvOut := table.ExportCSV(baseRows, cols, func(colID string, r serviceRow) string {
+							switch colID {
+							case "name":
+								return r.Name
+							case "region":
+								return r.Region
+							case "latency":
+								return fmt.Sprintf("%d", r.LatencyMS)
+							default:
+								return r.Status
+							}
+						})
+						lines := strings.Count(strings.TrimSpace(csvOut), "\n") + 1
+						a.toastMgr.Push("Exported CSV", fmt.Sprintf("Generated %d CSV lines (%d bytes)", lines, len(csvOut)), feedback.ToneSuccess)
+					})
+					badge.Pill("RESIZABLE · PAGINATED", badge.ToneAccent)
+				})
 			})
 			ui.Dynamic(func() {
 				q := strings.ToLower(strings.TrimSpace(a.searchQuery.Get()))
+				reg := a.regionFilter.Get()
 				filtered := make([]serviceRow, 0, len(baseRows))
 				for _, r := range baseRows {
+					if reg != "" && reg != "all" && !strings.HasPrefix(r.Region, reg) {
+						continue
+					}
 					if q != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Region+" "+r.Status), q) {
 						continue
 					}
 					filtered = append(filtered, r)
 				}
 				table.Render(table.Config[serviceRow]{
-					Rows:        filtered,
-					SortBy:      a.sortBy,
-					SortDesc:    a.sortDesc,
-					SelectedKey: selRowKey,
-					RowKey:      func(r serviceRow) string { return r.Name },
+					Rows:         filtered,
+					SortBy:       a.sortBy,
+					SortDesc:     a.sortDesc,
+					SelectedKey:  selRowKey,
+					SelectedKeys: a.tableSelected,
+					ColumnWidths: colWidths,
+					Resizable:    true,
+					Page:         a.tablePage,
+					PageSize:     4,
+					RowKey:       func(r serviceRow) string { return r.Name },
 					OnRowClick: func(r serviceRow) {
 						a.statusToast.Set("Selected row: " + r.Name + " (" + r.Region + ")")
 					},

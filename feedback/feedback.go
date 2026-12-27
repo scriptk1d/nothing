@@ -2,18 +2,19 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package feedback provides atomic, zero-sibling-dependency status banners, progress bars,
-// ISO 9241-115 progressive-disclosure info popovers, empty states, and loading skeletons
-// for MyGo applications.
+// stacked floating Toast notifications, ISO 9241-115 progressive-disclosure info popovers,
+// empty states, and loading skeletons for MyGo applications.
 package feedback
 
 import (
 	"fmt"
+	"sync/atomic"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Tone selects semantic accent coloring for alerts and progress indicators.
+// Tone selects semantic accent coloring for alerts, toasts, and progress indicators.
 type Tone string
 
 const (
@@ -29,6 +30,7 @@ var (
 		`<svg viewBox="0 0 16 16"><path d="M8 1.4a6.6 6.6 0 1 0 0 13.2A6.6 6.6 0 0 0 8 1.4zM8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0zm-.75 6.8h1.5v5h-1.5v-5zm0-2.5h1.5v1.5h-1.5V4.3z"/></svg>`))
 	svgClose = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M4.28 3.22a.75.75 0 0 0-1.06 1.06L6.94 8l-3.72 3.72a.75.75 0 1 0 1.06 1.06L8 9.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L9.06 8l3.72-3.72a.75.75 0 0 0-1.06-1.06L8 6.94z"/></svg>`))
+	toastSeq atomic.Uint64
 )
 
 func toneColor(tone Tone) s.Color {
@@ -88,6 +90,160 @@ func Alert(title, message string, tone Tone, onDismiss func()) ui.Element {
 		if onDismiss != nil {
 			closeIconButton("Dismiss", onDismiss)
 		}
+	})
+}
+
+// Toast represents one floating notification card managed by ToastManager.
+type Toast struct {
+	ID          string
+	Title       string
+	Message     string
+	Tone        Tone
+	ActionLabel string
+	OnAction    func()
+}
+
+// ToastManager maintains a reactive bounded stack of floating toast notifications.
+type ToastManager struct {
+	Items      *ui.Signal[[]Toast]
+	MaxVisible int
+}
+
+// NewToastManager creates a reactive toast notification manager capped at maxVisible items (default 4).
+func NewToastManager(maxVisible int) *ToastManager {
+	if maxVisible <= 0 {
+		maxVisible = 4
+	}
+	return &ToastManager{
+		Items:      ui.NewSignalFunc([]Toast{}, nil),
+		MaxVisible: maxVisible,
+	}
+}
+
+// Push appends a new toast notification to the stack, evicting the oldest if over MaxVisible.
+func (m *ToastManager) Push(title, message string, tone Tone) string {
+	return m.PushWithAction(title, message, tone, "", nil)
+}
+
+// PushWithAction appends an interactive toast notification with an inline action button.
+func (m *ToastManager) PushWithAction(title, message string, tone Tone, actionLabel string, onAction func()) string {
+	if m == nil {
+		return ""
+	}
+	id := fmt.Sprintf("toast-%d", toastSeq.Add(1))
+	t := Toast{
+		ID:          id,
+		Title:       title,
+		Message:     message,
+		Tone:        tone,
+		ActionLabel: actionLabel,
+		OnAction:    onAction,
+	}
+	cur := m.Items.Peek()
+	next := make([]Toast, 0, len(cur)+1)
+	next = append(next, cur...)
+	next = append(next, t)
+	if len(next) > m.MaxVisible {
+		next = next[len(next)-m.MaxVisible:]
+	}
+	m.Items.Set(next)
+	return id
+}
+
+// Dismiss removes the toast with id from the stack.
+func (m *ToastManager) Dismiss(id string) {
+	if m == nil || id == "" {
+		return
+	}
+	cur := m.Items.Peek()
+	next := make([]Toast, 0, len(cur))
+	for _, t := range cur {
+		if t.ID != id {
+			next = append(next, t)
+		}
+	}
+	m.Items.Set(next)
+}
+
+// Clear dismisses all active toast notifications.
+func (m *ToastManager) Clear() {
+	if m != nil {
+		m.Items.Set([]Toast{})
+	}
+}
+
+// RenderToastViewport mounts a non-blocking bottom-right toast stack inside a Relative container.
+func RenderToastViewport(mgr *ToastManager) {
+	if mgr == nil {
+		return
+	}
+	ui.Dynamic(func() {
+		items := mgr.Items.Get()
+		if len(items) == 0 {
+			return
+		}
+		ui.Column().
+			PassThrough(true).
+			Style(
+				s.Position(s.Absolute),
+				s.Right(16),
+				s.Bottom(34),
+				s.Width(320),
+				s.Gap(8),
+				s.Align(s.End),
+			).
+			Children(func() {
+				for _, item := range items {
+					t := item
+					accent := toneColor(t.Tone)
+					ui.Row().
+						PassThrough(false).
+						Style(
+							s.Width(s.Fill),
+							s.Padding(10, 12),
+							s.Gap(10),
+							s.Radius(7),
+							s.Align(s.Center),
+							s.Justify(s.SpaceBetween),
+							s.Background(s.Palette.Surface),
+							s.BorderWidth(1, 1, 1, 3),
+							s.BorderColor(accent),
+							s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.38)}),
+						).
+						Children(func() {
+							ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+								if t.Title != "" {
+									ui.Text(t.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(accent), s.SingleLine(true))
+								}
+								if t.Message != "" {
+									ui.Text(t.Message).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
+								}
+							})
+							if t.ActionLabel != "" && t.OnAction != nil {
+								ui.ButtonBase().
+									Label(t.ActionLabel).
+									OnClick(func() {
+										t.OnAction()
+										mgr.Dismiss(t.ID)
+									}).
+									Style(
+										s.Height(22), s.Padding(0, 8), s.Radius(4),
+										s.Align(s.Center), s.Justify(s.Center),
+										s.Background(accent.Alpha(0.16)),
+										s.TextColor(accent),
+										s.Hover(s.Background(accent.Alpha(0.28))),
+										s.Cursor(s.CursorPointer), s.Shrink(0),
+									).
+									Children(func() {
+										ui.Text(t.ActionLabel).Style(s.FontSize(10.5), s.FontWeight(s.Semibold))
+									})
+							}
+							closeIconButton("Dismiss notification", func() {
+								mgr.Dismiss(t.ID)
+							})
+						})
+				}
+			})
 	})
 }
 

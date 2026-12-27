@@ -9,22 +9,23 @@
 //   - github.com/scriptk1d/nothing/button   (3-tier 28px/24px/21px buttons, chips & ghost icons)
 //   - github.com/scriptk1d/nothing/badge    (Status badges, tinted pills & initials avatars)
 //   - github.com/scriptk1d/nothing/card     (Surface cards, section headers, KPI metrics & dividers)
-//   - github.com/scriptk1d/nothing/input    (ISO 9241-115 search, password, switch, checkbox & segmented)
-//   - github.com/scriptk1d/nothing/feedback (Alerts, progress bars, info popovers, empty states & skeletons)
+//   - github.com/scriptk1d/nothing/input    (Search, text, password, select, slider, stepper, switch, checkbox & segmented)
+//   - github.com/scriptk1d/nothing/feedback (Alerts, stacked toasts, progress bars, info popovers, empty states & skeletons)
 //   - github.com/scriptk1d/nothing/dialog   (Modal backdrop/panel chrome & declarative modal dialog)
-//   - github.com/scriptk1d/nothing/table    (Sortable headers & generic reactive DataTable[T])
+//   - github.com/scriptk1d/nothing/table    (Sortable/resizable headers, multi-select, pagination, CSV export & DataTable[T])
 //   - github.com/scriptk1d/nothing/zoom     (Stepped interface zoom controller & page options)
 //   - github.com/scriptk1d/nothing/icons    (79 pure-path 16x16 vector SVG icons)
 //   - github.com/scriptk1d/nothing/theme    (OKLab UI theme derivation, 617 schemes & 16-color editor)
 //   - github.com/scriptk1d/nothing/palette  (Command Palette controller & structural ThemeSource adapter)
 //   - github.com/scriptk1d/nothing/keymap   (Shortcut parser, conflict detector & searchable recording studio)
-//   - github.com/scriptk1d/nothing/layout   (Recursive 4-directional split-pane tree with Equalize & Zoom)
+//   - github.com/scriptk1d/nothing/layout   (4-directional split-pane tree with Swap, FocusNext & JSON persistence)
 //   - github.com/scriptk1d/nothing/tree     (GPU dashed parent-child rails & drill-down breadcrumbs)
-//   - github.com/scriptk1d/nothing/window   (Frameless GPU titlebar, z-ordered floating sub-windows & tab strip)
+//   - github.com/scriptk1d/nothing/window   (Frameless titlebar, 8-edge resize, Aero Snap, OS detach & tear-off tab strip)
 //   - github.com/scriptk1d/nothing/topology (ReactFlow-aligned interactive diagram editor & Node/Edge Inspector)
 package nothing
 
 import (
+	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/palette"
@@ -73,6 +74,11 @@ func NewWindowManager() *window.Manager {
 // NewPaletteController initializes a Command Palette controller.
 func NewPaletteController() *palette.Controller {
 	return palette.NewController()
+}
+
+// NewToastManager creates a reactive stacked toast notification manager.
+func NewToastManager(maxVisible int) *feedback.ToastManager {
+	return feedback.NewToastManager(maxVisible)
 }
 
 // BindThemeAndZoom wires a theme.Manager and zoom.Controller to the active MyGo ui.Context

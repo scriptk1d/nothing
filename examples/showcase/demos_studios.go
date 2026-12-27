@@ -12,6 +12,7 @@ import (
 	"github.com/scriptk1d/nothing/badge"
 	"github.com/scriptk1d/nothing/button"
 	"github.com/scriptk1d/nothing/card"
+	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
@@ -77,8 +78,34 @@ func (a *showcaseState) renderSplitLayoutDemo() {
 					paneCounter++
 					a.splitTree.Split(a.splitTree.ActivePaneID.Peek(), fmt.Sprintf("workspace-%d", paneCounter), layout.SplitDown)
 				})
-				button.SecondarySM("Equalize 50/50", func() {
+				button.SecondarySM("Equalize", func() {
 					a.splitTree.Equalize()
+				})
+				button.SecondarySM("Focus Next", func() {
+					next := a.splitTree.FocusNext()
+					a.statusToast.Set("Focused pane: " + next)
+				})
+				button.SecondarySM("Swap First/Last", func() {
+					leaves := a.splitTree.LeafIDs()
+					if len(leaves) >= 2 && a.splitTree.Swap(leaves[0], leaves[len(leaves)-1]) {
+						a.toastMgr.Push("Swapped Panes", leaves[0]+" <-> "+leaves[len(leaves)-1], feedback.ToneAccent)
+					}
+				})
+				button.SecondarySM("Save JSON", func() {
+					if raw, err := a.splitTree.ExportJSON(); err == nil {
+						a.savedSplitJSON.Set(string(raw))
+						a.toastMgr.Push("Layout Saved", fmt.Sprintf("Serialized %d panes to JSON", a.splitTree.Count()), feedback.ToneSuccess)
+					}
+				})
+				button.SecondarySM("Restore JSON", func() {
+					raw := a.savedSplitJSON.Peek()
+					if raw == "" {
+						a.toastMgr.Push("No Snapshot", "Click Save JSON first to capture a workspace layout.", feedback.ToneWarning)
+						return
+					}
+					if err := a.splitTree.ImportJSON([]byte(raw)); err == nil {
+						a.toastMgr.Push("Layout Restored", "Rehydrated split tree from JSON snapshot.", feedback.ToneSuccess)
+					}
 				})
 				button.PrimarySM("Toggle Zoom", func() {
 					a.splitTree.ToggleZoom(a.splitTree.ActivePaneID.Peek())

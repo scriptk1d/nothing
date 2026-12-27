@@ -46,3 +46,49 @@ func TestSplitTreeOperations(t *testing.T) {
 		t.Fatalf("unexpected leaves after Remove: %v", got)
 	}
 }
+
+func TestSplitTreeSwapFocusCycleAndJSONRoundTrip(t *testing.T) {
+	st := NewSplitTree("alpha")
+	st.Split("alpha", "beta", SplitRight)
+	st.Split("beta", "gamma", SplitDown)
+
+	// Leaves in visual order: alpha, beta, gamma
+	if !st.Swap("alpha", "gamma") {
+		t.Fatal("Swap(alpha, gamma) failed")
+	}
+	if got := st.LeafIDs(); !reflect.DeepEqual(got, []string{"gamma", "beta", "alpha"}) {
+		t.Fatalf("unexpected leaves after Swap: %v", got)
+	}
+
+	st.ActivePaneID.Set("gamma")
+	if next := st.FocusNext(); next != "beta" {
+		t.Fatalf("expected FocusNext=beta, got %q", next)
+	}
+	if prev := st.FocusPrev(); prev != "gamma" {
+		t.Fatalf("expected FocusPrev=gamma, got %q", prev)
+	}
+	if wrap := st.FocusPrev(); wrap != "alpha" {
+		t.Fatalf("expected FocusPrev wrap=alpha, got %q", wrap)
+	}
+
+	// Adjust root branch ratio before JSON serialization
+	st.Root.Peek().Pct.Set(35)
+	raw, err := st.ExportJSON()
+	if err != nil {
+		t.Fatalf("ExportJSON failed: %v", err)
+	}
+
+	restored := NewSplitTree("temp")
+	if err := restored.ImportJSON(raw); err != nil {
+		t.Fatalf("ImportJSON failed: %v", err)
+	}
+	if got := restored.LeafIDs(); !reflect.DeepEqual(got, []string{"gamma", "beta", "alpha"}) {
+		t.Fatalf("unexpected restored leaves: %v", got)
+	}
+	if restored.ActivePaneID.Peek() != "alpha" {
+		t.Fatalf("expected restored active=alpha, got %q", restored.ActivePaneID.Peek())
+	}
+	if restored.Root.Peek().Pct.Peek() != 35 {
+		t.Fatalf("expected restored root Pct=35, got %.1f", restored.Root.Peek().Pct.Peek())
+	}
+}

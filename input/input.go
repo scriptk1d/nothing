@@ -2,11 +2,14 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package input provides atomic, zero-sibling-dependency ISO 9241-115 form controls
-// for MyGo: Escape-to-clear Search inputs, revealable Password inputs, Toggle switches,
+// for MyGo: Escape-to-clear Search inputs, standard Text inputs, revealable Password
+// inputs, Select dropdown popovers, range Sliders, NumberSteppers, Toggle switches,
 // Checkboxes, Segmented controls, and Labeled fields.
 package input
 
 import (
+	"fmt"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -18,6 +21,12 @@ var (
 		`<svg viewBox="0 0 16 16"><path d="M4.28 3.22a.75.75 0 0 0-1.06 1.06L6.94 8l-3.72 3.72a.75.75 0 1 0 1.06 1.06L8 9.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L9.06 8l3.72-3.72a.75.75 0 0 0-1.06-1.06L8 6.94z"/></svg>`))
 	svgCheck = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg>`))
+	svgChevronDown = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>`))
+	svgMinus = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M3.25 7.25h9.5v1.5h-9.5z"/></svg>`))
+	svgPlus = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M7.25 2.5h1.5v4.75h4.75v1.5H8.75v4.75h-1.5V8.75H2.5v-1.5h4.75z"/></svg>`))
 	svgEye = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M8 3C4.36 3 1.58 5.46.6 8c.98 2.54 3.76 5 7.4 5s6.42-2.46 7.4-5c-.98-2.54-3.76-5-7.4-5zm0 8.2A3.2 3.2 0 1 1 8 4.8a3.2 3.2 0 0 1 0 6.4zm0-5A1.8 1.8 0 1 0 8 9.8 1.8 1.8 0 0 0 8 6.2z"/></svg>`))
 	svgEyeOff = ui.MustParseSVG([]byte(
@@ -126,6 +135,109 @@ func Search(querySig *ui.Signal[string], opts SearchOptions) ui.Element {
 	})
 }
 
+// TextOptions customizes a single-line Text input field.
+type TextOptions struct {
+	Placeholder string
+	LeadingIcon *ui.SVG
+	Font        string
+	FontSize    float32
+	Height      float32
+	Invalid     bool
+	Clearable   bool
+	OnChange    func()
+	OnSubmit    func()
+	OuterStyle  []s.Attr
+}
+
+// Text renders a clean single-line text input box with focus-within border accent,
+// optional leading icon, validation error ring, and optional 1-click clear button.
+func Text(sig *ui.Signal[string], opts TextOptions) ui.Element {
+	h := opts.Height
+	if h <= 0 {
+		h = 28
+	}
+	fs := opts.FontSize
+	if fs <= 0 {
+		fs = 11.5
+	}
+	borderCol := s.Palette.Border
+	focusCol := s.Palette.Accent
+	if opts.Invalid {
+		borderCol = s.Palette.Danger
+		focusCol = s.Palette.Danger
+	}
+	attrs := []s.Attr{
+		s.Width(s.Fill),
+		s.Height(h),
+		s.Padding(0, 6, 0, 8),
+		s.Gap(6),
+		s.Align(s.Center),
+		s.Radius(5),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(borderCol),
+		s.FocusWithin(s.BorderColor(focusCol)),
+		s.MinWidth(0),
+	}
+	attrs = append(attrs, opts.OuterStyle...)
+
+	return ui.Row().Style(attrs...).Children(func() {
+		if opts.LeadingIcon != nil {
+			ui.Icon(opts.LeadingIcon).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
+		}
+		inp := ui.TextInput(sig)
+		if opts.Placeholder != "" {
+			inp.Placeholder(opts.Placeholder)
+		}
+		if opts.OnChange != nil {
+			inp.OnChange(opts.OnChange)
+		}
+		if opts.OnSubmit != nil {
+			inp.OnSubmit(opts.OnSubmit)
+		}
+		inAttrs := []s.Attr{
+			s.Grow(1),
+			s.Basis(0),
+			s.MinWidth(0),
+			s.FontSize(fs),
+			s.BorderWidth(0),
+			s.Background(s.Transparent),
+			s.Padding(0),
+		}
+		if opts.Font != "" {
+			inAttrs = append(inAttrs, s.Font(opts.Font))
+		}
+		inp.Style(inAttrs...)
+		inp.FocusRing(false)
+
+		if opts.Clearable {
+			ui.Show(func() bool { return sig != nil && sig.Get() != "" }, func() {
+				ui.ButtonBase().
+					Label("Clear").
+					Tooltip("Clear").
+					OnClick(func() {
+						if sig != nil {
+							sig.Set("")
+						}
+						if opts.OnChange != nil {
+							opts.OnChange()
+						}
+					}).
+					Style(
+						s.Width(18), s.Height(18), s.Radius(4),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.TextColor(s.Palette.TextMuted),
+						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+						s.Cursor(s.CursorPointer), s.Shrink(0),
+					).
+					Children(func() {
+						ui.Icon(svgClose).Style(s.Width(10), s.Height(10))
+					})
+			})
+		}
+	})
+}
+
 // PasswordOptions customizes a password/secret input field with an inline Show/Hide eye toggle.
 type PasswordOptions struct {
 	Placeholder   string
@@ -230,6 +342,282 @@ func Password(sig *ui.Signal[string], opts PasswordOptions) ui.Element {
 					ui.Icon(ic).Style(s.Width(13), s.Height(13))
 				})
 		})
+	})
+}
+
+// SelectOption defines one choice in a Select popover dropdown.
+type SelectOption struct {
+	Key    string
+	Label  string
+	Detail string
+	Icon   *ui.SVG
+}
+
+// SelectOptions customizes a Select dropdown control.
+type SelectOptions struct {
+	Placeholder string
+	Width       float32
+	Height      float32
+	OnChange    func(key string)
+}
+
+// Select renders a themed popover dropdown choosing one SelectOption by Key.
+func Select(options []SelectOption, selected *ui.Signal[string], opts SelectOptions) ui.Element {
+	openSig := ui.NewSignal(false)
+	h := opts.Height
+	if h <= 0 {
+		h = 28
+	}
+	placeholder := opts.Placeholder
+	if placeholder == "" {
+		placeholder = "Select..."
+	}
+
+	wAttr := s.Width(s.Fill)
+	if opts.Width > 0 {
+		wAttr = s.Width(opts.Width)
+	}
+
+	findLabel := func(key string) (string, *ui.SVG, bool) {
+		for _, opt := range options {
+			if opt.Key == key {
+				return opt.Label, opt.Icon, true
+			}
+		}
+		return placeholder, nil, false
+	}
+
+	anchor := ui.ButtonBase().
+		Label(placeholder).
+		OnClick(func() {
+			openSig.Update(func(v bool) bool { return !v })
+		}).
+		Style(
+			wAttr,
+			s.Height(h),
+			s.Padding(0, 8),
+			s.Gap(6),
+			s.Radius(5),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+			s.Hover(s.BorderColor(s.Palette.BorderStrong), s.Background(s.Palette.SurfaceHover)),
+			s.Cursor(s.CursorPointer),
+			s.MinWidth(0),
+		).
+		Children(func() {
+			ui.Dynamic(func() {
+				cur := ""
+				if selected != nil {
+					cur = selected.Get()
+				}
+				lbl, ic, ok := findLabel(cur)
+				fg := s.Palette.Text
+				if !ok {
+					fg = s.Palette.TextMuted
+				}
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0), s.Grow(1)).Children(func() {
+					if ic != nil {
+						ui.Icon(ic).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Accent), s.Shrink(0))
+					}
+					ui.Text(lbl).Style(s.FontSize(11.5), s.TextColor(fg), s.SingleLine(true))
+				})
+				ui.Icon(svgChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
+			})
+		})
+
+	ui.Popover(anchor, openSig, func(panel ui.Element) {
+		menuW := opts.Width
+		if menuW < 180 {
+			menuW = 210
+		}
+		panel.Style(
+			s.MinWidth(menuW),
+			s.MaxHeight(260),
+			s.Padding(4),
+			s.Radius(6),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.BorderStrong),
+			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.38)}),
+			s.Overflow(s.Scroll),
+		)
+		cur := ""
+		if selected != nil {
+			cur = selected.Peek()
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			for _, item := range options {
+				opt := item
+				isSel := opt.Key == cur
+				bg := s.Color{}
+				fg := s.Palette.Text
+				if isSel {
+					bg = s.Palette.Accent.Alpha(0.14)
+					fg = s.Palette.Accent
+				}
+				ui.ButtonBase().
+					Label(opt.Label).
+					OnClick(func() {
+						openSig.Set(false)
+						if selected != nil {
+							selected.Set(opt.Key)
+						}
+						if opts.OnChange != nil {
+							opts.OnChange(opt.Key)
+						}
+					}).
+					Style(
+						s.Width(s.Fill),
+						s.Padding(6, 8),
+						s.Gap(8),
+						s.Radius(4),
+						s.Align(s.Center),
+						s.Justify(s.SpaceBetween),
+						s.Background(bg),
+						s.Hover(s.Background(s.Palette.SurfaceHover)),
+						s.Cursor(s.CursorPointer),
+					).
+					Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0), s.Grow(1)).Children(func() {
+							if opt.Icon != nil {
+								ui.Icon(opt.Icon).Style(s.Width(12), s.Height(12), s.TextColor(fg), s.Shrink(0))
+							}
+							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
+								ui.Text(opt.Label).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(fg), s.SingleLine(true))
+								if opt.Detail != "" {
+									ui.Text(opt.Detail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+								}
+							})
+						})
+						if isSel {
+							ui.Icon(svgCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Accent), s.Shrink(0))
+						}
+					})
+			}
+		})
+	})
+	return anchor
+}
+
+// SliderOptions customizes a Slider control.
+type SliderOptions struct {
+	Label       string
+	FormatValue func(v float64) string
+	OnChange    func(v float64)
+}
+
+// Slider renders a continuous or stepped range slider with an optional header label and live monospace readout.
+func Slider(val *ui.Signal[float64], minVal, maxVal, step float64, opts SliderOptions) ui.Element {
+	if val == nil {
+		val = ui.NewSignal(minVal)
+	}
+	fmtFn := opts.FormatValue
+	if fmtFn == nil {
+		if step >= 1 {
+			fmtFn = func(v float64) string { return fmt.Sprintf("%.0f", v) }
+		} else {
+			fmtFn = func(v float64) string { return fmt.Sprintf("%.2f", v) }
+		}
+	}
+	if opts.OnChange != nil {
+		last := val.Peek()
+		ui.Effect(func() {
+			cur := val.Get()
+			if cur != last {
+				last = cur
+				opts.OnChange(cur)
+			}
+		})
+	}
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		if opts.Label != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(opts.Label).Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string { return fmtFn(val.Get()) }).Style(
+					s.Font("monospace"), s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent),
+				)
+			})
+		}
+		var sl ui.Element
+		if step > 0 {
+			sl = ui.StepSlider(val, minVal, maxVal, step)
+		} else {
+			sl = ui.Slider(val, minVal, maxVal)
+		}
+		if opts.Label != "" {
+			sl.Label(opts.Label)
+		}
+		sl.Style(s.Width(s.Fill))
+	})
+}
+
+// ClampStepInt clamps v + delta into [minVal, maxVal].
+func ClampStepInt(v, delta, minVal, maxVal int) int {
+	next := v + delta
+	if next < minVal {
+		return minVal
+	}
+	if next > maxVal {
+		return maxVal
+	}
+	return next
+}
+
+// NumberStepper renders a compact [-] value [+] integer stepper clamped to [minVal, maxVal].
+func NumberStepper(val *ui.Signal[int], minVal, maxVal, step int, onChange func(int)) ui.Element {
+	if val == nil {
+		val = ui.NewSignal(minVal)
+	}
+	if step <= 0 {
+		step = 1
+	}
+	stepBtn := func(tip string, ic *ui.SVG, delta int) {
+		ui.ButtonBase().
+			Label(tip).
+			Tooltip(tip).
+			OnClick(func() {
+				next := ClampStepInt(val.Peek(), delta, minVal, maxVal)
+				if next != val.Peek() {
+					val.Set(next)
+					if onChange != nil {
+						onChange(next)
+					}
+				}
+			}).
+			Style(
+				s.Width(24), s.Height(24), s.Radius(4),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.TextColor(s.Palette.TextMuted),
+				s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+				s.Cursor(s.CursorPointer), s.Shrink(0),
+			).
+			Children(func() {
+				ui.Icon(ic).Style(s.Width(10), s.Height(10))
+			})
+	}
+
+	return ui.Row().Style(
+		s.Height(28),
+		s.Padding(0, 2),
+		s.Gap(2),
+		s.Radius(5),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Shrink(0),
+	).Children(func() {
+		stepBtn("Decrease", svgMinus, -step)
+		ui.Row().Style(s.MinWidth(42), s.Grow(1), s.Padding(0, 6), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { return fmt.Sprintf("%d", val.Get()) }).Style(
+				s.Font("monospace"), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text),
+			)
+		})
+		stepBtn("Increase", svgPlus, step)
 	})
 }
 
