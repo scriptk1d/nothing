@@ -127,9 +127,18 @@ func newShowcaseState() *showcaseState {
 	topoTree := topology.BuildLayout(graph, st.topoState.FilterOptions())
 	st.topoState.FitToLayout(topoTree, false)
 
+	st.winMgr.WrapDetachedView = func(inner func()) {
+		theme.Bind(st.themeMgr)
+		zoom.Bind(st.zoomCtrl)
+		inner()
+	}
+	st.winMgr.OnDockBack = func(sw *window.SubWindow) {
+		st.statusToast.Set("Docked " + sw.Title.Peek() + " back into main window")
+	}
+
 	st.winMgr.Open(window.SubWindowSpec{
 		ID: "metrics", Title: "Cluster Metrics", Badge: "LIVE", Icon: icons.Cpu,
-		X: 28, Y: 22, Width: 350, Height: 210,
+		X: 28, Y: 22, Width: 350, Height: 215,
 	})
 	st.winMgr.Open(window.SubWindowSpec{
 		ID: "inspector", Title: "Route Inspector", Badge: "FLOAT", Icon: icons.Globe,

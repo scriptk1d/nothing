@@ -81,7 +81,7 @@ All **16 atomic packages** below depend **only** on `github.com/egoist/mygo` and
 | `github.com/scriptk1d/nothing/keymap` | Studio | `Parse`, `Canonical`, `DetectConflicts`, `Registry`, `RenderStudio` (live search + recorder) |
 | `github.com/scriptk1d/nothing/layout` | Workspace | `SplitTree`, `SplitLeft`/`Right`/`Up`/`Down`, `Equalize`, `ToggleZoom`, `Render` |
 | `github.com/scriptk1d/nothing/tree` | Navigation | `ComputeRails`, `PaintDashedRails`, `DoubleClickTracker`, `RenderBreadcrumbBar` |
-| `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `RenderWindowControls`, `Manager` (`Open`/`Cascade`/`CloseAll`), `RenderLayer`, `RenderTabStrip` |
+| `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `RenderWindowControls`, `Manager` (8-edge resize, Aero `Snap`, OS `Detach`/`DockBack`, `Cascade`), `RenderLayer`, `RenderTabStrip` |
 | `github.com/scriptk1d/nothing/topology` | Visualization | ReactFlow-aligned diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, `EdgeBezier`/`EdgeSmoothStep`/`EdgeStep`/`EdgeStraight`, 4-side `PortSide`, marquee multi-select, snap guides, MiniMap, JSON modal, `State`, `Render` |
 
 ### Optional Convenience Barrels

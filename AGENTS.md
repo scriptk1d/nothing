@@ -39,7 +39,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 | `keymap/` | Chord parser, conflict detector, reactive `Registry` & searchable live-recording `RenderStudio` | **0** |
 | `layout/` | 4-directional recursive `SplitTree` with `Equalize`, `ToggleZoom` & edge snap-collapse | **0** |
 | `tree/` | GPU dashed parent-child rails, double-click tracker & customizable `RenderBreadcrumbBar` | **0** |
-| `window/` | Frameless GPU title/menu bar, z-ordered floating sub-windows (`Cascade`/`CloseAll`) & pinnable tab strip | **0** |
+| `window/` | Frameless GPU title/menu bar, 8-edge resizable floating sub-windows with Aero `Snap` & native OS `Detach`/`DockBack`, pinnable tab strip | **0** |
 | `topology/` | Self-contained ReactFlow-aligned diagram editor: LR/TB auto-layout, marquee multi-select, alignment tools, 4-side port routing, Bezier/SmoothStep/Step/Straight edges, magnetic snap guides, MiniMap, JSON modal & Node/Multi/Edge Inspector | **0** |
 
 ### Convenience Barrels & Showcase

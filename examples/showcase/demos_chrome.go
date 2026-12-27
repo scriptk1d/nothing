@@ -100,7 +100,7 @@ func (a *showcaseState) renderOverviewDemo() {
 
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						catalogRow(icons.Globe, "Topology", "nothing/topology", "4-level collapsible tree, Bezier edges, protocol pills, floating HUDs & Inspector", "topology", "Canvas", badge.ToneSuccess)
-						catalogRow(icons.Display, "Windows & Tabs", "nothing/window", "Frameless GPU titlebar, z-ordered draggable/resizable floating sub-windows & pinned tabs", "windows", "Chrome", badge.ToneAccent)
+						catalogRow(icons.Display, "Windows & Tabs", "nothing/window", "Frameless GPU titlebar, 8-edge resize, Aero Snap tiling & OS window detach", "windows", "Chrome", badge.ToneAccent)
 						catalogRow(icons.Edit, "Controls & Table", "button · badge · input · table", "Decoupled atomic packages: button, badge, card, input, feedback, dialog, table, zoom", "controls", "UI Kit", badge.ToneNeutral)
 						catalogRow(icons.SplitH, "Split Panes", "nothing/layout", "4-directional recursive split-pane tree with zoom & edge snap-collapse", "split", "Layout", badge.ToneWarning)
 						catalogRow(icons.Star, "Theme Studio", "nothing/theme", "OKLab palette derivation across 617 themes plus 16-color ANSI editor", "theme", "OKLab", badge.ToneAccent)
@@ -230,7 +230,15 @@ func (a *showcaseState) renderWindowsDemo() {
 			})
 			ui.Dynamic(func() {
 				cnt := len(a.winMgr.Windows.Get())
-				badge.Status(fmt.Sprintf("%d Floating Windows", cnt), badge.ToneAccent)
+				det := len(a.winMgr.Detached.Get())
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					if det > 0 {
+						button.SecondarySM(fmt.Sprintf("Dock All (%d)", det), func() {
+							a.winMgr.DockAll()
+						})
+					}
+					badge.Status(fmt.Sprintf("%d Floating · %d OS Detached", cnt, det), badge.ToneAccent)
+				})
 			})
 		})
 
@@ -352,7 +360,8 @@ func (a *showcaseState) renderWindowsDemo() {
 				})
 
 				// Z-Ordered Floating Sub-Windows Layer
-				window.RenderLayer(a.winMgr, func(sw *window.SubWindow) {
+				var renderSubWindowBody func(sw *window.SubWindow)
+				renderSubWindowBody = func(sw *window.SubWindow) {
 					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 						switch sw.ID {
 						case "metrics":
@@ -369,7 +378,7 @@ func (a *showcaseState) renderWindowsDemo() {
 								ui.Text("RX 118 MB/s · TX 94 MB/s").Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Hex("#22d3ee")))
 							})
 							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
-							ui.Text("Drag titlebar to move, double-click to maximize, click ^ to shade, or drag bottom-right grip to resize.").
+							ui.Text("Drag any edge or corner to resize, drag titlebar to edges/corners for Aero Snap, or click Pop Out to detach into a native OS window.").
 								Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.LineHeight(1.4))
 						case "inspector":
 							ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
@@ -385,8 +394,9 @@ func (a *showcaseState) renderWindowsDemo() {
 								)
 							})
 							ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-								button.SecondarySM("Shade", func() { a.winMgr.ToggleShade(sw.ID) })
-								button.PrimarySM("Open Topology", func() { a.activeSection.Set("topology") })
+								button.SecondarySM("Snap Left", func() { a.winMgr.Snap(sw.ID, window.SnapLeft) })
+								button.SecondarySM("Pop Out", func() { a.winMgr.Detach(sw.ID, renderSubWindowBody) })
+								button.PrimarySM("Topology", func() { a.activeSection.Set("topology") })
 							})
 						default:
 							ui.Box().Style(
@@ -401,7 +411,8 @@ func (a *showcaseState) renderWindowsDemo() {
 							})
 						}
 					})
-				})
+				}
+				window.RenderLayer(a.winMgr, renderSubWindowBody)
 			})
 		})
 	})
