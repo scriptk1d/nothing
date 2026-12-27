@@ -79,8 +79,9 @@ func DefaultConfig() Config {
 }
 
 // Render mounts the Topology studio: toolbar, 5-layer infinite canvas with
-// interactive source/target connection handles, floating HUDs, MiniMap, and
-// collapsible right-side Node & Edge Inspector.
+// marquee box selection, group dragging, interactive source/target connection
+// handles, floating HUDs, MiniMap, keyboard shortcuts, and collapsible
+// right-side Node, Multi-Selection & Edge Inspector.
 func Render(st *State, cfg Config) {
 	if st == nil {
 		return
@@ -95,7 +96,17 @@ func Render(st *State, cfg Config) {
 		cfg.EmptyTitle = "Empty Topology Canvas"
 	}
 
-	ui.Column().Style(
+	var currentTree LayoutGraph
+
+	ui.Column().OnKey(func(ev ui.KeyEvent) bool {
+		if st.HandleKey(ev, currentTree, cfg.Editable) {
+			if cfg.OnGraphChange != nil {
+				cfg.OnGraphChange(st.Graph.Peek())
+			}
+			return true
+		}
+		return false
+	}).Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
 		s.Background(s.Palette.Background),
 		s.Overflow(s.Clip),
@@ -129,6 +140,7 @@ func Render(st *State, cfg Config) {
 				Collapsed:   collapsed,
 				FocusNodeID: focusID,
 			})
+			currentTree = tree
 
 			nodeByID := make(map[string]*LayoutNode, len(tree.Nodes))
 			for _, n := range tree.Nodes {
@@ -153,7 +165,21 @@ func Render(st *State, cfg Config) {
 				if cfg.ShowInspector {
 					ui.Dynamic(func() {
 						selNodeID := st.SelectedNodeID.Get()
+						selMulti := st.SelectedNodeIDs.Get()
 						selEdgeID := st.SelectedEdgeID.Get()
+
+						if len(selMulti) > 1 {
+							var picked []*LayoutNode
+							for _, n := range tree.Nodes {
+								if n != nil && selMulti[n.ID] {
+									picked = append(picked, n)
+								}
+							}
+							if len(picked) > 1 {
+								renderMultiSelectionInspector(st, cfg, picked)
+								return
+							}
+						}
 						if selNodeID != "" {
 							if node := nodeByID[selNodeID]; node != nil {
 								renderNodeInspector(st, cfg, node)
@@ -232,11 +258,25 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 				})
 
 				ui.Dynamic(func() {
+					selecting := st.SelectMode.Get()
+					components.ChipButton("Select", "Drag on canvas to box-select multiple nodes (or hold Shift)", selecting, func() {
+						next := !st.SelectMode.Peek()
+						st.SelectMode.Set(next)
+						if next {
+							st.ConnectMode.Set(false)
+							st.ConnectDraft.Set(nil)
+						}
+					})
+				})
+
+				ui.Dynamic(func() {
 					connecting := st.ConnectMode.Get()
 					components.ChipButton("Connect", "Click two nodes to link them (or drag any right handle)", connecting, func() {
 						next := !st.ConnectMode.Peek()
 						st.ConnectMode.Set(next)
-						if !next {
+						if next {
+							st.SelectMode.Set(false)
+						} else {
 							st.ConnectDraft.Set(nil)
 						}
 					})
@@ -249,12 +289,12 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 					}
 				})
 
-				components.GhostIconButton(icons.ArrowLeft, "Undo", false, func() {
+				components.GhostIconButton(icons.ArrowLeft, "Undo (Ctrl+Z)", false, func() {
 					if st.Undo() && cfg.OnGraphChange != nil {
 						cfg.OnGraphChange(st.Graph.Peek())
 					}
 				})
-				components.GhostIconButton(icons.ArrowRight, "Redo", false, func() {
+				components.GhostIconButton(icons.ArrowRight, "Redo (Ctrl+Shift+Z)", false, func() {
 					if st.Redo() && cfg.OnGraphChange != nil {
 						cfg.OnGraphChange(st.Graph.Peek())
 					}
@@ -263,7 +303,7 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 				ui.Box().Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
 			}
 
-			ui.Box().Style(s.Width(180), s.Shrink(0)).Children(func() {
+			ui.Box().Style(s.Width(164), s.Shrink(0)).Children(func() {
 				components.SearchInput(st.SearchQuery, components.SearchInputOptions{
 					Placeholder: func() string { return cfg.SearchPlaceholder },
 				})
@@ -280,10 +320,17 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 
 func spawnTemplateAtCenter(st *State, cfg Config, tpl NodeTemplate) {
 	cx, cy := st.ViewportCenterWorld()
-	// Slight cascade jitter so repeated clicks do not stack identically.
 	jitter := float32((st.nextSeq % 5) * 24)
-	x := cx - 102 + jitter
-	y := cy - 32 + jitter
+	w := tpl.Width
+	if w <= 0 {
+		w = 204
+	}
+	h := tpl.Height
+	if h <= 0 {
+		h = 64
+	}
+	x := cx - w*0.5 + jitter
+	y := cy - h*0.5 + jitter
 	id := st.AddNodeAt(tpl, x, y)
 	if id != "" {
 		if cfg.OnNodeAdd != nil {
@@ -325,6 +372,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 	}
 
 	var panning bool
+	var boxSelecting bool
 	var panMoved bool
 	var panStartX, panStartY float32
 	var origPanX, origPanY float32
@@ -334,20 +382,39 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 {
-				panning = true
-				panMoved = false
-				panStartX = ev.Window.X
-				panStartY = ev.Window.Y
-				origPanX = st.PanX.Peek()
-				origPanY = st.PanY.Peek()
-			} else if ev.Button == 2 {
+				lx := ev.Window.X - st.canvasOriginX
+				ly := ev.Window.Y - st.canvasOriginY
+				if st.SelectMode.Peek() || ev.Mods&ui.Shift != 0 {
+					boxSelecting = true
+					panMoved = false
+					st.Marquee.Set(&SelectionBox{X1: lx, Y1: ly, X2: lx, Y2: ly})
+				} else {
+					panning = true
+					panMoved = false
+					panStartX = ev.Window.X
+					panStartY = ev.Window.Y
+					origPanX = st.PanX.Peek()
+					origPanY = st.PanY.Peek()
+				}
+			} else if ev.Button == 1 {
+				// Secondary mouse button (right-click): capture logical coords for "Add Node Here".
 				lastContextWorldX, lastContextWorldY = st.ScreenToWorld(
 					ev.Window.X-st.canvasOriginX,
 					ev.Window.Y-st.canvasOriginY,
 				)
 			}
 		case ui.PointerMove:
-			if panning {
+			if boxSelecting {
+				if mb := st.Marquee.Peek(); mb != nil {
+					cp := *mb
+					cp.X2 = ev.Window.X - st.canvasOriginX
+					cp.Y2 = ev.Window.Y - st.canvasOriginY
+					if math.Abs(float64(cp.X2-cp.X1)) > 4 || math.Abs(float64(cp.Y2-cp.Y1)) > 4 {
+						panMoved = true
+					}
+					st.Marquee.Set(&cp)
+				}
+			} else if panning {
 				dx := ev.Window.X - panStartX
 				dy := ev.Window.Y - panStartY
 				if math.Abs(float64(dx)) > 3 || math.Abs(float64(dy)) > 3 {
@@ -365,10 +432,37 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				st.ConnectDraft.Set(&cp)
 			}
 		case ui.PointerRelease, ui.PointerCancel:
-			if panning && !panMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
-				st.ClearSelection()
+			if boxSelecting {
+				if ev.Kind == ui.PointerRelease && panMoved {
+					if mb := st.Marquee.Peek(); mb != nil {
+						wx1, wy1 := st.ScreenToWorld(minF(mb.X1, mb.X2), minF(mb.Y1, mb.Y2))
+						wx2, wy2 := st.ScreenToWorld(maxF(mb.X1, mb.X2), maxF(mb.Y1, mb.Y2))
+						offs := st.NodeOffsets.Peek()
+						var hits []string
+						for _, n := range tree.Nodes {
+							if n == nil {
+								continue
+							}
+							o := offs[n.ID]
+							nx1, ny1 := n.X+o.DX, n.Y+o.DY
+							nx2, ny2 := nx1+n.W, ny1+n.H
+							if nx1 <= wx2 && nx2 >= wx1 && ny1 <= wy2 && ny2 >= wy1 {
+								hits = append(hits, n.ID)
+							}
+						}
+						st.SelectNodes(hits)
+					}
+				} else if ev.Kind == ui.PointerRelease && !panMoved {
+					st.ClearSelection()
+				}
+				st.Marquee.Set(nil)
+				boxSelecting = false
+			} else if panning {
+				if !panMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
+					st.ClearSelection()
+				}
+				panning = false
 			}
-			panning = false
 		}
 	}).OnScroll(func(ev ui.ScrollEvent) bool {
 		if ev.DY == 0 {
@@ -392,7 +486,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 		s.Position(s.Relative), s.Overflow(s.Clip),
 		s.Background(s.Palette.Background),
 	).Children(func() {
-		// Layer 1: Infinite Background Pattern + Edges + Live Connection Draft Wire
+		// Layer 1: Infinite Background Pattern + Edges + Live Connection Draft + Marquee Box
 		edgeCanvas := ui.Box().Style(
 			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 			s.Cursor(s.CursorGrab),
@@ -425,11 +519,13 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			panY := st.PanY.Peek()
 			offs := st.NodeOffsets.Peek()
 			selectedNodeID := st.SelectedNodeID.Peek()
+			selectedMulti := st.SelectedNodeIDs.Peek()
 			selectedEdgeID := st.SelectedEdgeID.Peek()
+			hasNodeSel := selectedNodeID != "" || len(selectedMulti) > 0
 
 			drawCanvasBackground(p, r, st.Background.Peek(), scale, panX, panY)
 
-			// Draw all edges (Bezier, Step, or Straight)
+			// Draw all edges (Bezier, SmoothStep, Step, or Straight)
 			for idx, e := range tree.Edges {
 				fn, ok1 := nodeByID[e.FromID]
 				tn, ok2 := nodeByID[e.ToID]
@@ -451,8 +547,8 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					} else {
 						col = col.Alpha(0.28)
 					}
-				} else if selectedNodeID != "" {
-					incident := e.FromID == selectedNodeID || e.ToID == selectedNodeID
+				} else if hasNodeSel {
+					incident := e.FromID == selectedNodeID || e.ToID == selectedNodeID || selectedMulti[e.FromID] || selectedMulti[e.ToID]
 					if incident {
 						width = 2.6
 					} else {
@@ -486,7 +582,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				p.FillPath(&arrow, col)
 			}
 
-			// Draw live interactive ConnectionDraft wire (ReactFlow drag-to-connect preview)
+			// Draw live interactive ConnectionDraft wire
 			if draft := st.ConnectDraft.Peek(); draft != nil {
 				x1 := r.X + draft.FromX*scale + panX
 				y1 := r.Y + draft.FromY*scale + panY
@@ -508,6 +604,25 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				p.StrokePath(&wire, 2.4, wireCol)
 				p.Fill(ui.Rect{X: x2 - 4, Y: y2 - 4, W: 8, H: 8}, wireCol, 4)
 			}
+
+			// Draw translucent rubber-band Marquee SelectionBox
+			if mb := st.Marquee.Peek(); mb != nil {
+				mx := r.X + minF(mb.X1, mb.X2)
+				my := r.Y + minF(mb.Y1, mb.Y2)
+				mw := maxF(mb.X1, mb.X2) - minF(mb.X1, mb.X2)
+				mh := maxF(mb.Y1, mb.Y2) - minF(mb.Y1, mb.Y2)
+				if mw > 2 && mh > 2 {
+					p.Fill(ui.Rect{X: mx, Y: my, W: mw, H: mh}, s.Palette.Accent.Alpha(0.12), 4)
+					var box ui.Path
+					box.MoveTo(mx, my)
+					box.LineTo(mx+mw, my)
+					box.LineTo(mx+mw, my+mh)
+					box.LineTo(mx, my+mh)
+					box.Close()
+					box.Dash(0, 5, 3)
+					p.StrokePath(&box, 1.4, s.Palette.Accent)
+				}
+			}
 		})
 
 		ui.Effect(func() {
@@ -516,8 +631,10 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			_ = st.PanY.Get()
 			_ = st.NodeOffsets.Get()
 			_ = st.SelectedNodeID.Get()
+			_ = st.SelectedNodeIDs.Get()
 			_ = st.SelectedEdgeID.Get()
 			_ = st.ConnectDraft.Get()
+			_ = st.Marquee.Get()
 			_ = st.Background.Get()
 			edgeCanvas.Repaint()
 		})
@@ -617,10 +734,15 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			})
 		}
 
-		// Layer 3: Draggable Interactive Node Cards with Source/Target Connection Handles
+		// Layer 3: Group container frames rendered behind regular draggable node cards
 		for _, nodeItem := range tree.Nodes {
-			if nodeItem != nil {
-				renderNodeCard(st, cfg, tree, nodeItem)
+			if nodeItem != nil && nodeItem.Variant == VariantGroup {
+				renderNodeCard(st, cfg, tree, nodeByID, nodeItem)
+			}
+		}
+		for _, nodeItem := range tree.Nodes {
+			if nodeItem != nil && nodeItem.Variant != VariantGroup {
+				renderNodeCard(st, cfg, tree, nodeByID, nodeItem)
 			}
 		}
 
@@ -703,6 +825,43 @@ func buildEdgePath(et EdgeType, x1, y1, x2, y2, scale float32) ui.Path {
 		path.LineTo(midX, y1)
 		path.LineTo(midX, y2)
 		path.LineTo(x2, y2)
+	case EdgeSmoothStep:
+		midX := (x1 + x2) * 0.5
+		if x2 < x1+24*scale {
+			midX = x1 + 24*scale
+		}
+		dy := y2 - y1
+		absDY := float32(math.Abs(float64(dy)))
+		rad := float32(10) * scale
+		if half := absDY * 0.5; half < rad {
+			rad = half
+		}
+		if halfX := float32(math.Abs(float64(midX-x1))) * 0.5; halfX < rad {
+			rad = halfX
+		}
+		if rad < 1.5 {
+			path.LineTo(midX, y1)
+			path.LineTo(midX, y2)
+			path.LineTo(x2, y2)
+		} else {
+			signY := float32(1)
+			if dy < 0 {
+				signY = -1
+			}
+			signX1 := float32(1)
+			if midX < x1 {
+				signX1 = -1
+			}
+			signX2 := float32(1)
+			if x2 < midX {
+				signX2 = -1
+			}
+			path.LineTo(midX-signX1*rad, y1)
+			path.QuadTo(midX, y1, midX, y1+signY*rad)
+			path.LineTo(midX, y2-signY*rad)
+			path.QuadTo(midX, y2, midX+signX2*rad, y2)
+			path.LineTo(x2, y2)
+		}
 	default: // EdgeBezier
 		dx := float32(math.Abs(float64(x2 - x1)))
 		ctrlOffset := dx * 0.48
@@ -733,21 +892,25 @@ func hitTestNodeWorld(nodes []*LayoutNode, offs map[string]Point, wx, wy float32
 	return ""
 }
 
-func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
+func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string]*LayoutNode, n *LayoutNode) {
 	accent := ToneColor(n.Accent)
 	isDashed := n.Variant == VariantDashed
 	isRoot := n.Variant == VariantRoot
 	isStripe := n.Variant == VariantStripe
-	centered := isRoot || isDashed || n.Level >= 3
+	isGroup := n.Variant == VariantGroup
+	centered := !isGroup && (isRoot || isDashed || n.Level >= 3)
 	cardRadius := float32(10)
 	if isDashed {
 		cardRadius = 22
+	} else if isGroup {
+		cardRadius = 12
 	}
 
 	var dragging bool
 	var dragMoved bool
 	var startMouseX, startMouseY float32
-	var origDX, origDY float32
+	var dragIDs []string
+	var origOffs map[string]Point
 
 	ui.Box().OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
@@ -757,9 +920,16 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 				dragMoved = false
 				startMouseX = ev.Window.X
 				startMouseY = ev.Window.Y
-				off := st.NodeOffsets.Peek()[n.ID]
-				origDX = off.DX
-				origDY = off.DY
+				if st.IsNodeSelected(n.ID) && len(st.SelectedNodeList()) > 1 {
+					dragIDs = st.SelectedNodeList()
+				} else {
+					dragIDs = []string{n.ID}
+				}
+				cur := st.NodeOffsets.Peek()
+				origOffs = make(map[string]Point, len(dragIDs))
+				for _, id := range dragIDs {
+					origOffs[id] = cur[id]
+				}
 			}
 		case ui.PointerMove:
 			if dragging && !st.Locked.Peek() {
@@ -773,27 +943,42 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 					if scale < 0.35 {
 						scale = 0.35
 					}
-					nextX := st.snapCoord(n.X+origDX+dxPx/scale) - n.X
-					nextY := st.snapCoord(n.Y+origDY+dyPx/scale) - n.Y
+					dwx := dxPx / scale
+					dwy := dyPx / scale
 					cur := st.NodeOffsets.Peek()
-					next := make(map[string]Point, len(cur)+1)
+					next := make(map[string]Point, len(cur)+len(dragIDs))
 					for k, v := range cur {
 						next[k] = v
 					}
-					next[n.ID] = Point{DX: nextX, DY: nextY}
+					for _, id := range dragIDs {
+						orig := origOffs[id]
+						if ln, ok := nodeByID[id]; ok {
+							snappedX := st.snapCoord(ln.X+orig.DX+dwx) - ln.X
+							snappedY := st.snapCoord(ln.Y+orig.DY+dwy) - ln.Y
+							next[id] = Point{DX: snappedX, DY: snappedY}
+						}
+					}
 					st.NodeOffsets.Set(next)
 				}
 			}
 		case ui.PointerRelease, ui.PointerCancel:
 			if dragging && dragMoved && ev.Kind == ui.PointerRelease && cfg.Editable {
-				off := st.NodeOffsets.Peek()[n.ID]
-				st.CommitNodeMove(n.ID, n.X+off.DX, n.Y+off.DY)
+				cur := st.NodeOffsets.Peek()
+				moves := make(map[string]NodePosition, len(dragIDs))
+				for _, id := range dragIDs {
+					if ln, ok := nodeByID[id]; ok {
+						off := cur[id]
+						moves[id] = NodePosition{X: ln.X + off.DX, Y: ln.Y + off.DY}
+					}
+				}
+				st.CommitNodesMove(moves)
 				if cfg.OnGraphChange != nil {
 					cfg.OnGraphChange(st.Graph.Peek())
 				}
 			} else if dragging && !dragMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
-				// Click-to-connect mode support
-				if cfg.Editable && st.ConnectMode.Peek() {
+				if ev.Mods&ui.Shift != 0 {
+					st.ToggleSelectNode(n.ID)
+				} else if cfg.Editable && st.ConnectMode.Peek() {
 					if draft := st.ConnectDraft.Peek(); draft == nil {
 						off := st.NodeOffsets.Peek()[n.ID]
 						st.ConnectDraft.Set(&ConnectionDraft{
@@ -841,7 +1026,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 	}).Style(
 		s.Position(s.Absolute),
 		s.Radius(cardRadius),
-		s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.28)}),
+		s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.24)}),
 		s.Cursor(s.CursorGrab),
 		s.Dynamic(func() s.Attr {
 			scale := float32(st.ZoomPercent.Get()) / 100.0
@@ -851,14 +1036,18 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 			panX := st.PanX.Get()
 			panY := st.PanY.Get()
 			off := st.NodeOffsets.Get()[n.ID]
-			selected := st.SelectedNodeID.Get() == n.ID
+			selected := st.SelectedNodeID.Get() == n.ID || st.SelectedNodeIDs.Get()[n.ID]
 			draft := st.ConnectDraft.Get()
 			isConnectTarget := draft != nil && draft.HoverNodeID == n.ID
 
 			bg := s.Palette.Surface
 			borderCol := accent.Alpha(0.55)
 			borderW := float32(1.2)
-			if isRoot {
+			if isGroup {
+				bg = accent.Alpha(0.06)
+				borderCol = accent.Alpha(0.55)
+				borderW = 1.5
+			} else if isRoot {
 				bg = accent.Alpha(0.10)
 				borderCol = accent.Alpha(0.85)
 				borderW = 1.5
@@ -896,8 +1085,12 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 		}
 
 		alignItems := s.Start
+		justifyItems := s.Center
 		padLeft := float32(12)
-		if centered {
+		if isGroup {
+			justifyItems = s.Start
+			padLeft = 12
+		} else if centered {
 			alignItems = s.Center
 			padLeft = 10
 		} else if isStripe {
@@ -910,10 +1103,10 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 
 		ui.Column().Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, padRight, 6, padLeft),
-			s.Align(alignItems), s.Justify(s.Center), s.Gap(2), s.Overflow(s.Clip),
+			s.Align(alignItems), s.Justify(justifyItems), s.Gap(2), s.Overflow(s.Clip),
 		).Children(func() {
 			titleCol := s.Palette.Text
-			if isDashed {
+			if isDashed || isGroup {
 				titleCol = accent
 			}
 			ui.Text(n.Title).Style(
@@ -1087,11 +1280,12 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 					if scale < 0.35 {
 						scale = 0.35
 					}
+					hScaled := n.H * scale
 					if n.Collapsible {
-						// Offset below the collapse pill so both handles stay crisp and clickable.
-						return s.Top(n.H*scale*0.5 + 12)
+						top := clampF(hScaled*0.5+11, 2, hScaled-11)
+						return s.Top(top)
 					}
-					return s.Top(n.H*scale*0.5 - 5)
+					return s.Top(hScaled*0.5 - 5)
 				}),
 			)
 		}
@@ -1119,7 +1313,17 @@ func buildCanvasContextMenu(m *ui.Menu, st *State, cfg Config, tree LayoutGraph,
 				cfg.OnGraphChange(st.Graph.Peek())
 			}
 		})
+		m.Item("Select All Nodes").OnClick(func() {
+			st.SelectAll(tree)
+		})
+		m.Item("Clear Canvas (Blank Diagram)").OnClick(func() {
+			st.ClearGraph()
+			if cfg.OnGraphChange != nil {
+				cfg.OnGraphChange(st.Graph.Peek())
+			}
+		})
 	}
+	m.Separator()
 	m.Item("Fit View").OnClick(func() {
 		st.FitToLayout(tree, cfg.ShowInspector && (st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != ""))
 	})
@@ -1429,4 +1633,18 @@ func clampF(v, lo, hi float32) float32 {
 		return hi
 	}
 	return v
+}
+
+func minF(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxF(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
 }

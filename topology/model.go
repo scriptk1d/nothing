@@ -2,12 +2,13 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package topology provides a general-purpose, ReactFlow-inspired interactive
-// node-graph and diagram editor for MyGo. It supports both freeform node
-// placement and collision-free hierarchical auto-layout, interactive drag-to-connect
-// source/target handles, Bezier/Step/Straight edges with editable mid-edge pill
-// badges, snap-to-grid dragging, undo/redo history, JSON import/export, a live
-// interactive MiniMap, collapsible subtrees, category & text filtering, floating
-// HUD controls, and a live Node & Edge Inspector.
+// node-graph and diagram editor for MyGo. It supports freeform node placement
+// and collision-free hierarchical auto-layout, multi-select marquee box selection
+// and group dragging, alignment tools, interactive drag-to-connect source/target
+// handles, Bezier/SmoothStep/Step/Straight edges with editable mid-edge pill
+// badges, snap-to-grid dragging, keyboard shortcuts, undo/redo history, JSON
+// import/export, a live interactive MiniMap, collapsible subtrees, category &
+// text filtering, floating HUD controls, and a live Node/Multi/Edge Inspector.
 package topology
 
 import "encoding/json"
@@ -42,11 +43,13 @@ const (
 	VariantStripe CardVariant = "stripe"
 	// VariantDashed renders a pill-rounded dashed card (ideal for endpoints, queues, or annotations).
 	VariantDashed CardVariant = "dashed"
+	// VariantGroup renders a translucent ReactFlow-style subflow/group container frame.
+	VariantGroup CardVariant = "group"
 )
 
 // AllVariants returns every supported CardVariant in display order.
 func AllVariants() []CardVariant {
-	return []CardVariant{VariantDefault, VariantRoot, VariantStripe, VariantDashed}
+	return []CardVariant{VariantDefault, VariantRoot, VariantStripe, VariantDashed, VariantGroup}
 }
 
 // EdgeType controls how an edge path is routed between two nodes (aligned with ReactFlow).
@@ -55,7 +58,9 @@ type EdgeType string
 const (
 	// EdgeBezier draws a smooth horizontal cubic Bezier curve.
 	EdgeBezier EdgeType = "bezier"
-	// EdgeStep draws an orthogonal elbow/step path between source and target.
+	// EdgeSmoothStep draws an orthogonal path with rounded corners.
+	EdgeSmoothStep EdgeType = "smoothstep"
+	// EdgeStep draws a sharp 90-degree orthogonal elbow path.
 	EdgeStep EdgeType = "step"
 	// EdgeStraight draws a direct straight line between source and target.
 	EdgeStraight EdgeType = "straight"
@@ -63,7 +68,7 @@ const (
 
 // AllEdgeTypes returns every supported EdgeType in display order.
 func AllEdgeTypes() []EdgeType {
-	return []EdgeType{EdgeBezier, EdgeStep, EdgeStraight}
+	return []EdgeType{EdgeBezier, EdgeSmoothStep, EdgeStep, EdgeStraight}
 }
 
 // BackgroundVariant controls the infinite canvas background pattern (aligned with ReactFlow).
@@ -187,6 +192,16 @@ func DefaultNodeTemplates() []NodeTemplate {
 			Accent:    ToneEmerald,
 			Variant:   VariantDefault,
 			Category:  "egress",
+		},
+		{
+			Label:     "Group",
+			Title:     "Subflow Group",
+			Subtitle:  "zone · container",
+			KindLabel: "GROUP",
+			Accent:    ToneViolet,
+			Variant:   VariantGroup,
+			Width:     320,
+			Height:    180,
 		},
 	}
 }
@@ -325,4 +340,12 @@ type ConnectionDraft struct {
 	CursorX     float32 // logical world X of live cursor
 	CursorY     float32 // logical world Y of live cursor
 	HoverNodeID string  // target node ID currently hovered, if valid
+}
+
+// SelectionBox stores an active rubber-band marquee selection rectangle in canvas-local pixels.
+type SelectionBox struct {
+	X1 float32
+	Y1 float32
+	X2 float32
+	Y2 float32
 }

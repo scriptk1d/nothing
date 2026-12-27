@@ -6,14 +6,16 @@ package topology
 import (
 	"fmt"
 	"math"
+	"sort"
 
 	"github.com/egoist/mygo/ui"
 )
 
 const maxUndoHistory = 50
 
-// State holds all reactive camera, filter, collapse, focus, selection,
-// interactive connection, and undo/redo editing state for one Topology canvas.
+// State holds all reactive camera, filter, collapse, focus, multi-selection,
+// interactive connection, marquee box selection, and undo/redo editing state
+// for one Topology canvas.
 type State struct {
 	Graph *ui.Signal[*Graph]
 
@@ -22,16 +24,19 @@ type State struct {
 	CollapsedIDs   *ui.Signal[map[string]bool]
 	FocusNodeID    *ui.Signal[string]
 
-	ZoomPercent    *ui.Signal[int]
-	PanX           *ui.Signal[float32]
-	PanY           *ui.Signal[float32]
-	NodeOffsets    *ui.Signal[map[string]Point]
-	SelectedNodeID *ui.Signal[string]
-	SelectedEdgeID *ui.Signal[string]
-	Revision       *ui.Signal[uint64]
-	CompactCanvas  *ui.Signal[bool]
+	ZoomPercent     *ui.Signal[int]
+	PanX            *ui.Signal[float32]
+	PanY            *ui.Signal[float32]
+	NodeOffsets     *ui.Signal[map[string]Point]
+	SelectedNodeID  *ui.Signal[string]
+	SelectedNodeIDs *ui.Signal[map[string]bool]
+	SelectedEdgeID  *ui.Signal[string]
+	Revision        *ui.Signal[uint64]
+	CompactCanvas   *ui.Signal[bool]
 
 	// ReactFlow-aligned editor signals
+	SelectMode   *ui.Signal[bool]
+	Marquee      *ui.Signal[*SelectionBox]
 	ConnectMode  *ui.Signal[bool]
 	ConnectDraft *ui.Signal[*ConnectionDraft]
 	SnapToGrid   *ui.Signal[bool]
@@ -55,25 +60,28 @@ type State struct {
 // NewState initializes reactive state for a Topology canvas/editor.
 func NewState() *State {
 	return &State{
-		Graph:          ui.NewSignal[*Graph](nil),
-		CategoryFilter: ui.NewSignal("all"),
-		SearchQuery:    ui.NewSignal(""),
-		CollapsedIDs:   ui.NewSignalFunc(map[string]bool{}, nil),
-		FocusNodeID:    ui.NewSignal(""),
-		ZoomPercent:    ui.NewSignal(100),
-		PanX:           ui.NewSignal(float32(24)),
-		PanY:           ui.NewSignal(float32(28)),
-		NodeOffsets:    ui.NewSignalFunc(map[string]Point{}, nil),
-		SelectedNodeID: ui.NewSignal(""),
-		SelectedEdgeID: ui.NewSignal(""),
-		Revision:       ui.NewSignal(uint64(1)),
-		CompactCanvas:  ui.NewSignal(false),
-		ConnectMode:    ui.NewSignal(false),
-		ConnectDraft:   ui.NewSignalFunc[*ConnectionDraft](nil, nil),
-		SnapToGrid:     ui.NewSignal(true),
-		GridSize:       20,
-		Background:     ui.NewSignal(BgDots),
-		Locked:         ui.NewSignal(false),
+		Graph:           ui.NewSignal[*Graph](nil),
+		CategoryFilter:  ui.NewSignal("all"),
+		SearchQuery:     ui.NewSignal(""),
+		CollapsedIDs:    ui.NewSignalFunc(map[string]bool{}, nil),
+		FocusNodeID:     ui.NewSignal(""),
+		ZoomPercent:     ui.NewSignal(100),
+		PanX:            ui.NewSignal(float32(24)),
+		PanY:            ui.NewSignal(float32(28)),
+		NodeOffsets:     ui.NewSignalFunc(map[string]Point{}, nil),
+		SelectedNodeID:  ui.NewSignal(""),
+		SelectedNodeIDs: ui.NewSignalFunc(map[string]bool{}, nil),
+		SelectedEdgeID:  ui.NewSignal(""),
+		Revision:        ui.NewSignal(uint64(1)),
+		CompactCanvas:   ui.NewSignal(false),
+		SelectMode:      ui.NewSignal(false),
+		Marquee:         ui.NewSignalFunc[*SelectionBox](nil, nil),
+		ConnectMode:     ui.NewSignal(false),
+		ConnectDraft:    ui.NewSignalFunc[*ConnectionDraft](nil, nil),
+		SnapToGrid:      ui.NewSignal(true),
+		GridSize:        20,
+		Background:      ui.NewSignal(BgDots),
+		Locked:          ui.NewSignal(false),
 	}
 }
 
@@ -91,8 +99,10 @@ func (st *State) SetGraph(g *Graph, applyDefaultCollapse bool) {
 	st.undoStack = nil
 	st.redoStack = nil
 	st.NodeOffsets.Set(map[string]Point{})
+	st.SelectedNodeIDs.Set(map[string]bool{})
 	st.SelectedEdgeID.Set("")
 	st.ConnectDraft.Set(nil)
+	st.Marquee.Set(nil)
 	if g != nil && applyDefaultCollapse {
 		st.CollapsedIDs.Set(DefaultCollapsedNodes(*g, 2))
 	}
@@ -131,13 +141,121 @@ func (st *State) FilterOptions() FilterOptions {
 	}
 }
 
-// SelectNode selects a node and clears any active edge selection.
+// SelectNode selects a single node and clears any edge or multi-selection.
 func (st *State) SelectNode(nodeID string) {
 	if st == nil {
 		return
 	}
 	st.SelectedEdgeID.Set("")
 	st.SelectedNodeID.Set(nodeID)
+	if nodeID != "" {
+		st.SelectedNodeIDs.Set(map[string]bool{nodeID: true})
+	} else {
+		st.SelectedNodeIDs.Set(map[string]bool{})
+	}
+}
+
+// SelectNodes replaces the active node selection with ids.
+func (st *State) SelectNodes(ids []string) {
+	if st == nil {
+		return
+	}
+	st.SelectedEdgeID.Set("")
+	next := make(map[string]bool, len(ids))
+	primary := ""
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if primary == "" {
+			primary = id
+		}
+		next[id] = true
+	}
+	st.SelectedNodeIDs.Set(next)
+	if len(next) == 1 {
+		st.SelectedNodeID.Set(primary)
+	} else {
+		st.SelectedNodeID.Set("")
+	}
+}
+
+// ToggleSelectNode adds or removes nodeID from the multi-selection set (Shift+Click).
+func (st *State) ToggleSelectNode(nodeID string) {
+	if st == nil || nodeID == "" {
+		return
+	}
+	st.SelectedEdgeID.Set("")
+	cur := st.SelectedNodeIDs.Peek()
+	next := make(map[string]bool, len(cur)+1)
+	for k, v := range cur {
+		if v {
+			next[k] = true
+		}
+	}
+	if prev := st.SelectedNodeID.Peek(); prev != "" {
+		next[prev] = true
+	}
+	if next[nodeID] {
+		delete(next, nodeID)
+	} else {
+		next[nodeID] = true
+	}
+	st.SelectedNodeIDs.Set(next)
+	if len(next) == 1 {
+		for k := range next {
+			st.SelectedNodeID.Set(k)
+		}
+	} else {
+		st.SelectedNodeID.Set("")
+	}
+}
+
+// SelectAll selects all currently visible nodes in tree.
+func (st *State) SelectAll(tree LayoutGraph) {
+	if st == nil {
+		return
+	}
+	ids := make([]string, 0, len(tree.Nodes))
+	for _, n := range tree.Nodes {
+		if n != nil {
+			ids = append(ids, n.ID)
+		}
+	}
+	st.SelectNodes(ids)
+}
+
+// IsNodeSelected reports whether nodeID is selected (either singly or in a multi-selection).
+func (st *State) IsNodeSelected(nodeID string) bool {
+	if st == nil || nodeID == "" {
+		return false
+	}
+	if st.SelectedNodeID.Peek() == nodeID {
+		return true
+	}
+	return st.SelectedNodeIDs.Peek()[nodeID]
+}
+
+// SelectedNodeList returns a deterministic slice of all currently selected node IDs.
+func (st *State) SelectedNodeList() []string {
+	if st == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for k, v := range st.SelectedNodeIDs.Peek() {
+		if v && k != "" {
+			seen[k] = true
+		}
+	}
+	if single := st.SelectedNodeID.Peek(); single != "" {
+		seen[single] = true
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // SelectEdge selects an edge and clears any active node selection.
@@ -146,17 +264,20 @@ func (st *State) SelectEdge(edgeID string) {
 		return
 	}
 	st.SelectedNodeID.Set("")
+	st.SelectedNodeIDs.Set(map[string]bool{})
 	st.SelectedEdgeID.Set(edgeID)
 }
 
-// ClearSelection clears both node and edge selection and cancels any connection draft.
+// ClearSelection clears node/edge selection, marquee box, and any connection draft.
 func (st *State) ClearSelection() {
 	if st == nil {
 		return
 	}
 	st.SelectedNodeID.Set("")
+	st.SelectedNodeIDs.Set(map[string]bool{})
 	st.SelectedEdgeID.Set("")
 	st.ConnectDraft.Set(nil)
+	st.Marquee.Set(nil)
 }
 
 // ScreenToWorld converts canvas-local pixel coordinates to logical graph coordinates.
@@ -238,6 +359,7 @@ func (st *State) Undo() bool {
 	st.Graph.Set(prev)
 	st.NodeOffsets.Set(map[string]Point{})
 	st.ConnectDraft.Set(nil)
+	st.Marquee.Set(nil)
 	st.Bump()
 	return true
 }
@@ -255,6 +377,7 @@ func (st *State) Redo() bool {
 	st.Graph.Set(next)
 	st.NodeOffsets.Set(map[string]Point{})
 	st.ConnectDraft.Set(nil)
+	st.Marquee.Set(nil)
 	st.Bump()
 	return true
 }
@@ -386,7 +509,6 @@ func (st *State) AddChildNode(parentID string, tpl NodeTemplate) string {
 	}
 	id := st.AddNode(n)
 	if parentID != "" && id != "" {
-		// Uncollapse parent so the newly added child is immediately visible.
 		if st.CollapsedIDs.Peek()[parentID] {
 			st.ToggleCollapse(parentID)
 		}
@@ -429,6 +551,41 @@ func (st *State) UpdateNode(id string, mutate func(*Node)) bool {
 	return true
 }
 
+// UpdateSelectedNodes applies mutate to all currently selected nodes in a single undo step.
+func (st *State) UpdateSelectedNodes(mutate func(*Node)) int {
+	if st == nil || mutate == nil {
+		return 0
+	}
+	ids := st.SelectedNodeList()
+	if len(ids) == 0 {
+		return 0
+	}
+	g := st.Graph.Peek()
+	if g == nil {
+		return 0
+	}
+	idSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		idSet[id] = true
+	}
+	st.pushUndo()
+	next := g.Clone()
+	count := 0
+	for i := range next.Nodes {
+		if idSet[next.Nodes[i].ID] {
+			mutate(&next.Nodes[i])
+			count++
+		}
+	}
+	if count == 0 {
+		st.undoStack = st.undoStack[:len(st.undoStack)-1]
+		return 0
+	}
+	st.Graph.Set(next)
+	st.Bump()
+	return count
+}
+
 // DuplicateNode clones an existing node slightly offset from its current canvas position.
 func (st *State) DuplicateNode(id string) string {
 	if st == nil || id == "" {
@@ -461,33 +618,123 @@ func (st *State) DuplicateNode(id string) string {
 	return st.AddNode(cp)
 }
 
+// DuplicateSelected clones all currently selected nodes in a single undo step
+// and selects the newly created clones.
+func (st *State) DuplicateSelected() []string {
+	if st == nil {
+		return nil
+	}
+	ids := st.SelectedNodeList()
+	if len(ids) == 0 {
+		return nil
+	}
+	g := st.Graph.Peek()
+	if g == nil {
+		return nil
+	}
+	tree := BuildLayout(*g, st.FilterOptions())
+	byID := make(map[string]*LayoutNode, len(tree.Nodes))
+	for _, ln := range tree.Nodes {
+		if ln != nil {
+			byID[ln.ID] = ln
+		}
+	}
+	offs := st.NodeOffsets.Peek()
+	st.pushUndo()
+	next := g.Clone()
+	var created []string
+	idMap := make(map[string]string, len(ids))
+	for _, id := range ids {
+		src, ok := byID[id]
+		if !ok {
+			continue
+		}
+		o := offs[id]
+		cp := src.Node
+		cp.ID = st.uniqueNodeID(next, "node")
+		cp.ParentID = ""
+		cp.Title = cp.Title + " Copy"
+		cp.Position = &NodePosition{
+			X: st.snapCoord(src.X + o.DX + 40),
+			Y: st.snapCoord(src.Y + o.DY + 40),
+		}
+		next.Nodes = append(next.Nodes, cp)
+		created = append(created, cp.ID)
+		idMap[id] = cp.ID
+	}
+	// Preserve internal edges connecting nodes within the duplicated selection.
+	for _, e := range g.Edges {
+		newFrom, okFrom := idMap[e.FromID]
+		newTo, okTo := idMap[e.ToID]
+		if okFrom && okTo {
+			ec := e
+			ec.ID = st.uniqueEdgeID(next)
+			ec.FromID = newFrom
+			ec.ToID = newTo
+			next.Edges = append(next.Edges, ec)
+		}
+	}
+	if len(created) == 0 {
+		st.undoStack = st.undoStack[:len(st.undoStack)-1]
+		return nil
+	}
+	st.Graph.Set(next)
+	st.SelectNodes(created)
+	st.Bump()
+	return created
+}
+
 // DeleteNode removes a node and all edges incident to it.
 func (st *State) DeleteNode(id string) bool {
 	if st == nil || id == "" {
 		return false
 	}
-	g := st.Graph.Peek()
-	if g == nil {
-		return false
+	return st.deleteNodeSet(map[string]bool{id: true}) > 0
+}
+
+// DeleteSelected deletes all selected nodes (or the selected edge) in one undo step.
+func (st *State) DeleteSelected() int {
+	if st == nil {
+		return 0
 	}
-	found := false
-	for _, n := range g.Nodes {
-		if n.ID == id {
-			found = true
-			break
+	ids := st.SelectedNodeList()
+	if len(ids) > 0 {
+		set := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			set[id] = true
+		}
+		return st.deleteNodeSet(set)
+	}
+	if eid := st.SelectedEdgeID.Peek(); eid != "" {
+		if st.DeleteEdge(eid) {
+			return 1
 		}
 	}
-	if !found {
-		return false
+	return 0
+}
+
+func (st *State) deleteNodeSet(remove map[string]bool) int {
+	g := st.Graph.Peek()
+	if g == nil || len(remove) == 0 {
+		return 0
+	}
+	found := 0
+	for _, n := range g.Nodes {
+		if remove[n.ID] {
+			found++
+		}
+	}
+	if found == 0 {
+		return 0
 	}
 	st.pushUndo()
 	next := g.Clone()
-	keptNodes := make([]Node, 0, len(next.Nodes)-1)
+	keptNodes := make([]Node, 0, len(next.Nodes)-found)
 	for _, n := range next.Nodes {
-		if n.ID == id {
+		if remove[n.ID] {
 			continue
 		}
-		if n.ParentID == id {
+		if remove[n.ParentID] {
 			n.ParentID = ""
 		}
 		keptNodes = append(keptNodes, n)
@@ -496,7 +743,7 @@ func (st *State) DeleteNode(id string) bool {
 
 	keptEdges := make([]Edge, 0, len(next.Edges))
 	for _, e := range next.Edges {
-		if e.FromID == id || e.ToID == id {
+		if remove[e.FromID] || remove[e.ToID] {
 			continue
 		}
 		keptEdges = append(keptEdges, e)
@@ -504,15 +751,124 @@ func (st *State) DeleteNode(id string) bool {
 	next.Edges = keptEdges
 
 	st.Graph.Set(next)
-	if st.SelectedNodeID.Peek() == id {
-		st.SelectedNodeID.Set("")
-	}
-	if st.FocusNodeID.Peek() == id {
+	st.ClearSelection()
+	if remove[st.FocusNodeID.Peek()] {
 		st.FocusNodeID.Set("")
 	}
-	st.ResetNodeOffset(id)
+	for id := range remove {
+		st.ResetNodeOffset(id)
+	}
 	st.Bump()
+	return found
+}
+
+// AlignSelected aligns or distributes all currently selected nodes ("left", "center-x",
+// "top", "center-y", "distribute-x") in a single atomic undo step.
+func (st *State) AlignSelected(mode string) bool {
+	if st == nil {
+		return false
+	}
+	ids := st.SelectedNodeList()
+	if len(ids) < 2 {
+		return false
+	}
+	g := st.Graph.Peek()
+	if g == nil {
+		return false
+	}
+	tree := BuildLayout(*g, st.FilterOptions())
+	offs := st.NodeOffsets.Peek()
+	var targets []*LayoutNode
+	idSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		idSet[id] = true
+	}
+	for _, ln := range tree.Nodes {
+		if ln != nil && idSet[ln.ID] {
+			targets = append(targets, ln)
+		}
+	}
+	if len(targets) < 2 {
+		return false
+	}
+
+	moves := make(map[string]NodePosition, len(targets))
+	switch mode {
+	case "left":
+		minX := float32(1e9)
+		for _, n := range targets {
+			x := n.X + offs[n.ID].DX
+			if x < minX {
+				minX = x
+			}
+		}
+		for _, n := range targets {
+			moves[n.ID] = NodePosition{X: minX, Y: n.Y + offs[n.ID].DY}
+		}
+	case "center-x":
+		var sum float32
+		for _, n := range targets {
+			sum += n.X + offs[n.ID].DX + n.W*0.5
+		}
+		avg := sum / float32(len(targets))
+		for _, n := range targets {
+			moves[n.ID] = NodePosition{X: avg - n.W*0.5, Y: n.Y + offs[n.ID].DY}
+		}
+	case "top":
+		minY := float32(1e9)
+		for _, n := range targets {
+			y := n.Y + offs[n.ID].DY
+			if y < minY {
+				minY = y
+			}
+		}
+		for _, n := range targets {
+			moves[n.ID] = NodePosition{X: n.X + offs[n.ID].DX, Y: minY}
+		}
+	case "center-y":
+		var sum float32
+		for _, n := range targets {
+			sum += n.Y + offs[n.ID].DY + n.H*0.5
+		}
+		avg := sum / float32(len(targets))
+		for _, n := range targets {
+			moves[n.ID] = NodePosition{X: n.X + offs[n.ID].DX, Y: avg - n.H*0.5}
+		}
+	case "distribute-x":
+		sort.Slice(targets, func(i, j int) bool {
+			return targets[i].X+offs[targets[i].ID].DX < targets[j].X+offs[targets[j].ID].DX
+		})
+		firstX := targets[0].X + offs[targets[0].ID].DX
+		lastX := targets[len(targets)-1].X + offs[targets[len(targets)-1].ID].DX
+		step := (lastX - firstX) / float32(len(targets)-1)
+		for i, n := range targets {
+			moves[n.ID] = NodePosition{X: firstX + step*float32(i), Y: n.Y + offs[n.ID].DY}
+		}
+	default:
+		return false
+	}
+
+	st.CommitNodesMove(moves)
 	return true
+}
+
+// ClearGraph removes all nodes and edges (with an undo snapshot) so users can draw from scratch.
+func (st *State) ClearGraph() {
+	if st == nil {
+		return
+	}
+	g := st.Graph.Peek()
+	if g == nil {
+		return
+	}
+	st.pushUndo()
+	next := g.Clone()
+	next.Nodes = nil
+	next.Edges = nil
+	st.Graph.Set(next)
+	st.ClearSelection()
+	st.NodeOffsets.Set(map[string]Point{})
+	st.Bump()
 }
 
 // AddEdge connects two existing nodes. Duplicate FromID->ToID edges and self-loops
@@ -617,7 +973,6 @@ func (st *State) DeleteEdge(id string) bool {
 	}
 	next.Edges = kept
 
-	// Also support deleting auto-synthesized "parentID->childID" edges.
 	if !removed {
 		for i := range next.Nodes {
 			if next.Nodes[i].ParentID != "" && next.Nodes[i].ParentID+"->"+next.Nodes[i].ID == id {
@@ -628,7 +983,6 @@ func (st *State) DeleteEdge(id string) bool {
 		}
 	}
 	if !removed {
-		// Revert empty undo push.
 		if len(st.undoStack) > 0 {
 			st.undoStack = st.undoStack[:len(st.undoStack)-1]
 		}
@@ -642,17 +996,109 @@ func (st *State) DeleteEdge(id string) bool {
 	return true
 }
 
-// CommitNodeMove persists a dragged node's final logical (x, y) coordinates into
-// Graph.Nodes[i].Position with optional grid snapping and an undo snapshot.
+// CommitNodeMove persists a single dragged node's final logical (x, y) coordinates.
 func (st *State) CommitNodeMove(id string, x, y float32) {
 	if st == nil || id == "" {
 		return
 	}
-	sx, sy := st.snapCoord(x), st.snapCoord(y)
-	st.UpdateNode(id, func(n *Node) {
-		n.Position = &NodePosition{X: sx, Y: sy}
-	})
-	st.ResetNodeOffset(id)
+	st.CommitNodesMove(map[string]NodePosition{id: {X: x, Y: y}})
+}
+
+// CommitNodesMove persists multiple dragged nodes' final logical coordinates in one undo step.
+func (st *State) CommitNodesMove(moves map[string]NodePosition) {
+	if st == nil || len(moves) == 0 {
+		return
+	}
+	g := st.Graph.Peek()
+	if g == nil {
+		return
+	}
+	st.pushUndo()
+	next := g.Clone()
+	changed := false
+	for i := range next.Nodes {
+		if pos, ok := moves[next.Nodes[i].ID]; ok {
+			p := NodePosition{X: st.snapCoord(pos.X), Y: st.snapCoord(pos.Y)}
+			next.Nodes[i].Position = &p
+			changed = true
+		}
+	}
+	if !changed {
+		st.undoStack = st.undoStack[:len(st.undoStack)-1]
+		return
+	}
+	st.Graph.Set(next)
+	curOff := st.NodeOffsets.Peek()
+	if len(curOff) > 0 {
+		nextOff := make(map[string]Point, len(curOff))
+		for k, v := range curOff {
+			if _, moved := moves[k]; !moved {
+				nextOff[k] = v
+			}
+		}
+		st.NodeOffsets.Set(nextOff)
+	}
+	st.Bump()
+}
+
+// HandleKey processes standard ReactFlow diagram editor keyboard shortcuts.
+func (st *State) HandleKey(ev ui.KeyEvent, tree LayoutGraph, editable bool) bool {
+	if st == nil {
+		return false
+	}
+	primary := ev.Mods&ui.Ctrl != 0 || ev.Mods&ui.Cmd != 0
+	shift := ev.Mods&ui.Shift != 0
+
+	switch ev.Key {
+	case ui.KeyEscape:
+		if st.ConnectDraft.Peek() != nil || st.Marquee.Peek() != nil ||
+			st.SelectedNodeID.Peek() != "" || len(st.SelectedNodeIDs.Peek()) > 0 ||
+			st.SelectedEdgeID.Peek() != "" {
+			st.ClearSelection()
+			st.ConnectMode.Set(false)
+			return true
+		}
+	case ui.KeyDelete, ui.KeyBackspace:
+		if editable && !st.Locked.Peek() && st.DeleteSelected() > 0 {
+			return true
+		}
+	case ui.KeyZ:
+		if editable && primary {
+			if shift {
+				return st.Redo()
+			}
+			return st.Undo()
+		}
+	case ui.KeyY:
+		if editable && primary {
+			return st.Redo()
+		}
+	case ui.KeyD:
+		if editable && primary && len(st.DuplicateSelected()) > 0 {
+			return true
+		}
+	case ui.KeyA:
+		if primary && len(tree.Nodes) > 0 {
+			st.SelectAll(tree)
+			return true
+		}
+	case ui.KeyEqual:
+		if primary {
+			st.ZoomAt(10, st.viewportW*0.5, st.viewportH*0.5)
+			return true
+		}
+	case ui.KeyMinus:
+		if primary {
+			st.ZoomAt(-10, st.viewportW*0.5, st.viewportH*0.5)
+			return true
+		}
+	case ui.Key0:
+		if primary {
+			st.FitToLayout(tree, st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != "")
+			return true
+		}
+	}
+	return false
 }
 
 // AutoLayout clears explicit freeform node positions and drag offsets, re-runs
@@ -909,6 +1355,7 @@ func (st *State) ResetLayout() {
 	st.CategoryFilter.Set("all")
 	st.SearchQuery.Set("")
 	st.ConnectDraft.Set(nil)
+	st.Marquee.Set(nil)
 	st.userPannedOrZoomed = false
 	if g := st.Graph.Peek(); g != nil {
 		defCol := DefaultCollapsedNodes(*g, 2)

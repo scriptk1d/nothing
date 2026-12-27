@@ -14,6 +14,116 @@ import (
 	"github.com/scriptk1d/nothing/icons"
 )
 
+func renderMultiSelectionInspector(st *State, cfg Config, nodes []*LayoutNode) {
+	ui.Column().Style(
+		s.Width(cfg.InspectorWidth), s.Shrink(0), s.Height(s.Fill), s.MinHeight(0), s.Overflow(s.Clip),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border),
+	).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill), s.Height(40), s.Shrink(0), s.Padding(0, 14),
+			s.Align(s.Center), s.Justify(s.SpaceBetween),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Box().Style(
+					s.Height(18), s.Padding(0, 6), s.Radius(4),
+					s.Background(s.Palette.Accent.Alpha(0.18)),
+					s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					ui.Text("MULTI").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent), s.NoWrap(true))
+				})
+				ui.Text(fmt.Sprintf("%d Nodes Selected", len(nodes))).Style(
+					s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.NoWrap(true),
+				)
+			})
+			components.GhostIconButton(icons.Close, "Clear selection", false, func() {
+				st.ClearSelection()
+			})
+		})
+
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Scroll)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(12)).Children(func() {
+				if cfg.Editable {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Text("ALIGN & DISTRIBUTE").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+							components.SecondaryButtonSM("Align Left", func() {
+								if st.AlignSelected("left") && cfg.OnGraphChange != nil {
+									cfg.OnGraphChange(st.Graph.Peek())
+								}
+							})
+							components.SecondaryButtonSM("Center X", func() {
+								if st.AlignSelected("center-x") && cfg.OnGraphChange != nil {
+									cfg.OnGraphChange(st.Graph.Peek())
+								}
+							})
+							components.SecondaryButtonSM("Align Top", func() {
+								if st.AlignSelected("top") && cfg.OnGraphChange != nil {
+									cfg.OnGraphChange(st.Graph.Peek())
+								}
+							})
+							components.SecondaryButtonSM("Center Y", func() {
+								if st.AlignSelected("center-y") && cfg.OnGraphChange != nil {
+									cfg.OnGraphChange(st.Graph.Peek())
+								}
+							})
+							components.SecondaryButtonSM("Distribute H", func() {
+								if st.AlignSelected("distribute-x") && cfg.OnGraphChange != nil {
+									cfg.OnGraphChange(st.Graph.Peek())
+								}
+							})
+						})
+					})
+
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						ui.Text("BATCH ACCENT COLOR").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+						renderToneSwatches("", func(tone AccentTone) {
+							if st.UpdateSelectedNodes(func(n *Node) {
+								n.Accent = tone
+							}) > 0 && cfg.OnGraphChange != nil {
+								cfg.OnGraphChange(st.Graph.Peek())
+							}
+						})
+					})
+
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+						components.SecondaryButtonSM("Duplicate All", func() {
+							if len(st.DuplicateSelected()) > 0 && cfg.OnGraphChange != nil {
+								cfg.OnGraphChange(st.Graph.Peek())
+							}
+						})
+						components.DangerButtonSM("Delete Selected", func() {
+							if st.DeleteSelected() > 0 && cfg.OnGraphChange != nil {
+								cfg.OnGraphChange(st.Graph.Peek())
+							}
+						})
+					})
+				}
+
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Text("SELECTED ITEMS").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+					for _, n := range nodes {
+						item := n
+						col := ToneColor(item.Accent)
+						ui.Row().OnClick(func() {
+							st.SelectNode(item.ID)
+						}).Style(
+							s.Width(s.Fill), s.Padding(6, 8), s.Radius(6),
+							s.Background(s.Palette.Background),
+							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer),
+						).Children(func() {
+							ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(col), s.Shrink(0))
+							ui.Text(item.Title).Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.NoWrap(true), s.Overflow(s.Clip))
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
 func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 	accent := ToneColor(node.Accent)
 	kindLbl := node.KindLabel
@@ -324,7 +434,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 					ui.Text("EDGE PROPERTIES").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
 					renderInspectorInput("Label", labelSig, "Edge pill label (Enter to apply)", applyLabel)
 
-					// Edge Routing Type (Bezier / Step / Straight)
+					// Edge Routing Type (Bezier / SmoothStep / Step / Straight)
 					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 						ui.Text("Curve Type").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 						ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
@@ -334,7 +444,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 							}
 							for _, et := range AllEdgeTypes() {
 								edgeType := et
-								lbl := strings.ToUpper(string(edgeType)[:1]) + string(edgeType)[1:]
+								lbl := formatEdgeTypeLabel(edgeType)
 								components.ChipButton(lbl, "", curType == edgeType, func() {
 									if st.UpdateEdge(edge.ID, func(e *Edge) {
 										e.Type = edgeType
@@ -402,6 +512,19 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 			})
 		})
 	})
+}
+
+func formatEdgeTypeLabel(et EdgeType) string {
+	switch et {
+	case EdgeSmoothStep:
+		return "SmoothStep"
+	case EdgeStep:
+		return "Step"
+	case EdgeStraight:
+		return "Straight"
+	default:
+		return "Bezier"
+	}
 }
 
 func renderInspectorInput(label string, sig *ui.Signal[string], placeholder string, onCommit func()) {

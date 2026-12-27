@@ -6,6 +6,8 @@ package topology
 import (
 	"math"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestBuildLayoutDefaultSampleAndZeroOverlap(t *testing.T) {
@@ -146,7 +148,7 @@ func TestReactFlowEditorCRUDUndoRedoAndJSON(t *testing.T) {
 	}
 
 	// Connect A -> B and verify duplicate/self-loop rejection.
-	edgeID, ok := st.AddEdge(Edge{FromID: idA, ToID: idB, Label: "gRPC", Accent: ToneCyan, Type: EdgeStep})
+	edgeID, ok := st.AddEdge(Edge{FromID: idA, ToID: idB, Label: "gRPC", Accent: ToneCyan, Type: EdgeSmoothStep})
 	if !ok || edgeID == "" {
 		t.Fatal("expected AddEdge A->B to succeed")
 	}
@@ -226,5 +228,134 @@ func TestReactFlowEditorCRUDUndoRedoAndJSON(t *testing.T) {
 	// Background cycling covers all 4 ReactFlow variants.
 	if st.CycleBackground() != BgLines || st.CycleBackground() != BgCross || st.CycleBackground() != BgNone || st.CycleBackground() != BgDots {
 		t.Fatal("unexpected CycleBackground sequence")
+	}
+}
+
+func TestMultiSelectAlignGroupDragClearAndKeyboardShortcuts(t *testing.T) {
+	st := NewState()
+	st.SetViewport(1200, 720)
+	st.SnapToGrid.Set(false)
+
+	tpls := DefaultNodeTemplates()
+	// Verify Group template and SmoothStep edge type are registered.
+	hasGroup := false
+	for _, tpl := range tpls {
+		if tpl.Variant == VariantGroup {
+			hasGroup = true
+		}
+	}
+	if !hasGroup {
+		t.Fatal("expected VariantGroup preset in DefaultNodeTemplates")
+	}
+	hasSmooth := false
+	for _, et := range AllEdgeTypes() {
+		if et == EdgeSmoothStep {
+			hasSmooth = true
+		}
+	}
+	if !hasSmooth {
+		t.Fatal("expected EdgeSmoothStep in AllEdgeTypes")
+	}
+
+	id1 := st.AddNodeAt(tpls[0], 100, 100)
+	id2 := st.AddNodeAt(tpls[1], 320, 240)
+	id3 := st.AddNodeAt(tpls[2], 640, 180)
+	st.AddEdge(Edge{FromID: id1, ToID: id2, Type: EdgeSmoothStep})
+
+	// Multi-select via ToggleSelectNode and SelectNodes.
+	st.SelectNodes([]string{id1, id2})
+	st.ToggleSelectNode(id3)
+	if len(st.SelectedNodeList()) != 3 {
+		t.Fatalf("expected 3 selected nodes, got %d", len(st.SelectedNodeList()))
+	}
+
+	// Group drag commit as a single atomic undo step.
+	st.CommitNodesMove(map[string]NodePosition{
+		id1: {X: 150, Y: 120},
+		id2: {X: 370, Y: 260},
+		id3: {X: 690, Y: 200},
+	})
+	g := st.Graph.Peek()
+	if g.Nodes[0].Position.X != 150 || g.Nodes[1].Position.X != 370 || g.Nodes[2].Position.X != 690 {
+		t.Fatalf("unexpected group move coordinates: %+v", g.Nodes)
+	}
+	st.Undo()
+	if st.Graph.Peek().Nodes[0].Position.X != 100 || st.Graph.Peek().Nodes[2].Position.X != 640 {
+		t.Fatal("expected single Undo to revert entire group drag")
+	}
+	st.Redo()
+
+	// Align Top puts all selected nodes at minY (120).
+	if !st.AlignSelected("top") {
+		t.Fatal("expected AlignSelected(top) to succeed")
+	}
+	for _, n := range st.Graph.Peek().Nodes {
+		if n.Position == nil || n.Position.Y != 120 {
+			t.Fatalf("expected aligned Y=120 for %s, got %+v", n.ID, n.Position)
+		}
+	}
+
+	// Distribute horizontally evenly spaces middle node between 150 and 690 -> 420.
+	if !st.AlignSelected("distribute-x") {
+		t.Fatal("expected AlignSelected(distribute-x) to succeed")
+	}
+	if math.Abs(float64(st.Graph.Peek().Nodes[1].Position.X-420)) > 0.5 {
+		t.Fatalf("expected distributed middle X=420, got %.1f", st.Graph.Peek().Nodes[1].Position.X)
+	}
+
+	// Batch accent update.
+	if st.UpdateSelectedNodes(func(n *Node) { n.Accent = ToneViolet }) != 3 {
+		t.Fatal("expected UpdateSelectedNodes to update 3 nodes")
+	}
+	for _, n := range st.Graph.Peek().Nodes {
+		if n.Accent != ToneViolet {
+			t.Fatalf("expected ToneViolet for %s, got %s", n.ID, n.Accent)
+		}
+	}
+
+	// Keyboard shortcuts via HandleKey.
+	tree := BuildLayout(*st.Graph.Peek(), st.FilterOptions())
+
+	// Ctrl+D duplicates all 3 selected nodes (and preserves internal edge).
+	if !st.HandleKey(ui.KeyEvent{Key: ui.KeyD, Mods: ui.Ctrl}, tree, true) {
+		t.Fatal("expected Ctrl+D to be handled")
+	}
+	if len(st.Graph.Peek().Nodes) != 6 || len(st.Graph.Peek().Edges) != 2 {
+		t.Fatalf("expected 6 nodes and 2 edges after Ctrl+D, got %d nodes %d edges",
+			len(st.Graph.Peek().Nodes), len(st.Graph.Peek().Edges))
+	}
+
+	// Delete removes the 3 newly duplicated selected nodes.
+	if !st.HandleKey(ui.KeyEvent{Key: ui.KeyDelete}, tree, true) {
+		t.Fatal("expected Delete to be handled")
+	}
+	if len(st.Graph.Peek().Nodes) != 3 {
+		t.Fatalf("expected 3 nodes after Delete, got %d", len(st.Graph.Peek().Nodes))
+	}
+
+	// Ctrl+A selects all 3 remaining nodes; Escape clears selection.
+	if !st.HandleKey(ui.KeyEvent{Key: ui.KeyA, Mods: ui.Ctrl}, tree, true) {
+		t.Fatal("expected Ctrl+A to be handled")
+	}
+	if len(st.SelectedNodeList()) != 3 {
+		t.Fatalf("expected 3 selected after Ctrl+A, got %d", len(st.SelectedNodeList()))
+	}
+	if !st.HandleKey(ui.KeyEvent{Key: ui.KeyEscape}, tree, true) {
+		t.Fatal("expected Escape to be handled")
+	}
+	if len(st.SelectedNodeList()) != 0 {
+		t.Fatalf("expected 0 selected after Escape, got %d", len(st.SelectedNodeList()))
+	}
+
+	// ClearGraph empties canvas and Undo restores it.
+	st.ClearGraph()
+	if len(st.Graph.Peek().Nodes) != 0 || len(st.Graph.Peek().Edges) != 0 {
+		t.Fatal("expected empty graph after ClearGraph")
+	}
+	if !st.HandleKey(ui.KeyEvent{Key: ui.KeyZ, Mods: ui.Ctrl}, tree, true) {
+		t.Fatal("expected Ctrl+Z to undo ClearGraph")
+	}
+	if len(st.Graph.Peek().Nodes) != 3 {
+		t.Fatalf("expected 3 nodes restored after Ctrl+Z, got %d", len(st.Graph.Peek().Nodes))
 	}
 }
