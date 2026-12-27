@@ -12,7 +12,12 @@ import (
 // horizontal collapsible tree layout with monotonic per-column Y tracking.
 // Any node carrying an explicit Position keeps its freeform coordinates.
 func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
+	dir := opts.Direction
+	if dir != LayoutTB {
+		dir = LayoutLR
+	}
 	out := LayoutGraph{
+		Direction:      dir,
 		CategoryCounts: map[string]int{},
 		TotalNodes:     len(graph.Nodes),
 		TotalEdges:     len(graph.Edges),
@@ -251,78 +256,150 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		}
 	}
 
-	// Collision-free horizontal tree layout with per-column monotonic bottom tracking.
-	const (
-		colStartX   float32 = 40
-		colGapX     float32 = 136
-		colStepX    float32 = 204 + colGapX
-		rowGapY     float32 = 22
-		subtreeGapY float32 = 24
-		topPadY     float32 = 48
-	)
-	nextY := topPadY
-	levelBottom := map[int]float32{}
+	var maxY float32 = 520
+	if dir == LayoutTB {
+		// Collision-free vertical (Top-to-Bottom) tree layout with per-row monotonic right tracking.
+		const (
+			rowStartY   float32 = 44
+			rowStepY    float32 = 152
+			colGapTB    float32 = 28
+			subtreeGapX float32 = 36
+			leftPadX    float32 = 48
+		)
+		nextX := leftPadX
+		levelRight := map[int]float32{}
 
-	var layoutSubtree func(n *LayoutNode) (minY, maxY float32)
-	layoutSubtree = func(n *LayoutNode) (float32, float32) {
-		n.X = colStartX + float32(n.Level)*colStepX
-		kids := childrenVis[n.ID]
-		if len(kids) == 0 {
-			y := nextY
-			if lb := levelBottom[n.Level]; lb > y {
-				y = lb
+		var layoutTB func(n *LayoutNode) (minX, maxX float32)
+		layoutTB = func(n *LayoutNode) (float32, float32) {
+			n.Y = rowStartY + float32(n.Level)*rowStepY
+			kids := childrenVis[n.ID]
+			if len(kids) == 0 {
+				x := nextX
+				if lr := levelRight[n.Level]; lr > x {
+					x = lr
+				}
+				n.X = x
+				right := n.X + n.W + colGapTB
+				levelRight[n.Level] = right
+				if right > nextX {
+					nextX = right
+				}
+				return n.X, n.X + n.W
 			}
-			n.Y = y
+			var firstMin, lastMax float32
+			for i, k := range kids {
+				if i > 0 && n.Level <= 1 {
+					nextX += subtreeGapX
+				}
+				mn, mx := layoutTB(k)
+				if i == 0 || mn < firstMin {
+					firstMin = mn
+				}
+				if mx > lastMax {
+					lastMax = mx
+				}
+			}
+			mid := (firstMin + lastMax) * 0.5
+			n.X = mid - n.W*0.5
+			if n.X < leftPadX {
+				n.X = leftPadX
+			}
+			if lr := levelRight[n.Level]; lr > n.X {
+				n.X = lr
+			}
+			right := n.X + n.W + colGapTB
+			levelRight[n.Level] = right
+			if right > nextX {
+				nextX = right
+			}
+			if n.X < firstMin {
+				firstMin = n.X
+			}
+			if n.X+n.W > lastMax {
+				lastMax = n.X + n.W
+			}
+			return firstMin, lastMax
+		}
+
+		for i, rn := range visRoots {
+			if i > 0 {
+				nextX += subtreeGapX * 1.5
+			}
+			layoutTB(rn)
+		}
+	} else {
+		// Collision-free horizontal (Left-to-Right) tree layout with per-column monotonic bottom tracking.
+		const (
+			colStartX   float32 = 40
+			colGapX     float32 = 136
+			colStepX    float32 = 204 + colGapX
+			rowGapY     float32 = 22
+			subtreeGapY float32 = 24
+			topPadY     float32 = 48
+		)
+		nextY := topPadY
+		levelBottom := map[int]float32{}
+
+		var layoutSubtree func(n *LayoutNode) (minY, maxY float32)
+		layoutSubtree = func(n *LayoutNode) (float32, float32) {
+			n.X = colStartX + float32(n.Level)*colStepX
+			kids := childrenVis[n.ID]
+			if len(kids) == 0 {
+				y := nextY
+				if lb := levelBottom[n.Level]; lb > y {
+					y = lb
+				}
+				n.Y = y
+				bottom := n.Y + n.H + rowGapY
+				levelBottom[n.Level] = bottom
+				if bottom > nextY {
+					nextY = bottom
+				}
+				return n.Y, n.Y + n.H
+			}
+			var firstMin, lastMax float32
+			for i, k := range kids {
+				if i > 0 && n.Level <= 1 {
+					nextY += subtreeGapY
+				}
+				mn, mx := layoutSubtree(k)
+				if i == 0 || mn < firstMin {
+					firstMin = mn
+				}
+				if mx > lastMax {
+					lastMax = mx
+				}
+			}
+			mid := (firstMin + lastMax) * 0.5
+			n.Y = mid - n.H*0.5
+			if n.Y < topPadY {
+				n.Y = topPadY
+			}
+			if lb := levelBottom[n.Level]; lb > n.Y {
+				n.Y = lb
+			}
 			bottom := n.Y + n.H + rowGapY
 			levelBottom[n.Level] = bottom
 			if bottom > nextY {
 				nextY = bottom
 			}
-			return n.Y, n.Y + n.H
-		}
-		var firstMin, lastMax float32
-		for i, k := range kids {
-			if i > 0 && n.Level <= 1 {
-				nextY += subtreeGapY
+			if n.Y < firstMin {
+				firstMin = n.Y
 			}
-			mn, mx := layoutSubtree(k)
-			if i == 0 || mn < firstMin {
-				firstMin = mn
+			if n.Y+n.H > lastMax {
+				lastMax = n.Y + n.H
 			}
-			if mx > lastMax {
-				lastMax = mx
-			}
+			return firstMin, lastMax
 		}
-		mid := (firstMin + lastMax) * 0.5
-		n.Y = mid - n.H*0.5
-		if n.Y < topPadY {
-			n.Y = topPadY
-		}
-		if lb := levelBottom[n.Level]; lb > n.Y {
-			n.Y = lb
-		}
-		bottom := n.Y + n.H + rowGapY
-		levelBottom[n.Level] = bottom
-		if bottom > nextY {
-			nextY = bottom
-		}
-		if n.Y < firstMin {
-			firstMin = n.Y
-		}
-		if n.Y+n.H > lastMax {
-			lastMax = n.Y + n.H
-		}
-		return firstMin, lastMax
-	}
 
-	var maxY float32 = 520
-	for i, rn := range visRoots {
-		if i > 0 {
-			nextY += subtreeGapY * 1.5
-		}
-		_, mx := layoutSubtree(rn)
-		if mx > maxY {
-			maxY = mx
+		for i, rn := range visRoots {
+			if i > 0 {
+				nextY += subtreeGapY * 1.5
+			}
+			_, mx := layoutSubtree(rn)
+			if mx > maxY {
+				maxY = mx
+			}
 		}
 	}
 

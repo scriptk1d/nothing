@@ -35,14 +35,19 @@ type State struct {
 	CompactCanvas   *ui.Signal[bool]
 
 	// ReactFlow-aligned editor signals
-	SelectMode   *ui.Signal[bool]
-	Marquee      *ui.Signal[*SelectionBox]
-	ConnectMode  *ui.Signal[bool]
-	ConnectDraft *ui.Signal[*ConnectionDraft]
-	SnapToGrid   *ui.Signal[bool]
-	GridSize     float32
-	Background   *ui.Signal[BackgroundVariant]
-	Locked       *ui.Signal[bool]
+	SelectMode    *ui.Signal[bool]
+	Marquee       *ui.Signal[*SelectionBox]
+	ConnectMode   *ui.Signal[bool]
+	ConnectDraft  *ui.Signal[*ConnectionDraft]
+	SnapToGrid    *ui.Signal[bool]
+	GridSize      float32
+	Background    *ui.Signal[BackgroundVariant]
+	Locked        *ui.Signal[bool]
+	LayoutDir     *ui.Signal[LayoutDirection]
+	SnapGuides    *ui.Signal[[]SnapGuide]
+	JSONModalOpen *ui.Signal[bool]
+	JSONDraft     *ui.Signal[string]
+	JSONError     *ui.Signal[string]
 
 	canvasOriginX      float32
 	canvasOriginY      float32
@@ -82,6 +87,11 @@ func NewState() *State {
 		GridSize:        20,
 		Background:      ui.NewSignal(BgDots),
 		Locked:          ui.NewSignal(false),
+		LayoutDir:       ui.NewSignal(LayoutLR),
+		SnapGuides:      ui.NewSignalFunc([]SnapGuide(nil), nil),
+		JSONModalOpen:   ui.NewSignal(false),
+		JSONDraft:       ui.NewSignal(""),
+		JSONError:       ui.NewSignal(""),
 	}
 }
 
@@ -103,6 +113,7 @@ func (st *State) SetGraph(g *Graph, applyDefaultCollapse bool) {
 	st.SelectedEdgeID.Set("")
 	st.ConnectDraft.Set(nil)
 	st.Marquee.Set(nil)
+	st.SnapGuides.Set(nil)
 	if g != nil && applyDefaultCollapse {
 		st.CollapsedIDs.Set(DefaultCollapsedNodes(*g, 2))
 	}
@@ -138,6 +149,7 @@ func (st *State) FilterOptions() FilterOptions {
 		SearchQuery: st.SearchQuery.Peek(),
 		Collapsed:   st.CollapsedIDs.Peek(),
 		FocusNodeID: st.FocusNodeID.Peek(),
+		Direction:   st.LayoutDir.Peek(),
 	}
 }
 
@@ -1367,4 +1379,156 @@ func (st *State) ResetLayout() {
 		st.FitToLayout(fresh, st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != "")
 	}
 	st.Bump()
+}
+
+// SetLayoutDirection switches auto-layout orientation (LayoutLR or LayoutTB),
+// clears freeform position overrides so the tree reflows cleanly, and re-fits the camera.
+func (st *State) SetLayoutDirection(dir LayoutDirection) {
+	if st == nil {
+		return
+	}
+	if dir != LayoutTB {
+		dir = LayoutLR
+	}
+	st.LayoutDir.Set(dir)
+	st.AutoLayout()
+}
+
+// ToggleLayoutDirection switches between Horizontal (LR) and Vertical (TB) auto-layout.
+func (st *State) ToggleLayoutDirection() LayoutDirection {
+	if st == nil {
+		return LayoutLR
+	}
+	next := LayoutTB
+	if st.LayoutDir.Peek() == LayoutTB {
+		next = LayoutLR
+	}
+	st.SetLayoutDirection(next)
+	return next
+}
+
+// OpenJSONModal exports the current diagram JSON into JSONDraft and opens the modal.
+func (st *State) OpenJSONModal() {
+	if st == nil {
+		return
+	}
+	raw, err := st.Graph.Peek().ExportJSON()
+	if err != nil {
+		st.JSONError.Set(err.Error())
+		st.JSONDraft.Set("")
+	} else {
+		st.JSONError.Set("")
+		st.JSONDraft.Set(string(raw))
+	}
+	st.JSONModalOpen.Set(true)
+}
+
+// CloseJSONModal closes the JSON Import/Export modal and clears any error message.
+func (st *State) CloseJSONModal() {
+	if st == nil {
+		return
+	}
+	st.JSONModalOpen.Set(false)
+	st.JSONError.Set("")
+}
+
+// ApplyJSON parses raw JSON into a Graph, replaces the active diagram with undo support,
+// and closes the JSON modal on success.
+func (st *State) ApplyJSON(raw string) error {
+	if st == nil {
+		return nil
+	}
+	g, err := ImportJSON([]byte(raw))
+	if err != nil {
+		st.JSONError.Set("Invalid JSON: " + err.Error())
+		return err
+	}
+	st.pushUndo()
+	st.Graph.Set(g)
+	st.NodeOffsets.Set(map[string]Point{})
+	st.ClearSelection()
+	st.userPannedOrZoomed = false
+	st.JSONError.Set("")
+	st.JSONModalOpen.Set(false)
+	st.Bump()
+	return nil
+}
+
+// ComputeSnapGuides checks whether a dragged node's bounding box aligns within threshold
+// (in logical world pixels) with any other visible node's edges or centers. It returns
+// magnetically snapped (X, Y) coordinates and the active SnapGuide lines to draw.
+func ComputeSnapGuides(draggedID string, x, y, w, h float32, nodes []*LayoutNode, offs map[string]Point, threshold float32) (float32, float32, []SnapGuide) {
+	if threshold <= 0 {
+		threshold = 6
+	}
+	bestDX := threshold + 1
+	bestDY := threshold + 1
+	snapX := x
+	snapY := y
+	var vGuide *SnapGuide
+	var hGuide *SnapGuide
+
+	dLeft, dMidX, dRight := x, x+w*0.5, x+w
+	dTop, dMidY, dBottom := y, y+h*0.5, y+h
+
+	for _, other := range nodes {
+		if other == nil || other.ID == draggedID {
+			continue
+		}
+		o := offs[other.ID]
+		ox, oy := other.X+o.DX, other.Y+o.DY
+		oLeft, oMidX, oRight := ox, ox+other.W*0.5, ox+other.W
+		oTop, oMidY, oBottom := oy, oy+other.H*0.5, oy+other.H
+
+		xPairs := [][3]float32{
+			{dLeft, oLeft, 0},
+			{dMidX, oMidX, -w * 0.5},
+			{dRight, oRight, -w},
+			{dLeft, oRight, 0},
+			{dRight, oLeft, -w},
+		}
+		for _, pair := range xPairs {
+			diff := float32(math.Abs(float64(pair[0] - pair[1])))
+			if diff <= threshold && diff < bestDX {
+				bestDX = diff
+				snapX = pair[1] + pair[2]
+				vGuide = &SnapGuide{
+					Horizontal: false,
+					Pos:        pair[1],
+					Start:      minF(dTop, oTop) - 18,
+					End:        maxF(dBottom, oBottom) + 18,
+				}
+			}
+		}
+
+		yPairs := [][3]float32{
+			{dTop, oTop, 0},
+			{dMidY, oMidY, -h * 0.5},
+			{dBottom, oBottom, -h},
+			{dTop, oBottom, 0},
+			{dBottom, oTop, -h},
+		}
+		for _, pair := range yPairs {
+			diff := float32(math.Abs(float64(pair[0] - pair[1])))
+			if diff <= threshold && diff < bestDY {
+				bestDY = diff
+				snapY = pair[1] + pair[2]
+				hGuide = &SnapGuide{
+					Horizontal: true,
+					Pos:        pair[1],
+					Start:      minF(dLeft, oLeft) - 18,
+					End:        maxF(dRight, oRight) + 18,
+				}
+			}
+		}
+	}
+
+	var guides []SnapGuide
+	if vGuide != nil {
+		guides = append(guides, *vGuide)
+	}
+	if hGuide != nil {
+		guides = append(guides, *hGuide)
+	}
+	return snapX, snapY, guides
 }

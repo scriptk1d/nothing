@@ -81,6 +81,33 @@ const (
 	BgNone  BackgroundVariant = "none"
 )
 
+// LayoutDirection controls hierarchical auto-layout orientation.
+type LayoutDirection string
+
+const (
+	// LayoutLR arranges hierarchies horizontally from left to right (default).
+	LayoutLR LayoutDirection = "lr"
+	// LayoutTB arranges hierarchies vertically from top to bottom.
+	LayoutTB LayoutDirection = "tb"
+)
+
+// PortSide selects which side of a node card an edge attaches to.
+type PortSide string
+
+const (
+	// PortAuto uses Right->Left in LR layout and Bottom->Top in TB layout.
+	PortAuto   PortSide = ""
+	PortRight  PortSide = "right"
+	PortLeft   PortSide = "left"
+	PortTop    PortSide = "top"
+	PortBottom PortSide = "bottom"
+)
+
+// AllPortSides returns all explicit and automatic port sides in display order.
+func AllPortSides() []PortSide {
+	return []PortSide{PortAuto, PortRight, PortLeft, PortTop, PortBottom}
+}
+
 // NodePosition stores an explicit logical canvas coordinate for freeform node placement.
 type NodePosition struct {
 	X float32 `json:"x"`
@@ -130,15 +157,17 @@ type Node struct {
 
 // Edge defines a directed connection between two nodes.
 type Edge struct {
-	ID       string     `json:"id"`
-	FromID   string     `json:"from_id"`
-	ToID     string     `json:"to_id"`
-	Label    string     `json:"label,omitempty"`
-	Category string     `json:"category,omitempty"`
-	Accent   AccentTone `json:"accent,omitempty"`
-	Type     EdgeType   `json:"type,omitempty"` // defaults to EdgeBezier when empty
-	Dashed   bool       `json:"dashed,omitempty"`
-	Animated bool       `json:"animated,omitempty"`
+	ID         string     `json:"id"`
+	FromID     string     `json:"from_id"`
+	ToID       string     `json:"to_id"`
+	Label      string     `json:"label,omitempty"`
+	Category   string     `json:"category,omitempty"`
+	Accent     AccentTone `json:"accent,omitempty"`
+	Type       EdgeType   `json:"type,omitempty"` // defaults to EdgeBezier when empty
+	SourceSide PortSide   `json:"source_side,omitempty"`
+	TargetSide PortSide   `json:"target_side,omitempty"`
+	Dashed     bool       `json:"dashed,omitempty"`
+	Animated   bool       `json:"animated,omitempty"`
 }
 
 // NodeTemplate defines a reusable palette preset for spawning new nodes on the canvas.
@@ -313,12 +342,14 @@ type FilterOptions struct {
 	SearchQuery string          // case-insensitive substring filter
 	Collapsed   map[string]bool // node IDs currently collapsed
 	FocusNodeID string          // when non-empty, isolates this node's ancestor path + subtree
+	Direction   LayoutDirection // LayoutLR (default) or LayoutTB
 }
 
 // LayoutGraph is the filtered, laid-out visual graph ready for canvas rendering.
 type LayoutGraph struct {
 	Nodes          []*LayoutNode
 	Edges          []Edge
+	Direction      LayoutDirection
 	CanvasW        float32
 	CanvasH        float32
 	CategoryCounts map[string]int
@@ -348,4 +379,12 @@ type SelectionBox struct {
 	Y1 float32
 	X2 float32
 	Y2 float32
+}
+
+// SnapGuide represents a magnetic alignment helper line rendered during node dragging.
+type SnapGuide struct {
+	Horizontal bool    // true = horizontal line at Y=Pos; false = vertical line at X=Pos
+	Pos        float32 // logical world coordinate of the alignment axis
+	Start      float32 // logical start extent along the orthogonal axis
+	End        float32 // logical end extent along the orthogonal axis
 }

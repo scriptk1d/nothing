@@ -456,6 +456,38 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 						})
 					})
 
+					// Source & Target Port Sides (Auto / Right / Left / Top / Bottom)
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						ui.Text("Source Port").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
+							for _, ps := range AllPortSides() {
+								side := ps
+								components.ChipButton(formatPortSideLabel(side), "", edge.SourceSide == side, func() {
+									if st.UpdateEdge(edge.ID, func(e *Edge) {
+										e.SourceSide = side
+									}) && cfg.OnGraphChange != nil {
+										cfg.OnGraphChange(st.Graph.Peek())
+									}
+								})
+							}
+						})
+					})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						ui.Text("Target Port").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
+							for _, ps := range AllPortSides() {
+								side := ps
+								components.ChipButton(formatPortSideLabel(side), "", edge.TargetSide == side, func() {
+									if st.UpdateEdge(edge.ID, func(e *Edge) {
+										e.TargetSide = side
+									}) && cfg.OnGraphChange != nil {
+										cfg.OnGraphChange(st.Graph.Peek())
+									}
+								})
+							}
+						})
+					})
+
 					// Dashed style toggle
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 						ui.Text("Stroke Style").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
@@ -570,4 +602,19 @@ func renderToneSwatches(current AccentTone, onPick func(AccentTone)) {
 			)
 		}
 	})
+}
+
+func formatPortSideLabel(ps PortSide) string {
+	switch ps {
+	case PortRight:
+		return "Right"
+	case PortLeft:
+		return "Left"
+	case PortTop:
+		return "Top"
+	case PortBottom:
+		return "Bottom"
+	default:
+		return "Auto"
+	}
 }

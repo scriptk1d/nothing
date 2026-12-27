@@ -108,7 +108,7 @@ func Render(st *State, cfg Config) {
 		return false
 	}).Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
-		s.Background(s.Palette.Background),
+		s.Position(s.Relative), s.Background(s.Palette.Background),
 		s.Overflow(s.Clip),
 	).Children(func() {
 		ui.Dynamic(func() {
@@ -118,6 +118,7 @@ func Render(st *State, cfg Config) {
 			query := st.SearchQuery.Get()
 			collapsed := st.CollapsedIDs.Get()
 			focusID := st.FocusNodeID.Get()
+			layoutDir := st.LayoutDir.Get()
 
 			if g == nil || len(g.Nodes) == 0 {
 				var action func()
@@ -139,6 +140,7 @@ func Render(st *State, cfg Config) {
 				SearchQuery: query,
 				Collapsed:   collapsed,
 				FocusNodeID: focusID,
+				Direction:   layoutDir,
 			})
 			currentTree = tree
 
@@ -195,6 +197,11 @@ func Render(st *State, cfg Config) {
 					})
 				}
 			})
+		})
+		ui.Dynamic(func() {
+			if st.JSONModalOpen.Get() {
+				renderJSONModal(st, cfg)
+			}
 		})
 	})
 }
@@ -287,6 +294,19 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 					if cfg.OnGraphChange != nil {
 						cfg.OnGraphChange(st.Graph.Peek())
 					}
+				})
+				ui.Dynamic(func() {
+					isTB := st.LayoutDir.Get() == LayoutTB
+					lbl := "LR"
+					if isTB {
+						lbl = "TB"
+					}
+					components.ChipButton(lbl, "Toggle Horizontal (LR) / Vertical (TB) auto-layout", isTB, func() {
+						st.ToggleLayoutDirection()
+						if cfg.OnGraphChange != nil {
+							cfg.OnGraphChange(st.Graph.Peek())
+						}
+					})
 				})
 
 				components.GhostIconButton(icons.ArrowLeft, "Undo (Ctrl+Z)", false, func() {
@@ -534,10 +554,13 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				}
 				fo := offs[fn.ID]
 				to := offs[tn.ID]
-				x1 := r.X + (fn.X+fo.DX+fn.W)*scale + panX
-				y1 := r.Y + (fn.Y+fo.DY+fn.H*portYFrac(outSlots[e.FromID], idx))*scale + panY
-				x2 := r.X + (tn.X+to.DX)*scale + panX
-				y2 := r.Y + (tn.Y+to.DY+tn.H*portYFrac(inSlots[e.ToID], idx))*scale + panY
+				srcSide, dstSide := resolveEdgeSides(e, tree.Direction)
+				x1, y1 := portAnchor(fn, fo, srcSide, portYFrac(outSlots[e.FromID], idx), scale, panX, panY)
+				x2, y2 := portAnchor(tn, to, dstSide, portYFrac(inSlots[e.ToID], idx), scale, panX, panY)
+				x1 += r.X
+				y1 += r.Y
+				x2 += r.X
+				y2 += r.Y
 
 				col := ToneColor(e.Accent)
 				width := float32(1.8)
@@ -556,12 +579,12 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					}
 				}
 
-				path := buildEdgePath(e.Type, x1, y1, x2, y2, scale)
+				path := buildDirectionalEdgePath(e.Type, x1, y1, srcSide, x2, y2, dstSide, scale)
 				if e.Dashed || e.Animated {
 					path.Dash(0, 6*scale, 4*scale)
 				}
 				if e.ID == selectedEdgeID {
-					glow := buildEdgePath(e.Type, x1, y1, x2, y2, scale)
+					glow := buildDirectionalEdgePath(e.Type, x1, y1, srcSide, x2, y2, dstSide, scale)
 					p.StrokePath(&glow, 6.0, col.Alpha(0.22))
 				}
 				p.StrokePath(&path, width, col)
@@ -571,15 +594,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					dotD = 3
 				}
 				p.Fill(ui.Rect{X: x1 - dotD*0.5, Y: y1 - dotD*0.5, W: dotD, H: dotD}, col, dotD*0.5)
-
-				aw := float32(6.5) * scale
-				ah := float32(4.0) * scale
-				var arrow ui.Path
-				arrow.MoveTo(x2, y2)
-				arrow.LineTo(x2-aw, y2-ah)
-				arrow.LineTo(x2-aw, y2+ah)
-				arrow.Close()
-				p.FillPath(&arrow, col)
+				drawDirectionalArrow(p, x2, y2, dstSide, scale, col)
 			}
 
 			// Draw live interactive ConnectionDraft wire
@@ -623,6 +638,26 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					p.StrokePath(&box, 1.4, s.Palette.Accent)
 				}
 			}
+
+			// Draw live magnetic alignment SnapGuides while dragging nodes
+			for _, gLine := range st.SnapGuides.Peek() {
+				var gp ui.Path
+				if gLine.Horizontal {
+					gy := r.Y + gLine.Pos*scale + panY
+					gx1 := r.X + gLine.Start*scale + panX
+					gx2 := r.X + gLine.End*scale + panX
+					gp.MoveTo(gx1, gy)
+					gp.LineTo(gx2, gy)
+				} else {
+					gx := r.X + gLine.Pos*scale + panX
+					gy1 := r.Y + gLine.Start*scale + panY
+					gy2 := r.Y + gLine.End*scale + panY
+					gp.MoveTo(gx, gy1)
+					gp.LineTo(gx, gy2)
+				}
+				gp.Dash(0, 4, 3)
+				p.StrokePath(&gp, 1.2, s.Hex("#22d3ee"))
+			}
 		})
 
 		ui.Effect(func() {
@@ -635,6 +670,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			_ = st.SelectedEdgeID.Get()
 			_ = st.ConnectDraft.Get()
 			_ = st.Marquee.Get()
+			_ = st.SnapGuides.Get()
 			_ = st.Background.Get()
 			edgeCanvas.Repaint()
 		})
@@ -676,10 +712,9 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					offs := st.NodeOffsets.Get()
 					fo := offs[fn.ID]
 					to := offs[tn.ID]
-					x1 := (fn.X+fo.DX+fn.W)*scale + panX
-					y1 := (fn.Y+fo.DY+fn.H*fFrac)*scale + panY
-					x2 := (tn.X+to.DX)*scale + panX
-					y2 := (tn.Y+to.DY+tn.H*tFrac)*scale + panY
+					srcSide, dstSide := resolveEdgeSides(e, tree.Direction)
+					x1, y1 := portAnchor(fn, fo, srcSide, fFrac, scale, panX, panY)
+					x2, y2 := portAnchor(tn, to, dstSide, tFrac, scale, panX, panY)
 					midX := (x1 + x2) * 0.5
 					midY := (y1 + y2) * 0.5
 					if showPill {
@@ -950,12 +985,25 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					for k, v := range cur {
 						next[k] = v
 					}
-					for _, id := range dragIDs {
+					if len(dragIDs) == 1 {
+						id := dragIDs[0]
 						orig := origOffs[id]
 						if ln, ok := nodeByID[id]; ok {
-							snappedX := st.snapCoord(ln.X+orig.DX+dwx) - ln.X
-							snappedY := st.snapCoord(ln.Y+orig.DY+dwy) - ln.Y
-							next[id] = Point{DX: snappedX, DY: snappedY}
+							tx := st.snapCoord(ln.X + orig.DX + dwx)
+							ty := st.snapCoord(ln.Y + orig.DY + dwy)
+							sx, sy, guides := ComputeSnapGuides(id, tx, ty, ln.W, ln.H, tree.Nodes, cur, 6)
+							next[id] = Point{DX: sx - ln.X, DY: sy - ln.Y}
+							st.SnapGuides.Set(guides)
+						}
+					} else {
+						st.SnapGuides.Set(nil)
+						for _, id := range dragIDs {
+							orig := origOffs[id]
+							if ln, ok := nodeByID[id]; ok {
+								snappedX := st.snapCoord(ln.X+orig.DX+dwx) - ln.X
+								snappedY := st.snapCoord(ln.Y+orig.DY+dwy) - ln.Y
+								next[id] = Point{DX: snappedX, DY: snappedY}
+							}
 						}
 					}
 					st.NodeOffsets.Set(next)
@@ -1019,6 +1067,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					}
 				}
 			}
+			st.SnapGuides.Set(nil)
 			dragging = false
 		}
 	}).ContextMenu(func(m *ui.Menu) {
@@ -1601,6 +1650,10 @@ func renderFloatingZoom(st *State, cfg Config, tree LayoutGraph) {
 					st.Locked.Set(!st.Locked.Peek())
 				})
 			})
+			ui.Box().Style(s.Width(1), s.Height(14), s.Background(s.Palette.Border))
+			components.SecondaryButtonSM("JSON", func() {
+				st.OpenJSONModal()
+			})
 		}
 	})
 }
@@ -1647,4 +1700,197 @@ func maxF(a, b float32) float32 {
 		return a
 	}
 	return b
+}
+
+func resolveEdgeSides(e Edge, dir LayoutDirection) (PortSide, PortSide) {
+	src := e.SourceSide
+	dst := e.TargetSide
+	if src == PortAuto {
+		if dir == LayoutTB {
+			src = PortBottom
+		} else {
+			src = PortRight
+		}
+	}
+	if dst == PortAuto {
+		if dir == LayoutTB {
+			dst = PortTop
+		} else {
+			dst = PortLeft
+		}
+	}
+	return src, dst
+}
+
+func portAnchor(n *LayoutNode, off Point, side PortSide, frac, scale, panX, panY float32) (float32, float32) {
+	baseX := n.X + off.DX
+	baseY := n.Y + off.DY
+	switch side {
+	case PortLeft:
+		return baseX*scale + panX, (baseY+n.H*frac)*scale + panY
+	case PortTop:
+		return (baseX+n.W*frac)*scale + panX, baseY*scale + panY
+	case PortBottom:
+		return (baseX+n.W*frac)*scale + panX, (baseY+n.H)*scale + panY
+	default: // PortRight
+		return (baseX+n.W)*scale + panX, (baseY+n.H*frac)*scale + panY
+	}
+}
+
+func portNormal(side PortSide) (float32, float32) {
+	switch side {
+	case PortLeft:
+		return -1, 0
+	case PortTop:
+		return 0, -1
+	case PortBottom:
+		return 0, 1
+	default: // PortRight
+		return 1, 0
+	}
+}
+
+func buildDirectionalEdgePath(et EdgeType, x1, y1 float32, srcSide PortSide, x2, y2 float32, dstSide PortSide, scale float32) ui.Path {
+	if srcSide == PortRight && dstSide == PortLeft {
+		return buildEdgePath(et, x1, y1, x2, y2, scale)
+	}
+	var path ui.Path
+	path.MoveTo(x1, y1)
+	switch et {
+	case EdgeStraight:
+		path.LineTo(x2, y2)
+	case EdgeStep:
+		if srcSide == PortBottom || srcSide == PortTop {
+			midY := (y1 + y2) * 0.5
+			path.LineTo(x1, midY)
+			path.LineTo(x2, midY)
+			path.LineTo(x2, y2)
+		} else {
+			midX := (x1 + x2) * 0.5
+			path.LineTo(midX, y1)
+			path.LineTo(midX, y2)
+			path.LineTo(x2, y2)
+		}
+	case EdgeSmoothStep:
+		if srcSide == PortBottom || srcSide == PortTop {
+			midY := (y1 + y2) * 0.5
+			dx := x2 - x1
+			absDX := float32(math.Abs(float64(dx)))
+			rad := float32(10) * scale
+			if half := absDX * 0.5; half < rad {
+				rad = half
+			}
+			if halfY := float32(math.Abs(float64(midY-y1))) * 0.5; halfY < rad {
+				rad = halfY
+			}
+			if rad < 1.5 {
+				path.LineTo(x1, midY)
+				path.LineTo(x2, midY)
+				path.LineTo(x2, y2)
+			} else {
+				signX := float32(1)
+				if dx < 0 {
+					signX = -1
+				}
+				signY := float32(1)
+				if midY < y1 {
+					signY = -1
+				}
+				path.LineTo(x1, midY-rad*signY)
+				path.QuadTo(x1, midY, x1+rad*signX, midY)
+				path.LineTo(x2-rad*signX, midY)
+				path.QuadTo(x2, midY, x2, midY+rad*signY)
+				path.LineTo(x2, y2)
+			}
+		} else {
+			return buildEdgePath(EdgeSmoothStep, x1, y1, x2, y2, scale)
+		}
+	default: // EdgeBezier with port-aware tangent normals
+		nx1, ny1 := portNormal(srcSide)
+		nx2, ny2 := portNormal(dstSide)
+		dist := float32(math.Hypot(float64(x2-x1), float64(y2-y1)))
+		ctrl := dist * 0.42
+		if minC := float32(34) * scale; ctrl < minC {
+			ctrl = minC
+		}
+		path.CubeTo(
+			x1+nx1*ctrl, y1+ny1*ctrl,
+			x2+nx2*ctrl, y2+ny2*ctrl,
+			x2, y2,
+		)
+	}
+	return path
+}
+
+func drawDirectionalArrow(p *ui.Painter, x2, y2 float32, dstSide PortSide, scale float32, col s.Color) {
+	aw := float32(6.5) * scale
+	ah := float32(4.0) * scale
+	var arrow ui.Path
+	arrow.MoveTo(x2, y2)
+	switch dstSide {
+	case PortRight:
+		arrow.LineTo(x2+aw, y2-ah)
+		arrow.LineTo(x2+aw, y2+ah)
+	case PortTop:
+		arrow.LineTo(x2-ah, y2-aw)
+		arrow.LineTo(x2+ah, y2-aw)
+	case PortBottom:
+		arrow.LineTo(x2-ah, y2+aw)
+		arrow.LineTo(x2+ah, y2+aw)
+	default: // PortLeft
+		arrow.LineTo(x2-aw, y2-ah)
+		arrow.LineTo(x2-aw, y2+ah)
+	}
+	arrow.Close()
+	p.FillPath(&arrow, col)
+}
+
+func renderJSONModal(st *State, cfg Config) {
+	ui.Box().OnClick(func() {
+		st.CloseJSONModal()
+	}).Style(
+		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+		s.Background(s.RGBA(0, 0, 0, 0.48)),
+		s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		ui.Column().OnClick(func() {}).Style(
+			s.Width(540), s.Height(420), s.Radius(12), s.Padding(16), s.Gap(10),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(0, 0, 0, 0.42)}),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text("Diagram JSON Export / Import").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+					ui.Text("Copy the serialized diagram or paste JSON to replace the canvas (Undo supported).").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+				})
+				components.GhostIconButton(icons.Close, "Close JSON dialog", false, func() {
+					st.CloseJSONModal()
+				})
+			})
+
+			ui.TextInput(st.JSONDraft).Placeholder("Paste topology JSON here...").Style(
+				s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(10), s.Radius(8),
+				s.FontSize(11), s.Background(s.Palette.Background), s.TextColor(s.Palette.Text),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			)
+
+			ui.Dynamic(func() {
+				if errMsg := st.JSONError.Get(); errMsg != "" {
+					ui.Text(errMsg).Style(s.FontSize(10.5), s.TextColor(s.Hex("#f43f5e")))
+				}
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(8)).Children(func() {
+				components.SecondaryButtonSM("Close", func() {
+					st.CloseJSONModal()
+				})
+				components.PrimaryButtonSM("Apply JSON", func() {
+					if err := st.ApplyJSON(st.JSONDraft.Peek()); err == nil && cfg.OnGraphChange != nil {
+						cfg.OnGraphChange(st.Graph.Peek())
+					}
+				})
+			})
+		})
+	})
 }

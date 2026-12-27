@@ -359,3 +359,73 @@ func TestMultiSelectAlignGroupDragClearAndKeyboardShortcuts(t *testing.T) {
 		t.Fatalf("expected 3 nodes restored after Ctrl+Z, got %d", len(st.Graph.Peek().Nodes))
 	}
 }
+
+func TestVerticalLayoutSnapGuidesPortsAndJSONModal(t *testing.T) {
+	g := BuildSampleGraph()
+	st := NewState()
+	st.SetGraph(&g, true)
+
+	// Toggle to vertical (Top-to-Bottom) layout and verify zero horizontal overlap per row.
+	if st.ToggleLayoutDirection() != LayoutTB {
+		t.Fatal("expected ToggleLayoutDirection to switch to LayoutTB")
+	}
+	tbTree := BuildLayout(*st.Graph.Peek(), st.FilterOptions())
+	if tbTree.Direction != LayoutTB {
+		t.Fatalf("expected LayoutTB direction, got %q", tbTree.Direction)
+	}
+	byLevel := map[int][]*LayoutNode{}
+	for _, n := range tbTree.Nodes {
+		byLevel[n.Level] = append(byLevel[n.Level], n)
+	}
+	for lvl, nodes := range byLevel {
+		for i := 0; i < len(nodes); i++ {
+			for j := i + 1; j < len(nodes); j++ {
+				a, b := nodes[i], nodes[j]
+				if a.X < b.X+b.W && b.X < a.X+a.W {
+					t.Fatalf("TB horizontal overlap at level %d between %s [%.1f..%.1f] and %s [%.1f..%.1f]",
+						lvl, a.ID, a.X, a.X+a.W, b.ID, b.X, b.X+b.W)
+				}
+			}
+		}
+	}
+
+	// Verify resolveEdgeSides defaults and explicit overrides.
+	if sSide, dSide := resolveEdgeSides(Edge{}, LayoutLR); sSide != PortRight || dSide != PortLeft {
+		t.Fatalf("unexpected LR default sides: %q -> %q", sSide, dSide)
+	}
+	if sSide, dSide := resolveEdgeSides(Edge{}, LayoutTB); sSide != PortBottom || dSide != PortTop {
+		t.Fatalf("unexpected TB default sides: %q -> %q", sSide, dSide)
+	}
+	if sSide, dSide := resolveEdgeSides(Edge{SourceSide: PortTop, TargetSide: PortRight}, LayoutLR); sSide != PortTop || dSide != PortRight {
+		t.Fatalf("unexpected explicit port sides: %q -> %q", sSide, dSide)
+	}
+
+	// Verify ComputeSnapGuides snaps within 6px threshold and returns guide lines.
+	nodes := []*LayoutNode{
+		{Node: Node{ID: "a"}, X: 100, Y: 200, W: 200, H: 60},
+		{Node: Node{ID: "b"}, X: 104, Y: 320, W: 200, H: 60},
+	}
+	sx, sy, guides := ComputeSnapGuides("b", 104, 320, 200, 60, nodes, map[string]Point{}, 6)
+	if sx != 100 || sy != 320 || len(guides) != 1 || guides[0].Horizontal {
+		t.Fatalf("expected vertical snap to X=100, got (%.1f, %.1f) guides=%+v", sx, sy, guides)
+	}
+
+	// Verify JSON modal export, invalid JSON error handling, and valid JSON apply + undo.
+	st.OpenJSONModal()
+	if !st.JSONModalOpen.Peek() || st.JSONDraft.Peek() == "" {
+		t.Fatal("expected OpenJSONModal to populate JSONDraft and open modal")
+	}
+	if err := st.ApplyJSON("{bad json"); err == nil || st.JSONError.Peek() == "" || !st.JSONModalOpen.Peek() {
+		t.Fatal("expected invalid JSON to set JSONError and keep modal open")
+	}
+	validJSON := `{"title":"Imported","nodes":[{"id":"n1","title":"Alpha"},{"id":"n2","title":"Beta","parent_id":"n1"}],"edges":[{"id":"e1","from_id":"n1","to_id":"n2","source_side":"bottom","target_side":"top"}]}`
+	if err := st.ApplyJSON(validJSON); err != nil {
+		t.Fatalf("expected valid ApplyJSON to succeed: %v", err)
+	}
+	if st.JSONModalOpen.Peek() || len(st.Graph.Peek().Nodes) != 2 {
+		t.Fatalf("expected modal closed and 2 imported nodes, got open=%v nodes=%d", st.JSONModalOpen.Peek(), len(st.Graph.Peek().Nodes))
+	}
+	if !st.Undo() || len(st.Graph.Peek().Nodes) != len(g.Nodes) {
+		t.Fatal("expected Undo to restore original graph after ApplyJSON")
+	}
+}
