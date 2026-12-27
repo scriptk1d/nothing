@@ -26,7 +26,7 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
     <td><img src="docs/screenshots/topology-light.png" alt="Topology Light" /></td>
   </tr>
   <tr>
-    <td align="center"><b>Catppuccin Mocha</b> — 4-level collapsible tree, mid-edge protocol pills, floating HUDs &amp; Node Inspector</td>
+    <td align="center"><b>Catppuccin Mocha</b> — ReactFlow-aligned diagram editor: drag-to-connect handles, node palette, MiniMap &amp; live Node/Edge Inspector</td>
     <td align="center"><b>Catppuccin Latte</b> — automatic OKLab light-theme contrast &amp; surface derivation</td>
   </tr>
 </table>
@@ -65,7 +65,7 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 | Package | Purpose | Key Exports |
 | :--- | :--- | :--- |
 | `github.com/scriptk1d/nothing` | High-level facade | `NewThemeManager`, `NewTopologyState`, `NewWindowManager`, `NewSplitTree`, `NewKeymapRegistry`, `NewPaletteController`, `BindThemeAndZoom` |
-| `github.com/scriptk1d/nothing/topology` | 4-level collapsible Network Topology canvas & Inspector | `Graph`, `Node`, `Edge`, `BuildLayout`, `DefaultCollapsedNodes`, `BuildSampleGraph`, `State`, `Config`, `Render` |
+| `github.com/scriptk1d/nothing/topology` | ReactFlow-aligned interactive node-graph & flow diagram editor | `Graph`, `Node`, `Edge`, `EdgeType`, `BackgroundVariant`, `NodeTemplate`, `AddNode`/`AddEdge`/`Undo`/`Redo`/`AutoLayout`, `ExportJSON`/`ImportJSON`, `State`, `Config`, `Render` |
 | `github.com/scriptk1d/nothing/window` | Frameless GPU titlebar, z-ordered floating sub-windows & tab strip | `RenderTitleBar`, `RenderWindowControls`, `Manager`, `SubWindow`, `RenderLayer`, `RenderTabStrip`, `BuiltInTabColorPresets` |
 | `github.com/scriptk1d/nothing/theme` | OKLab UI theme derivation, 617 built-in schemes & 16-color editor | `Manager`, `DeriveUITheme`, `List`, `Featured`, `ParseGhostty`, `ParseJSON`, `ParseTOML`, `RenderEditor` |
 | `github.com/scriptk1d/nothing/components` | Buttons, cards, badges, modals, ISO 9241-115 inputs, sortable tables & zoom | `PrimaryButton`, `SecondaryButton`, `DangerButton`, `Alert`, `ProgressBar`, `ToggleSwitch`, `Checkbox`, `SegmentedControl`, `Avatar`, `Card`, `StatusBadge`, `InfoHelpPopover`, `SearchInput`, `SortableHeaderCell`, `ZoomController` |

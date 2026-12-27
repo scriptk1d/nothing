@@ -16,12 +16,15 @@ import (
 	"github.com/scriptk1d/nothing/icons"
 )
 
-// Config customizes the Topology canvas, HUD overlays, and optional host-app hooks.
+// Config customizes the Topology studio, editor tools, HUD overlays, and host-app hooks.
 type Config struct {
+	Editable          bool
 	ShowToolbar       bool
+	ShowNodePalette   bool
 	ShowStatsBar      bool
 	ShowLegend        bool
 	ShowZoomBar       bool
+	ShowMiniMap       bool
 	ShowInspector     bool
 	InspectorWidth    float32
 	SearchPlaceholder string
@@ -30,44 +33,66 @@ type Config struct {
 	EmptyTitle        string
 	EmptyDescription  string
 
+	// NodeTemplates populates the Quick-Add palette and canvas context menu.
+	// Defaults to DefaultNodeTemplates() when empty.
+	NodeTemplates []NodeTemplate
+
 	// Optional callbacks for host applications.
 	OnRefresh             func()
 	OnCopy                func(text string)
 	OnNodeSelect          func(n *LayoutNode)
+	OnEdgeSelect          func(e Edge)
+	OnNodeAdd             func(n Node)
+	OnNodeDelete          func(id string)
+	OnConnect             func(e Edge)
+	OnEdgeDelete          func(id string)
+	OnGraphChange         func(g *Graph)
 	OnNodeContextMenu     func(m *ui.Menu, n *LayoutNode)
 	RenderToolbarExtra    func()
 	RenderInspectorFooter func(n *LayoutNode)
 }
 
-// DefaultConfig returns sensible defaults for a full-featured Topology canvas.
+func (c Config) nodeTemplates() []NodeTemplate {
+	if len(c.NodeTemplates) > 0 {
+		return c.NodeTemplates
+	}
+	return DefaultNodeTemplates()
+}
+
+// DefaultConfig returns sensible defaults for a full-featured ReactFlow-aligned
+// interactive Topology canvas and diagram editor.
 func DefaultConfig() Config {
 	return Config{
+		Editable:          true,
 		ShowToolbar:       true,
+		ShowNodePalette:   true,
 		ShowStatsBar:      true,
 		ShowLegend:        true,
 		ShowZoomBar:       true,
+		ShowMiniMap:       true,
 		ShowInspector:     true,
-		InspectorWidth:    268,
+		InspectorWidth:    276,
 		SearchPlaceholder: "Filter nodes, labels, metadata...",
-		EmptyTitle:        "No Topology Graph Loaded",
-		EmptyDescription:  "Pass a Graph to State.SetGraph to visualize hierarchical nodes, routes, and dependencies.",
+		EmptyTitle:        "Empty Topology Canvas",
+		EmptyDescription:  "Click + Node to start drawing a flow diagram, or pass a Graph to State.SetGraph.",
 	}
 }
 
-// Render mounts the Topology studio: toolbar, 5-layer infinite canvas with floating
-// HUDs, and collapsible right-side Node Inspector.
+// Render mounts the Topology studio: toolbar, 5-layer infinite canvas with
+// interactive source/target connection handles, floating HUDs, MiniMap, and
+// collapsible right-side Node & Edge Inspector.
 func Render(st *State, cfg Config) {
 	if st == nil {
 		return
 	}
 	if cfg.InspectorWidth <= 0 {
-		cfg.InspectorWidth = 268
+		cfg.InspectorWidth = 276
 	}
 	if cfg.SearchPlaceholder == "" {
 		cfg.SearchPlaceholder = "Filter nodes, labels, metadata..."
 	}
 	if cfg.EmptyTitle == "" {
-		cfg.EmptyTitle = "No Topology Graph Loaded"
+		cfg.EmptyTitle = "Empty Topology Canvas"
 	}
 
 	ui.Column().Style(
@@ -84,7 +109,17 @@ func Render(st *State, cfg Config) {
 			focusID := st.FocusNodeID.Get()
 
 			if g == nil || len(g.Nodes) == 0 {
-				components.RenderEmptyState(icons.Globe, cfg.EmptyTitle, cfg.EmptyDescription, nil)
+				var action func()
+				if cfg.Editable {
+					action = func() {
+						tpl := cfg.nodeTemplates()[0]
+						id := st.AddNodeAt(tpl, 180, 160)
+						if id != "" && cfg.OnGraphChange != nil {
+							cfg.OnGraphChange(st.Graph.Peek())
+						}
+					}
+				}
+				components.RenderEmptyState(icons.Globe, cfg.EmptyTitle, cfg.EmptyDescription, action)
 				return
 			}
 
@@ -101,6 +136,10 @@ func Render(st *State, cfg Config) {
 					nodeByID[n.ID] = n
 				}
 			}
+			edgeByID := make(map[string]Edge, len(tree.Edges))
+			for _, e := range tree.Edges {
+				edgeByID[e.ID] = e
+			}
 
 			if cfg.ShowToolbar {
 				renderToolbar(st, cfg, g, tree, nodeByID)
@@ -113,15 +152,20 @@ func Render(st *State, cfg Config) {
 
 				if cfg.ShowInspector {
 					ui.Dynamic(func() {
-						selID := st.SelectedNodeID.Get()
-						if selID == "" {
-							return
+						selNodeID := st.SelectedNodeID.Get()
+						selEdgeID := st.SelectedEdgeID.Get()
+						if selNodeID != "" {
+							if node := nodeByID[selNodeID]; node != nil {
+								renderNodeInspector(st, cfg, node)
+								return
+							}
 						}
-						node := nodeByID[selID]
-						if node == nil {
-							return
+						if selEdgeID != "" {
+							if edge, ok := edgeByID[selEdgeID]; ok {
+								renderEdgeInspector(st, cfg, edge, nodeByID)
+								return
+							}
 						}
-						renderInspector(st, cfg, node)
 					})
 				}
 			})
@@ -182,7 +226,44 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
-			ui.Box().Style(s.Width(200), s.Shrink(0)).Children(func() {
+			if cfg.Editable {
+				components.PrimaryButtonSM("+ Node", func() {
+					spawnTemplateAtCenter(st, cfg, cfg.nodeTemplates()[0])
+				})
+
+				ui.Dynamic(func() {
+					connecting := st.ConnectMode.Get()
+					components.ChipButton("Connect", "Click two nodes to link them (or drag any right handle)", connecting, func() {
+						next := !st.ConnectMode.Peek()
+						st.ConnectMode.Set(next)
+						if !next {
+							st.ConnectDraft.Set(nil)
+						}
+					})
+				})
+
+				components.SecondaryButtonSM("Auto Layout", func() {
+					st.AutoLayout()
+					if cfg.OnGraphChange != nil {
+						cfg.OnGraphChange(st.Graph.Peek())
+					}
+				})
+
+				components.GhostIconButton(icons.ArrowLeft, "Undo", false, func() {
+					if st.Undo() && cfg.OnGraphChange != nil {
+						cfg.OnGraphChange(st.Graph.Peek())
+					}
+				})
+				components.GhostIconButton(icons.ArrowRight, "Redo", false, func() {
+					if st.Redo() && cfg.OnGraphChange != nil {
+						cfg.OnGraphChange(st.Graph.Peek())
+					}
+				})
+
+				ui.Box().Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
+			}
+
+			ui.Box().Style(s.Width(180), s.Shrink(0)).Children(func() {
 				components.SearchInput(st.SearchQuery, components.SearchInputOptions{
 					Placeholder: func() string { return cfg.SearchPlaceholder },
 				})
@@ -195,6 +276,30 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 			}
 		})
 	})
+}
+
+func spawnTemplateAtCenter(st *State, cfg Config, tpl NodeTemplate) {
+	cx, cy := st.ViewportCenterWorld()
+	// Slight cascade jitter so repeated clicks do not stack identically.
+	jitter := float32((st.nextSeq % 5) * 24)
+	x := cx - 102 + jitter
+	y := cy - 32 + jitter
+	id := st.AddNodeAt(tpl, x, y)
+	if id != "" {
+		if cfg.OnNodeAdd != nil {
+			if g := st.Graph.Peek(); g != nil {
+				for _, n := range g.Nodes {
+					if n.ID == id {
+						cfg.OnNodeAdd(n)
+						break
+					}
+				}
+			}
+		}
+		if cfg.OnGraphChange != nil {
+			cfg.OnGraphChange(st.Graph.Peek())
+		}
+	}
 }
 
 func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID map[string]*LayoutNode) {
@@ -220,26 +325,49 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 	}
 
 	var panning bool
+	var panMoved bool
 	var panStartX, panStartY float32
 	var origPanX, origPanY float32
+	var lastContextWorldX, lastContextWorldY float32
 
 	ui.Box().OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 {
 				panning = true
+				panMoved = false
 				panStartX = ev.Window.X
 				panStartY = ev.Window.Y
 				origPanX = st.PanX.Peek()
 				origPanY = st.PanY.Peek()
+			} else if ev.Button == 2 {
+				lastContextWorldX, lastContextWorldY = st.ScreenToWorld(
+					ev.Window.X-st.canvasOriginX,
+					ev.Window.Y-st.canvasOriginY,
+				)
 			}
 		case ui.PointerMove:
 			if panning {
-				st.PanX.Set(origPanX + (ev.Window.X - panStartX))
-				st.PanY.Set(origPanY + (ev.Window.Y - panStartY))
+				dx := ev.Window.X - panStartX
+				dy := ev.Window.Y - panStartY
+				if math.Abs(float64(dx)) > 3 || math.Abs(float64(dy)) > 3 {
+					panMoved = true
+				}
+				st.PanX.Set(origPanX + dx)
+				st.PanY.Set(origPanY + dy)
 				st.userPannedOrZoomed = true
+			} else if draft := st.ConnectDraft.Peek(); draft != nil {
+				wx, wy := st.ScreenToWorld(ev.Window.X-st.canvasOriginX, ev.Window.Y-st.canvasOriginY)
+				cp := *draft
+				cp.CursorX = wx
+				cp.CursorY = wy
+				cp.HoverNodeID = hitTestNodeWorld(tree.Nodes, st.NodeOffsets.Peek(), wx, wy, draft.FromNodeID)
+				st.ConnectDraft.Set(&cp)
 			}
 		case ui.PointerRelease, ui.PointerCancel:
+			if panning && !panMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
+				st.ClearSelection()
+			}
 			panning = false
 		}
 	}).OnScroll(func(ev ui.ScrollEvent) bool {
@@ -257,16 +385,20 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 		}
 		st.ZoomAt(delta, ax, ay)
 		return true
+	}).ContextMenu(func(m *ui.Menu) {
+		buildCanvasContextMenu(m, st, cfg, tree, lastContextWorldX, lastContextWorldY)
 	}).Style(
 		s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 		s.Position(s.Relative), s.Overflow(s.Clip),
 		s.Background(s.Palette.Background),
 	).Children(func() {
-		// Layer 1: Panning/zooming dot-grid + cubic Bezier edges
+		// Layer 1: Infinite Background Pattern + Edges + Live Connection Draft Wire
 		edgeCanvas := ui.Box().Style(
 			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 			s.Cursor(s.CursorGrab),
 		).Draw(func(p *ui.Painter, r ui.Rect) {
+			st.canvasOriginX = r.X
+			st.canvasOriginY = r.Y
 			prevW, prevH := st.viewportW, st.viewportH
 			st.viewportW = r.W
 			st.viewportH = r.H
@@ -280,7 +412,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				if !st.userPannedOrZoomed && len(tree.Nodes) > 0 && (prevW <= 0 || prevH <= 0 || dw > 40 || dh > 40) {
 					st.lastFittedW = r.W
 					st.lastFittedH = r.H
-					st.FitToLayout(tree, cfg.ShowInspector && st.SelectedNodeID.Peek() != "")
+					st.FitToLayout(tree, cfg.ShowInspector && (st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != ""))
 				}
 			}
 
@@ -292,29 +424,12 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			panX := st.PanX.Peek()
 			panY := st.PanY.Peek()
 			offs := st.NodeOffsets.Peek()
-			selectedID := st.SelectedNodeID.Peek()
+			selectedNodeID := st.SelectedNodeID.Peek()
+			selectedEdgeID := st.SelectedEdgeID.Peek()
 
-			// Dot-grid background
-			step := float32(26) * scale
-			if step < 12 {
-				step = 12
-			}
-			offX := float32(math.Mod(float64(panX), float64(step)))
-			if offX < 0 {
-				offX += step
-			}
-			offY := float32(math.Mod(float64(panY), float64(step)))
-			if offY < 0 {
-				offY += step
-			}
-			gridDot := s.RGBA(128, 138, 168, 0.22)
-			for gx := r.X + offX; gx < r.X+r.W; gx += step {
-				for gy := r.Y + offY; gy < r.Y+r.H; gy += step {
-					p.Fill(ui.Rect{X: gx, Y: gy, W: 1.5, H: 1.5}, gridDot, 1)
-				}
-			}
+			drawCanvasBackground(p, r, st.Background.Peek(), scale, panX, panY)
 
-			// Cubic Bezier edges
+			// Draw all edges (Bezier, Step, or Straight)
 			for idx, e := range tree.Edges {
 				fn, ok1 := nodeByID[e.FromID]
 				tn, ok2 := nodeByID[e.ToID]
@@ -328,16 +443,16 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				x2 := r.X + (tn.X+to.DX)*scale + panX
 				y2 := r.Y + (tn.Y+to.DY+tn.H*portYFrac(inSlots[e.ToID], idx))*scale + panY
 
-				dx := float32(math.Abs(float64(x2 - x1)))
-				ctrlOffset := dx * 0.48
-				if ctrlOffset < 42*scale {
-					ctrlOffset = 42 * scale
-				}
-
 				col := ToneColor(e.Accent)
 				width := float32(1.8)
-				incident := selectedID != "" && (e.FromID == selectedID || e.ToID == selectedID)
-				if selectedID != "" {
+				if selectedEdgeID != "" {
+					if e.ID == selectedEdgeID {
+						width = 3.0
+					} else {
+						col = col.Alpha(0.28)
+					}
+				} else if selectedNodeID != "" {
+					incident := e.FromID == selectedNodeID || e.ToID == selectedNodeID
 					if incident {
 						width = 2.6
 					} else {
@@ -345,11 +460,13 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					}
 				}
 
-				var path ui.Path
-				path.MoveTo(x1, y1)
-				path.CubeTo(x1+ctrlOffset, y1, x2-ctrlOffset, y2, x2, y2)
-				if e.Dashed {
+				path := buildEdgePath(e.Type, x1, y1, x2, y2, scale)
+				if e.Dashed || e.Animated {
 					path.Dash(0, 6*scale, 4*scale)
+				}
+				if e.ID == selectedEdgeID {
+					glow := buildEdgePath(e.Type, x1, y1, x2, y2, scale)
+					p.StrokePath(&glow, 6.0, col.Alpha(0.22))
 				}
 				p.StrokePath(&path, width, col)
 
@@ -368,6 +485,29 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				arrow.Close()
 				p.FillPath(&arrow, col)
 			}
+
+			// Draw live interactive ConnectionDraft wire (ReactFlow drag-to-connect preview)
+			if draft := st.ConnectDraft.Peek(); draft != nil {
+				x1 := r.X + draft.FromX*scale + panX
+				y1 := r.Y + draft.FromY*scale + panY
+				x2 := r.X + draft.CursorX*scale + panX
+				y2 := r.Y + draft.CursorY*scale + panY
+				if draft.HoverNodeID != "" {
+					if tn, ok := nodeByID[draft.HoverNodeID]; ok {
+						to := offs[tn.ID]
+						x2 = r.X + (tn.X+to.DX)*scale + panX
+						y2 = r.Y + (tn.Y+to.DY+tn.H*0.5)*scale + panY
+					}
+				}
+				wireCol := s.Palette.Accent
+				if draft.HoverNodeID != "" {
+					wireCol = s.Hex("#34d399")
+				}
+				wire := buildEdgePath(EdgeBezier, x1, y1, x2, y2, scale)
+				wire.Dash(0, 6*scale, 4*scale)
+				p.StrokePath(&wire, 2.4, wireCol)
+				p.Fill(ui.Rect{X: x2 - 4, Y: y2 - 4, W: 8, H: 8}, wireCol, 4)
+			}
 		})
 
 		ui.Effect(func() {
@@ -376,27 +516,39 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			_ = st.PanY.Get()
 			_ = st.NodeOffsets.Get()
 			_ = st.SelectedNodeID.Get()
+			_ = st.SelectedEdgeID.Get()
+			_ = st.ConnectDraft.Get()
+			_ = st.Background.Get()
 			edgeCanvas.Repaint()
 		})
 
-		// Layer 2: Mid-edge pill badges (suppressed when fan-out > 6)
+		// Layer 2: Clickable Mid-Edge Pill Badges & Selection Handles
 		for edgeIdx, edgeItem := range tree.Edges {
 			e := edgeItem
-			if e.Label == "" || len(outSlots[e.FromID]) > 6 {
-				continue
-			}
 			fn, ok1 := nodeByID[e.FromID]
 			tn, ok2 := nodeByID[e.ToID]
 			if !ok1 || !ok2 {
+				continue
+			}
+			showPill := e.Label != "" && len(outSlots[e.FromID]) <= 6
+			if !showPill && !cfg.Editable {
 				continue
 			}
 			col := ToneColor(e.Accent)
 			fFrac := portYFrac(outSlots[e.FromID], edgeIdx)
 			tFrac := portYFrac(inSlots[e.ToID], edgeIdx)
 
-			ui.Row().PassThrough(true).Style(
+			ui.Row().OnClick(func() {
+				st.SelectEdge(e.ID)
+				if cfg.OnEdgeSelect != nil {
+					cfg.OnEdgeSelect(e)
+				}
+			}).ContextMenu(func(m *ui.Menu) {
+				buildEdgeContextMenu(m, st, cfg, e)
+			}).Style(
 				s.Position(s.Absolute),
 				s.Align(s.Center), s.Justify(s.Center),
+				s.Cursor(s.CursorPointer),
 				s.Dynamic(func() s.Attr {
 					scale := float32(st.ZoomPercent.Get()) / 100.0
 					if scale < 0.35 {
@@ -413,60 +565,175 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					y2 := (tn.Y+to.DY+tn.H*tFrac)*scale + panY
 					midX := (x1 + x2) * 0.5
 					midY := (y1 + y2) * 0.5
-					boxW := clampF(92*scale, 58, 110)
-					boxH := clampF(18*scale, 14, 22)
-					return s.Of(
-						s.Left(midX-boxW*0.5),
-						s.Top(midY-boxH*0.5),
-						s.Width(boxW),
-						s.Height(boxH),
-					)
+					if showPill {
+						boxW := clampF(92*scale, 58, 114)
+						boxH := clampF(18*scale, 14, 22)
+						return s.Of(s.Left(midX-boxW*0.5), s.Top(midY-boxH*0.5), s.Width(boxW), s.Height(boxH))
+					}
+					return s.Of(s.Left(midX-7), s.Top(midY-7), s.Width(14), s.Height(14))
 				}),
 			).Children(func() {
-				ui.Box().Style(
-					s.Padding(0, 5), s.Radius(4),
-					s.Background(s.Palette.Surface),
-					s.BorderWidth(1), s.BorderColor(col.Alpha(0.65)),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Dynamic(func() s.Attr {
-						scale := float32(st.ZoomPercent.Get()) / 100.0
-						return s.Height(clampF(18*scale, 14, 22))
-					}),
-				).Children(func() {
-					ui.Text(e.Label).Style(
-						s.FontWeight(s.Semibold), s.TextColor(col), s.NoWrap(true), s.Overflow(s.Clip),
+				if showPill {
+					ui.Box().Style(
+						s.Padding(0, 5), s.Radius(4),
+						s.Align(s.Center), s.Justify(s.Center),
 						s.Dynamic(func() s.Attr {
 							scale := float32(st.ZoomPercent.Get()) / 100.0
-							return s.FontSize(clampF(9.0*scale, 7.0, 11.0))
+							sel := st.SelectedEdgeID.Get() == e.ID
+							bg := s.Palette.Surface
+							bCol := col.Alpha(0.65)
+							var bw float32 = 1
+							if sel {
+								bg = col.Alpha(0.18)
+								bCol = col
+								bw = 1.5
+							}
+							return s.Of(
+								s.Height(clampF(18*scale, 14, 22)),
+								s.Background(bg),
+								s.BorderWidth(bw), s.BorderColor(bCol),
+							)
+						}),
+					).Children(func() {
+						ui.Text(e.Label).Style(
+							s.FontWeight(s.Semibold), s.TextColor(col), s.NoWrap(true), s.Overflow(s.Clip),
+							s.Dynamic(func() s.Attr {
+								scale := float32(st.ZoomPercent.Get()) / 100.0
+								return s.FontSize(clampF(9.0*scale, 7.0, 11.0))
+							}),
+						)
+					})
+				} else {
+					ui.Box().Style(
+						s.Width(10), s.Height(10), s.Radius(5),
+						s.Dynamic(func() s.Attr {
+							if st.SelectedEdgeID.Get() == e.ID {
+								return s.Of(s.Background(col), s.BorderWidth(1.5), s.BorderColor(s.Palette.Text))
+							}
+							return s.Of(s.Background(s.Palette.Surface.Alpha(0.85)), s.BorderWidth(1), s.BorderColor(col.Alpha(0.55)))
 						}),
 					)
-				})
+				}
 			})
 		}
 
-		// Layer 3: Draggable Interactive Node Cards
+		// Layer 3: Draggable Interactive Node Cards with Source/Target Connection Handles
 		for _, nodeItem := range tree.Nodes {
 			if nodeItem != nil {
-				renderNodeCard(st, cfg, nodeItem)
+				renderNodeCard(st, cfg, tree, nodeItem)
 			}
 		}
 
-		// Layer 4: Top-Left Floating Stats Bar & Top-Right Legend
+		// Layer 4: Top-Left Stats Bar, Quick-Add Node Palette & Top-Right Legend
 		if cfg.ShowStatsBar {
 			renderFloatingStats(cfg, g, tree)
+		}
+		if cfg.Editable && cfg.ShowNodePalette {
+			renderFloatingNodePalette(st, cfg)
 		}
 		if cfg.ShowLegend && len(g.Legend) > 0 {
 			renderFloatingLegend(st, g.Legend)
 		}
 
-		// Layer 5: Bottom-Left Floating Zoom, Fit & Reset Bar
+		// Layer 5: Bottom-Left ReactFlow Controls & Bottom-Right Interactive MiniMap
 		if cfg.ShowZoomBar {
 			renderFloatingZoom(st, cfg, tree)
+		}
+		if cfg.ShowMiniMap {
+			renderMiniMap(st, tree, nodeByID)
 		}
 	})
 }
 
-func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
+func drawCanvasBackground(p *ui.Painter, r ui.Rect, variant BackgroundVariant, scale, panX, panY float32) {
+	if variant == BgNone {
+		return
+	}
+	step := float32(26) * scale
+	if step < 12 {
+		step = 12
+	}
+	offX := float32(math.Mod(float64(panX), float64(step)))
+	if offX < 0 {
+		offX += step
+	}
+	offY := float32(math.Mod(float64(panY), float64(step)))
+	if offY < 0 {
+		offY += step
+	}
+
+	switch variant {
+	case BgLines:
+		lineCol := s.RGBA(128, 138, 168, 0.14)
+		for gx := r.X + offX; gx < r.X+r.W; gx += step {
+			p.Fill(ui.Rect{X: gx, Y: r.Y, W: 1, H: r.H}, lineCol, 0)
+		}
+		for gy := r.Y + offY; gy < r.Y+r.H; gy += step {
+			p.Fill(ui.Rect{X: r.X, Y: gy, W: r.W, H: 1}, lineCol, 0)
+		}
+	case BgCross:
+		crossCol := s.RGBA(128, 138, 168, 0.24)
+		for gx := r.X + offX; gx < r.X+r.W; gx += step {
+			for gy := r.Y + offY; gy < r.Y+r.H; gy += step {
+				p.Fill(ui.Rect{X: gx - 2.5, Y: gy - 0.5, W: 5, H: 1}, crossCol, 0)
+				p.Fill(ui.Rect{X: gx - 0.5, Y: gy - 2.5, W: 1, H: 5}, crossCol, 0)
+			}
+		}
+	default: // BgDots
+		gridDot := s.RGBA(128, 138, 168, 0.22)
+		for gx := r.X + offX; gx < r.X+r.W; gx += step {
+			for gy := r.Y + offY; gy < r.Y+r.H; gy += step {
+				p.Fill(ui.Rect{X: gx, Y: gy, W: 1.5, H: 1.5}, gridDot, 1)
+			}
+		}
+	}
+}
+
+func buildEdgePath(et EdgeType, x1, y1, x2, y2, scale float32) ui.Path {
+	var path ui.Path
+	path.MoveTo(x1, y1)
+	switch et {
+	case EdgeStraight:
+		path.LineTo(x2, y2)
+	case EdgeStep:
+		midX := (x1 + x2) * 0.5
+		if x2 < x1+24*scale {
+			midX = x1 + 24*scale
+		}
+		path.LineTo(midX, y1)
+		path.LineTo(midX, y2)
+		path.LineTo(x2, y2)
+	default: // EdgeBezier
+		dx := float32(math.Abs(float64(x2 - x1)))
+		ctrlOffset := dx * 0.48
+		if ctrlOffset < 42*scale {
+			ctrlOffset = 42 * scale
+		}
+		path.CubeTo(x1+ctrlOffset, y1, x2-ctrlOffset, y2, x2, y2)
+	}
+	return path
+}
+
+func hitTestNodeWorld(nodes []*LayoutNode, offs map[string]Point, wx, wy float32, excludeID string) string {
+	const pad float32 = 14
+	for i := len(nodes) - 1; i >= 0; i-- {
+		n := nodes[i]
+		if n == nil || n.ID == excludeID {
+			continue
+		}
+		o := offs[n.ID]
+		x1 := n.X + o.DX - pad
+		y1 := n.Y + o.DY - pad
+		x2 := n.X + o.DX + n.W + pad
+		y2 := n.Y + o.DY + n.H + pad
+		if wx >= x1 && wx <= x2 && wy >= y1 && wy <= y2 {
+			return n.ID
+		}
+	}
+	return ""
+}
+
+func renderNodeCard(st *State, cfg Config, tree LayoutGraph, n *LayoutNode) {
 	accent := ToneColor(n.Accent)
 	isDashed := n.Variant == VariantDashed
 	isRoot := n.Variant == VariantRoot
@@ -485,7 +752,7 @@ func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
 	ui.Box().OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
-			if ev.Button == 0 {
+			if ev.Button == 0 && !st.Locked.Peek() {
 				dragging = true
 				dragMoved = false
 				startMouseX = ev.Window.X
@@ -495,7 +762,7 @@ func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
 				origDY = off.DY
 			}
 		case ui.PointerMove:
-			if dragging {
+			if dragging && !st.Locked.Peek() {
 				dxPx := ev.Window.X - startMouseX
 				dyPx := ev.Window.Y - startMouseY
 				if math.Abs(float64(dxPx)) > 3 || math.Abs(float64(dyPx)) > 3 {
@@ -506,26 +773,65 @@ func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
 					if scale < 0.35 {
 						scale = 0.35
 					}
+					nextX := st.snapCoord(n.X+origDX+dxPx/scale) - n.X
+					nextY := st.snapCoord(n.Y+origDY+dyPx/scale) - n.Y
 					cur := st.NodeOffsets.Peek()
 					next := make(map[string]Point, len(cur)+1)
 					for k, v := range cur {
 						next[k] = v
 					}
-					next[n.ID] = Point{
-						DX: origDX + dxPx/scale,
-						DY: origDY + dyPx/scale,
-					}
+					next[n.ID] = Point{DX: nextX, DY: nextY}
 					st.NodeOffsets.Set(next)
 				}
 			}
 		case ui.PointerRelease, ui.PointerCancel:
-			if dragging && !dragMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
-				if st.SelectedNodeID.Peek() == "" {
-					st.userPannedOrZoomed = false
+			if dragging && dragMoved && ev.Kind == ui.PointerRelease && cfg.Editable {
+				off := st.NodeOffsets.Peek()[n.ID]
+				st.CommitNodeMove(n.ID, n.X+off.DX, n.Y+off.DY)
+				if cfg.OnGraphChange != nil {
+					cfg.OnGraphChange(st.Graph.Peek())
 				}
-				st.SelectedNodeID.Set(n.ID)
-				if cfg.OnNodeSelect != nil {
-					cfg.OnNodeSelect(n)
+			} else if dragging && !dragMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
+				// Click-to-connect mode support
+				if cfg.Editable && st.ConnectMode.Peek() {
+					if draft := st.ConnectDraft.Peek(); draft == nil {
+						off := st.NodeOffsets.Peek()[n.ID]
+						st.ConnectDraft.Set(&ConnectionDraft{
+							FromNodeID: n.ID,
+							FromX:      n.X + off.DX + n.W,
+							FromY:      n.Y + off.DY + n.H*0.5,
+							CursorX:    n.X + off.DX + n.W + 60,
+							CursorY:    n.Y + off.DY + n.H*0.5,
+						})
+					} else if draft.FromNodeID != n.ID {
+						edge := Edge{
+							FromID: draft.FromNodeID,
+							ToID:   n.ID,
+							Label:  "link",
+							Accent: n.Accent,
+							Type:   EdgeBezier,
+						}
+						if eid, ok := st.AddEdge(edge); ok {
+							edge.ID = eid
+							if cfg.OnConnect != nil {
+								cfg.OnConnect(edge)
+							}
+							if cfg.OnGraphChange != nil {
+								cfg.OnGraphChange(st.Graph.Peek())
+							}
+						}
+						st.ConnectDraft.Set(nil)
+					} else {
+						st.ConnectDraft.Set(nil)
+					}
+				} else {
+					if st.SelectedNodeID.Peek() == "" && st.SelectedEdgeID.Peek() == "" {
+						st.userPannedOrZoomed = false
+					}
+					st.SelectNode(n.ID)
+					if cfg.OnNodeSelect != nil {
+						cfg.OnNodeSelect(n)
+					}
 				}
 			}
 			dragging = false
@@ -546,6 +852,8 @@ func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
 			panY := st.PanY.Get()
 			off := st.NodeOffsets.Get()[n.ID]
 			selected := st.SelectedNodeID.Get() == n.ID
+			draft := st.ConnectDraft.Get()
+			isConnectTarget := draft != nil && draft.HoverNodeID == n.ID
 
 			bg := s.Palette.Surface
 			borderCol := accent.Alpha(0.55)
@@ -564,6 +872,11 @@ func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
 				bg = accent.Alpha(0.16)
 				borderCol = accent
 				borderW = 2
+			}
+			if isConnectTarget {
+				bg = s.Hex("#34d399").Alpha(0.18)
+				borderCol = s.Hex("#34d399")
+				borderW = 2.2
 			}
 
 			x := (n.X+off.DX)*scale + panX
@@ -637,6 +950,33 @@ func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
 			}
 		})
 
+		// ReactFlow-style Left Target Handle (input port)
+		if cfg.Editable {
+			ui.Box().Style(
+				s.Position(s.Absolute),
+				s.Left(-5),
+				s.Width(10), s.Height(10), s.Radius(5),
+				s.Dynamic(func() s.Attr {
+					scale := float32(st.ZoomPercent.Get()) / 100.0
+					if scale < 0.35 {
+						scale = 0.35
+					}
+					draft := st.ConnectDraft.Get()
+					bg := s.Palette.Surface
+					bCol := accent.Alpha(0.75)
+					if draft != nil && draft.FromNodeID != n.ID {
+						bg = s.Hex("#34d399")
+						bCol = s.Palette.Surface
+					}
+					return s.Of(
+						s.Top(n.H*scale*0.5-5),
+						s.Background(bg),
+						s.BorderWidth(1.5), s.BorderColor(bCol),
+					)
+				}),
+			)
+		}
+
 		// Right-edge Collapse / Expand Handle ("-" or "+N")
 		if n.Collapsible {
 			handleLabel := "-"
@@ -676,6 +1016,115 @@ func renderNodeCard(st *State, cfg Config, n *LayoutNode) {
 				ui.Text(handleLabel).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(handleText), s.NoWrap(true))
 			})
 		}
+
+		// ReactFlow-style Right Source Handle (drag to draw a live Bezier edge to any target node)
+		if cfg.Editable {
+			var connecting bool
+			ui.Box().OnPointer(func(ev ui.PointerEvent) {
+				if st.Locked.Peek() {
+					return
+				}
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button == 0 {
+						connecting = true
+						off := st.NodeOffsets.Peek()[n.ID]
+						wx, wy := st.ScreenToWorld(ev.Window.X-st.canvasOriginX, ev.Window.Y-st.canvasOriginY)
+						st.ConnectDraft.Set(&ConnectionDraft{
+							FromNodeID: n.ID,
+							FromX:      n.X + off.DX + n.W,
+							FromY:      n.Y + off.DY + n.H*0.5,
+							CursorX:    wx,
+							CursorY:    wy,
+						})
+					}
+				case ui.PointerMove:
+					if connecting {
+						if draft := st.ConnectDraft.Peek(); draft != nil {
+							wx, wy := st.ScreenToWorld(ev.Window.X-st.canvasOriginX, ev.Window.Y-st.canvasOriginY)
+							cp := *draft
+							cp.CursorX = wx
+							cp.CursorY = wy
+							cp.HoverNodeID = hitTestNodeWorld(tree.Nodes, st.NodeOffsets.Peek(), wx, wy, n.ID)
+							st.ConnectDraft.Set(&cp)
+						}
+					}
+				case ui.PointerRelease, ui.PointerCancel:
+					if connecting {
+						if ev.Kind == ui.PointerRelease {
+							if draft := st.ConnectDraft.Peek(); draft != nil && draft.HoverNodeID != "" && draft.HoverNodeID != n.ID {
+								edge := Edge{
+									FromID: n.ID,
+									ToID:   draft.HoverNodeID,
+									Label:  "link",
+									Accent: n.Accent,
+									Type:   EdgeBezier,
+								}
+								if eid, ok := st.AddEdge(edge); ok {
+									edge.ID = eid
+									if cfg.OnConnect != nil {
+										cfg.OnConnect(edge)
+									}
+									if cfg.OnGraphChange != nil {
+										cfg.OnGraphChange(st.Graph.Peek())
+									}
+								}
+							}
+						}
+						st.ConnectDraft.Set(nil)
+						connecting = false
+					}
+				}
+			}).Style(
+				s.Position(s.Absolute),
+				s.Right(-5),
+				s.Width(10), s.Height(10), s.Radius(5),
+				s.Background(accent),
+				s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface),
+				s.Cursor(s.CursorPointer),
+				s.Dynamic(func() s.Attr {
+					scale := float32(st.ZoomPercent.Get()) / 100.0
+					if scale < 0.35 {
+						scale = 0.35
+					}
+					if n.Collapsible {
+						// Offset below the collapse pill so both handles stay crisp and clickable.
+						return s.Top(n.H*scale*0.5 + 12)
+					}
+					return s.Top(n.H*scale*0.5 - 5)
+				}),
+			)
+		}
+	})
+}
+
+func buildCanvasContextMenu(m *ui.Menu, st *State, cfg Config, tree LayoutGraph, wx, wy float32) {
+	if m == nil || st == nil {
+		return
+	}
+	if cfg.Editable {
+		for _, tpl := range cfg.nodeTemplates() {
+			t := tpl
+			m.Item("Add " + t.Label + " Here").OnClick(func() {
+				id := st.AddNodeAt(t, wx-100, wy-30)
+				if id != "" && cfg.OnGraphChange != nil {
+					cfg.OnGraphChange(st.Graph.Peek())
+				}
+			})
+		}
+		m.Separator()
+		m.Item("Auto Layout").OnClick(func() {
+			st.AutoLayout()
+			if cfg.OnGraphChange != nil {
+				cfg.OnGraphChange(st.Graph.Peek())
+			}
+		})
+	}
+	m.Item("Fit View").OnClick(func() {
+		st.FitToLayout(tree, cfg.ShowInspector && (st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != ""))
+	})
+	m.Item("Cycle Grid Pattern").OnClick(func() {
+		st.CycleBackground()
 	})
 }
 
@@ -684,8 +1133,33 @@ func buildNodeContextMenu(m *ui.Menu, st *State, cfg Config, n *LayoutNode) {
 		return
 	}
 	m.Item("Inspect Node").OnClick(func() {
-		st.SelectedNodeID.Set(n.ID)
+		st.SelectNode(n.ID)
 	})
+	if cfg.Editable {
+		m.Item("Connect From Here").OnClick(func() {
+			st.ConnectMode.Set(true)
+			off := st.NodeOffsets.Peek()[n.ID]
+			st.ConnectDraft.Set(&ConnectionDraft{
+				FromNodeID: n.ID,
+				FromX:      n.X + off.DX + n.W,
+				FromY:      n.Y + off.DY + n.H*0.5,
+				CursorX:    n.X + off.DX + n.W + 70,
+				CursorY:    n.Y + off.DY + n.H*0.5,
+			})
+		})
+		m.Item("Add Child Node").OnClick(func() {
+			id := st.AddChildNode(n.ID, cfg.nodeTemplates()[0])
+			if id != "" && cfg.OnGraphChange != nil {
+				cfg.OnGraphChange(st.Graph.Peek())
+			}
+		})
+		m.Item("Duplicate Node").OnClick(func() {
+			id := st.DuplicateNode(n.ID)
+			if id != "" && cfg.OnGraphChange != nil {
+				cfg.OnGraphChange(st.Graph.Peek())
+			}
+		})
+	}
 	if n.Collapsible {
 		lbl := "Collapse Subtree"
 		if n.Collapsed {
@@ -718,10 +1192,52 @@ func buildNodeContextMenu(m *ui.Menu, st *State, cfg Config, n *LayoutNode) {
 		m.Separator()
 		cfg.OnNodeContextMenu(m, n)
 	}
-	if off, moved := st.NodeOffsets.Peek()[n.ID]; moved && (off.DX != 0 || off.DY != 0) {
+	if cfg.Editable {
 		m.Separator()
-		m.Item("Reset Node Position").OnClick(func() {
-			st.ResetNodeOffset(n.ID)
+		m.Item("Delete Node").OnClick(func() {
+			deletedID := n.ID
+			if st.DeleteNode(deletedID) {
+				if cfg.OnNodeDelete != nil {
+					cfg.OnNodeDelete(deletedID)
+				}
+				if cfg.OnGraphChange != nil {
+					cfg.OnGraphChange(st.Graph.Peek())
+				}
+			}
+		})
+	}
+}
+
+func buildEdgeContextMenu(m *ui.Menu, st *State, cfg Config, e Edge) {
+	if m == nil || st == nil {
+		return
+	}
+	m.Item("Inspect Edge").OnClick(func() {
+		st.SelectEdge(e.ID)
+	})
+	if cfg.Editable {
+		m.Item("Reverse Direction").OnClick(func() {
+			if st.ReverseEdge(e.ID) && cfg.OnGraphChange != nil {
+				cfg.OnGraphChange(st.Graph.Peek())
+			}
+		})
+		m.Item("Toggle Dashed").OnClick(func() {
+			if st.UpdateEdge(e.ID, func(ed *Edge) {
+				ed.Dashed = !ed.Dashed
+			}) && cfg.OnGraphChange != nil {
+				cfg.OnGraphChange(st.Graph.Peek())
+			}
+		})
+		m.Separator()
+		m.Item("Delete Edge").OnClick(func() {
+			if st.DeleteEdge(e.ID) {
+				if cfg.OnEdgeDelete != nil {
+					cfg.OnEdgeDelete(e.ID)
+				}
+				if cfg.OnGraphChange != nil {
+					cfg.OnGraphChange(st.Graph.Peek())
+				}
+			}
 		})
 	}
 }
@@ -731,7 +1247,8 @@ func renderFloatingStats(cfg Config, g *Graph, tree LayoutGraph) {
 	if len(stats) == 0 {
 		stats = []StatItem{
 			{Label: "Nodes", Value: strconv.Itoa(tree.TotalNodes)},
-			{Label: "Edges", Value: strconv.Itoa(tree.TotalEdges)},
+			{Label: "Visible", Value: strconv.Itoa(len(tree.Nodes))},
+			{Label: "Edges", Value: strconv.Itoa(len(tree.Edges))},
 		}
 	}
 	statusText := cfg.StatusText
@@ -769,6 +1286,39 @@ func renderFloatingStats(cfg Config, g *Graph, tree LayoutGraph) {
 	})
 }
 
+func renderFloatingNodePalette(st *State, cfg Config) {
+	tpls := cfg.nodeTemplates()
+	if len(tpls) == 0 {
+		return
+	}
+	ui.Row().Style(
+		s.Position(s.Absolute), s.Left(10), s.Top(40),
+		s.Height(26), s.Padding(0, 8), s.Radius(6),
+		s.Align(s.Center), s.Gap(6),
+		s.Background(s.Palette.Surface.Alpha(0.94)),
+		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.22)}),
+	).Children(func() {
+		ui.Text("Add:").Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+		for _, tpl := range tpls {
+			t := tpl
+			col := ToneColor(t.Accent)
+			ui.Row().OnClick(func() {
+				spawnTemplateAtCenter(st, cfg, t)
+			}).Style(
+				s.Height(18), s.Padding(0, 6), s.Radius(4),
+				s.Align(s.Center), s.Gap(4),
+				s.Background(col.Alpha(0.12)),
+				s.BorderWidth(1), s.BorderColor(col.Alpha(0.45)),
+				s.Cursor(s.CursorPointer),
+			).Children(func() {
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col))
+				ui.Text(t.Label).Style(s.FontSize(9.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.NoWrap(true))
+			})
+		}
+	})
+}
+
 func renderFloatingLegend(st *State, legend []LegendItem) {
 	ui.Row().Style(
 		s.Position(s.Absolute),
@@ -779,7 +1329,7 @@ func renderFloatingLegend(st *State, legend []LegendItem) {
 		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.24)}),
 		s.Dynamic(func() s.Attr {
 			if st != nil && st.CompactCanvas != nil && st.CompactCanvas.Get() {
-				return s.Of(s.Left(10), s.Top(38))
+				return s.Of(s.Left(10), s.Top(72))
 			}
 			return s.Of(s.Right(10), s.Top(8))
 		}),
@@ -817,157 +1367,37 @@ func renderFloatingZoom(st *State, cfg Config, tree LayoutGraph) {
 		})
 		ui.Box().Style(s.Width(1), s.Height(14), s.Background(s.Palette.Border))
 		components.SecondaryButtonSM("Fit", func() {
-			st.FitToLayout(tree, cfg.ShowInspector && st.SelectedNodeID.Peek() != "")
+			st.FitToLayout(tree, cfg.ShowInspector && (st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != ""))
 		})
 		components.SecondaryButtonSM("Reset", func() {
 			st.ResetLayout()
 		})
 		ui.Box().Style(s.Width(1), s.Height(14), s.Background(s.Palette.Border))
-		ui.Text("Drag to pan · Wheel to zoom").Style(
-			s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true),
-		)
-	})
-}
-
-func renderInspector(st *State, cfg Config, node *LayoutNode) {
-	accent := ToneColor(node.Accent)
-	kindLbl := node.KindLabel
-	if kindLbl == "" {
-		kindLbl = "NODE"
-	}
-
-	ui.Column().Style(
-		s.Width(cfg.InspectorWidth), s.Shrink(0), s.Height(s.Fill), s.MinHeight(0), s.Overflow(s.Clip),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border),
-	).Children(func() {
-		// Inspector Header
-		ui.Row().Style(
-			s.Width(s.Fill), s.Height(40), s.Shrink(0), s.Padding(0, 14),
-			s.Align(s.Center), s.Justify(s.SpaceBetween),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
-		).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
-				ui.Box().Style(
-					s.Height(18), s.Padding(0, 6), s.Radius(4), s.Shrink(0),
-					s.Background(accent.Alpha(0.18)),
-					s.Align(s.Center), s.Justify(s.Center),
-				).Children(func() {
-					ui.Text(kindLbl).Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(accent), s.NoWrap(true))
-				})
-				ui.Text(node.Title).Style(
-					s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text),
-					s.NoWrap(true), s.Overflow(s.Clip),
-				)
-			})
-			components.GhostIconButton(icons.Close, "Close inspector", false, func() {
-				st.SelectedNodeID.Set("")
+		ui.Dynamic(func() {
+			bgName := string(st.Background.Get())
+			lbl := "Grid: " + strings.ToUpper(bgName[:1]) + bgName[1:]
+			components.SecondaryButtonSM(lbl, func() {
+				st.CycleBackground()
 			})
 		})
-
-		// Scrollable Body
-		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Scroll)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(12)).Children(func() {
-				fields := node.Fields
-				if len(fields) == 0 {
-					fields = []Field{
-						{Label: "ID", Value: node.ID},
-						{Label: "Title", Value: node.Title},
-						{Label: "Subtitle", Value: node.Subtitle},
-						{Label: "Depth", Value: fmt.Sprintf("Level %d", node.Level)},
-					}
-				}
-				ui.Column().Style(
-					s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(6),
-					s.Background(s.Palette.Background),
-					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				).Children(func() {
-					for _, f := range fields {
-						if f.Value == "" {
-							continue
-						}
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-							ui.Text(f.Label).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
-							ui.Text(f.Value).Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.NoWrap(true), s.Overflow(s.Clip))
-						})
-					}
+		if cfg.Editable {
+			ui.Dynamic(func() {
+				snap := st.SnapToGrid.Get()
+				components.ChipButton("Snap", "Snap dragged nodes to grid", snap, func() {
+					st.SnapToGrid.Set(!st.SnapToGrid.Peek())
 				})
-
-				if node.CodeBlock != "" {
-					title := node.CodeBlockTitle
-					if title == "" {
-						title = "DETAILS"
-					}
-					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-						ui.Text(title).Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-						ui.Box().Style(
-							s.Width(s.Fill), s.Padding(8, 10), s.Radius(6),
-							s.Background(s.Palette.Background),
-							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-						).Children(func() {
-							ui.Text(node.CodeBlock).Style(s.FontSize(10), s.Font("monospace"), s.TextColor(s.Palette.Accent), s.LineHeight(1.35))
-						})
-					})
-				}
-
-				if len(node.Related) > 0 {
-					title := node.RelatedTitle
-					if title == "" {
-						title = fmt.Sprintf("RELATED (%d)", len(node.Related))
-					}
-					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-						ui.Text(title).Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-						for _, item := range node.Related {
-							bCol := ToneColor(item.Tone)
-							ui.Row().Style(
-								s.Width(s.Fill), s.Padding(6, 8), s.Radius(6),
-								s.Background(s.Palette.Background),
-								s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-								s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6),
-							).Children(func() {
-								ui.Column().Style(s.MinWidth(0), s.Gap(1)).Children(func() {
-									ui.Text(item.Title).Style(
-										s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text),
-										s.NoWrap(true), s.Overflow(s.Clip),
-									)
-									if item.Subtitle != "" {
-										ui.Text(item.Subtitle).Style(s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.Overflow(s.Clip))
-									}
-								})
-								if item.Badge != "" {
-									ui.Box().Style(
-										s.Height(18), s.Padding(0, 6), s.Radius(4), s.Shrink(0),
-										s.Background(bCol.Alpha(0.16)),
-										s.Align(s.Center), s.Justify(s.Center),
-									).Children(func() {
-										ui.Text(item.Badge).Style(s.FontSize(9), s.FontWeight(s.Semibold), s.TextColor(bCol), s.NoWrap(true))
-									})
-								}
-							})
-						}
-					})
-				}
-
-				// Focus isolation actions
-				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Text("FOCUS ISOLATION").Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-						components.SecondaryButtonSM("Focus Branch", func() {
-							st.FocusSubtree(node.ID)
-						})
-						if st.FocusNodeID.Peek() != "" {
-							components.SecondaryButtonSM("Clear Focus", func() {
-								st.ClearFocus()
-							})
-						}
-					})
-				})
-
-				if cfg.RenderInspectorFooter != nil {
-					cfg.RenderInspectorFooter(node)
-				}
 			})
-		})
+			ui.Dynamic(func() {
+				locked := st.Locked.Get()
+				lbl := "Lock"
+				if locked {
+					lbl = "Locked"
+				}
+				components.ChipButton(lbl, "Lock or unlock node dragging and connecting", locked, func() {
+					st.Locked.Set(!st.Locked.Peek())
+				})
+			})
+		}
 	})
 }
 

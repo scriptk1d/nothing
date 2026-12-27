@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-// Package topology provides a general-purpose, interactive collapsible tree
-// topology canvas for MyGo. It supports arbitrary multi-level hierarchies,
-// collision-free horizontal layout, collapsible subtrees with "+N" badges,
-// smooth cubic Bezier edges with mid-edge pill badges, pan/zoom/node-drag
-// camera controls, subtree focus isolation, category & text filtering,
-// floating HUD overlays, and a collapsible Node Inspector.
+// Package topology provides a general-purpose, ReactFlow-inspired interactive
+// node-graph and diagram editor for MyGo. It supports both freeform node
+// placement and collision-free hierarchical auto-layout, interactive drag-to-connect
+// source/target handles, Bezier/Step/Straight edges with editable mid-edge pill
+// badges, snap-to-grid dragging, undo/redo history, JSON import/export, a live
+// interactive MiniMap, collapsible subtrees, category & text filtering, floating
+// HUD controls, and a live Node & Edge Inspector.
 package topology
+
+import "encoding/json"
 
 // AccentTone selects the semantic color for a topology node or edge.
 type AccentTone string
@@ -22,6 +25,11 @@ const (
 	ToneSlate   AccentTone = "slate"
 )
 
+// AllTones returns every supported AccentTone in display order.
+func AllTones() []AccentTone {
+	return []AccentTone{ToneBlue, ToneCyan, ToneViolet, ToneAmber, ToneEmerald, ToneRose, ToneSlate}
+}
+
 // CardVariant controls the visual card treatment of a node on the canvas.
 type CardVariant string
 
@@ -30,91 +38,245 @@ const (
 	VariantDefault CardVariant = "default"
 	// VariantRoot renders a highlighted root/hub card with a tinted accent background.
 	VariantRoot CardVariant = "root"
-	// VariantStripe renders a left 4px semantic accent stripe (ideal for tier-1 groups/interfaces).
+	// VariantStripe renders a left 4px semantic accent stripe (ideal for groups/tiers).
 	VariantStripe CardVariant = "stripe"
-	// VariantDashed renders a pill-rounded amber/accent dashed card (ideal for endpoints, listeners, or queues).
+	// VariantDashed renders a pill-rounded dashed card (ideal for endpoints, queues, or annotations).
 	VariantDashed CardVariant = "dashed"
 )
 
+// AllVariants returns every supported CardVariant in display order.
+func AllVariants() []CardVariant {
+	return []CardVariant{VariantDefault, VariantRoot, VariantStripe, VariantDashed}
+}
+
+// EdgeType controls how an edge path is routed between two nodes (aligned with ReactFlow).
+type EdgeType string
+
+const (
+	// EdgeBezier draws a smooth horizontal cubic Bezier curve.
+	EdgeBezier EdgeType = "bezier"
+	// EdgeStep draws an orthogonal elbow/step path between source and target.
+	EdgeStep EdgeType = "step"
+	// EdgeStraight draws a direct straight line between source and target.
+	EdgeStraight EdgeType = "straight"
+)
+
+// AllEdgeTypes returns every supported EdgeType in display order.
+func AllEdgeTypes() []EdgeType {
+	return []EdgeType{EdgeBezier, EdgeStep, EdgeStraight}
+}
+
+// BackgroundVariant controls the infinite canvas background pattern (aligned with ReactFlow).
+type BackgroundVariant string
+
+const (
+	BgDots  BackgroundVariant = "dots"
+	BgLines BackgroundVariant = "lines"
+	BgCross BackgroundVariant = "cross"
+	BgNone  BackgroundVariant = "none"
+)
+
+// NodePosition stores an explicit logical canvas coordinate for freeform node placement.
+type NodePosition struct {
+	X float32 `json:"x"`
+	Y float32 `json:"y"`
+}
+
 // Field is a single key-value row displayed inside the Node Inspector.
 type Field struct {
-	Label string
-	Value string
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // RelatedItem is a compact item displayed in the Inspector's related-items list.
 type RelatedItem struct {
-	Title    string
-	Subtitle string
-	Badge    string
-	Tone     AccentTone
+	Title    string     `json:"title"`
+	Subtitle string     `json:"subtitle,omitempty"`
+	Badge    string     `json:"badge,omitempty"`
+	Tone     AccentTone `json:"tone,omitempty"`
 }
 
-// Node defines one domain-agnostic node in a hierarchical topology graph.
+// Node defines one domain-agnostic node in a topology or flow diagram.
 type Node struct {
-	ID         string
-	ParentID   string // empty for root node(s)
-	Title      string
-	Subtitle   string
-	MetaLine   string
-	KindLabel  string // short badge shown in Inspector header (e.g. "HUB", "GROUP", "ROUTER", "ENDPOINT")
-	Accent     AccentTone
-	Variant    CardVariant
-	Categories []string // optional filter category keys (e.g. "egress", "ingress", "event")
-	CopyValue  string   // optional text copied via context menu (defaults to Title)
-	SearchText string   // optional extra keywords matched by search
+	ID         string        `json:"id"`
+	ParentID   string        `json:"parent_id,omitempty"` // optional parent for hierarchical auto-layout
+	Position   *NodePosition `json:"position,omitempty"`  // when set, places the node freely on the canvas
+	Title      string        `json:"title"`
+	Subtitle   string        `json:"subtitle,omitempty"`
+	MetaLine   string        `json:"meta_line,omitempty"`
+	KindLabel  string        `json:"kind_label,omitempty"` // short badge shown in Inspector header
+	Accent     AccentTone    `json:"accent,omitempty"`
+	Variant    CardVariant   `json:"variant,omitempty"`
+	Categories []string      `json:"categories,omitempty"`
+	CopyValue  string        `json:"copy_value,omitempty"`
+	SearchText string        `json:"search_text,omitempty"`
 
 	// Inspector details
-	Fields         []Field
-	CodeBlockTitle string
-	CodeBlock      string
-	RelatedTitle   string
-	Related        []RelatedItem
+	Fields         []Field       `json:"fields,omitempty"`
+	CodeBlockTitle string        `json:"code_block_title,omitempty"`
+	CodeBlock      string        `json:"code_block,omitempty"`
+	RelatedTitle   string        `json:"related_title,omitempty"`
+	Related        []RelatedItem `json:"related,omitempty"`
 
 	// Optional explicit card dimensions (defaults based on depth/variant when 0)
-	Width  float32
-	Height float32
+	Width  float32 `json:"width,omitempty"`
+	Height float32 `json:"height,omitempty"`
 }
 
 // Edge defines a directed connection between two nodes.
 type Edge struct {
-	ID       string
-	FromID   string
-	ToID     string
-	Label    string // optional mid-edge pill badge (e.g. "HTTPS :443", "gRPC", "SQL")
-	Category string // optional filter category key
-	Accent   AccentTone
-	Dashed   bool
+	ID       string     `json:"id"`
+	FromID   string     `json:"from_id"`
+	ToID     string     `json:"to_id"`
+	Label    string     `json:"label,omitempty"`
+	Category string     `json:"category,omitempty"`
+	Accent   AccentTone `json:"accent,omitempty"`
+	Type     EdgeType   `json:"type,omitempty"` // defaults to EdgeBezier when empty
+	Dashed   bool       `json:"dashed,omitempty"`
+	Animated bool       `json:"animated,omitempty"`
+}
+
+// NodeTemplate defines a reusable palette preset for spawning new nodes on the canvas.
+type NodeTemplate struct {
+	Label     string
+	Title     string
+	Subtitle  string
+	KindLabel string
+	Accent    AccentTone
+	Variant   CardVariant
+	Category  string
+	Width     float32
+	Height    float32
+}
+
+// DefaultNodeTemplates returns general-purpose diagram node presets for the editor palette.
+func DefaultNodeTemplates() []NodeTemplate {
+	return []NodeTemplate{
+		{
+			Label:     "Service",
+			Title:     "New Service",
+			Subtitle:  "worker · v1",
+			KindLabel: "SERVICE",
+			Accent:    ToneCyan,
+			Variant:   VariantDefault,
+			Category:  "egress",
+		},
+		{
+			Label:     "Gateway",
+			Title:     "New Gateway",
+			Subtitle:  "router · active",
+			KindLabel: "GATEWAY",
+			Accent:    ToneBlue,
+			Variant:   VariantStripe,
+			Category:  "ingress",
+		},
+		{
+			Label:     "Endpoint",
+			Title:     "New Endpoint",
+			Subtitle:  "listen · :8080",
+			KindLabel: "ENDPOINT",
+			Accent:    ToneAmber,
+			Variant:   VariantDashed,
+			Category:  "listener",
+		},
+		{
+			Label:     "Data Store",
+			Title:     "New Data Store",
+			Subtitle:  "primary · replica",
+			KindLabel: "STORAGE",
+			Accent:    ToneEmerald,
+			Variant:   VariantDefault,
+			Category:  "egress",
+		},
+	}
 }
 
 // CategoryOption defines one filter chip shown in the topology toolbar.
 type CategoryOption struct {
-	Key   string // "all" matches everything
-	Label string
+	Key   string `json:"key"` // "all" matches everything
+	Label string `json:"label"`
 }
 
 // StatItem is one metric displayed in the top-left floating stats bar.
 type StatItem struct {
-	Label string
-	Value string
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // LegendItem is one entry displayed in the top-right floating legend bar.
 type LegendItem struct {
-	Label  string
-	Tone   AccentTone
-	Dashed bool
+	Label  string     `json:"label"`
+	Tone   AccentTone `json:"tone"`
+	Dashed bool       `json:"dashed,omitempty"`
 }
 
-// Graph is the domain-agnostic topology input model.
+// Graph is the domain-agnostic topology and flow diagram model.
 type Graph struct {
-	Title      string
-	StatusText string
-	Nodes      []Node
-	Edges      []Edge
-	Categories []CategoryOption
-	Stats      []StatItem
-	Legend     []LegendItem
+	Title      string           `json:"title,omitempty"`
+	StatusText string           `json:"status_text,omitempty"`
+	Nodes      []Node           `json:"nodes"`
+	Edges      []Edge           `json:"edges"`
+	Categories []CategoryOption `json:"categories,omitempty"`
+	Stats      []StatItem       `json:"stats,omitempty"`
+	Legend     []LegendItem     `json:"legend,omitempty"`
+}
+
+// Clone returns a deep copy of g safe for independent mutation or undo snapshots.
+func (g *Graph) Clone() *Graph {
+	if g == nil {
+		return nil
+	}
+	cp := *g
+	if g.Nodes != nil {
+		cp.Nodes = make([]Node, len(g.Nodes))
+		for i, n := range g.Nodes {
+			nc := n
+			if n.Position != nil {
+				p := *n.Position
+				nc.Position = &p
+			}
+			if n.Categories != nil {
+				nc.Categories = append([]string(nil), n.Categories...)
+			}
+			if n.Fields != nil {
+				nc.Fields = append([]Field(nil), n.Fields...)
+			}
+			if n.Related != nil {
+				nc.Related = append([]RelatedItem(nil), n.Related...)
+			}
+			cp.Nodes[i] = nc
+		}
+	}
+	if g.Edges != nil {
+		cp.Edges = append([]Edge(nil), g.Edges...)
+	}
+	if g.Categories != nil {
+		cp.Categories = append([]CategoryOption(nil), g.Categories...)
+	}
+	if g.Stats != nil {
+		cp.Stats = append([]StatItem(nil), g.Stats...)
+	}
+	if g.Legend != nil {
+		cp.Legend = append([]LegendItem(nil), g.Legend...)
+	}
+	return &cp
+}
+
+// ExportJSON serializes g to indented JSON for persistence or sharing.
+func (g *Graph) ExportJSON() ([]byte, error) {
+	if g == nil {
+		return []byte("{}"), nil
+	}
+	return json.MarshalIndent(g, "", "  ")
+}
+
+// ImportJSON deserializes a Graph from JSON bytes.
+func ImportJSON(data []byte) (*Graph, error) {
+	var g Graph
+	if err := json.Unmarshal(data, &g); err != nil {
+		return nil, err
+	}
+	return &g, nil
 }
 
 // LayoutNode is a visible, positioned node computed by BuildLayout.
@@ -149,8 +311,18 @@ type LayoutGraph struct {
 	TotalEdges     int
 }
 
-// Point stores a user-dragged delta offset (in logical canvas coordinates) for one node.
+// Point stores a transient drag delta offset (in logical canvas coordinates) for one node.
 type Point struct {
 	DX float32
 	DY float32
+}
+
+// ConnectionDraft tracks an in-progress interactive edge creation wire.
+type ConnectionDraft struct {
+	FromNodeID  string
+	FromX       float32 // logical world X of source handle
+	FromY       float32 // logical world Y of source handle
+	CursorX     float32 // logical world X of live cursor
+	CursorY     float32 // logical world Y of live cursor
+	HoverNodeID string  // target node ID currently hovered, if valid
 }

@@ -10,6 +10,7 @@ import (
 
 // BuildLayout filters graph according to opts and computes a collision-free
 // horizontal collapsible tree layout with monotonic per-column Y tracking.
+// Any node carrying an explicit Position keeps its freeform coordinates.
 func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	out := LayoutGraph{
 		CategoryCounts: map[string]int{},
@@ -28,7 +29,7 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		nodeMap[n.ID] = n
 	}
 	for _, n := range graph.Nodes {
-		if n.ParentID != "" {
+		if n.ParentID != "" && n.ParentID != n.ID {
 			if _, ok := nodeMap[n.ParentID]; ok {
 				childrenRaw[n.ParentID] = append(childrenRaw[n.ParentID], n.ID)
 				continue
@@ -40,7 +41,7 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		roots = append(roots, graph.Nodes[0].ID)
 	}
 
-	// Count category occurrences across leaf/categorized nodes for toolbar chips.
+	// Count category occurrences across categorized nodes for toolbar chips.
 	out.CategoryCounts["all"] = 0
 	for _, n := range graph.Nodes {
 		if len(n.Categories) == 0 {
@@ -71,12 +72,17 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	if opts.FocusNodeID != "" {
 		if _, exists := nodeMap[opts.FocusNodeID]; exists {
 			cur := opts.FocusNodeID
-			for cur != "" {
+			guard := 0
+			for cur != "" && guard <= len(graph.Nodes) {
 				focusSet[cur] = true
 				cur = nodeMap[cur].ParentID
+				guard++
 			}
 			var markDesc func(id string)
 			markDesc = func(id string) {
+				if focusSet[id] && id != opts.FocusNodeID {
+					return
+				}
 				focusSet[id] = true
 				for _, cid := range childrenRaw[id] {
 					markDesc(cid)
@@ -127,8 +133,13 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	// Keep any node that matches itself OR has at least one matching descendant.
 	activeFilter := catFilter != "all" || query != "" || len(focusSet) > 0
 	keepSet := map[string]bool{}
+	visitedEval := map[string]bool{}
 	var evalKeep func(id string) bool
 	evalKeep = func(id string) bool {
+		if visitedEval[id] {
+			return keepSet[id]
+		}
+		visitedEval[id] = true
 		n := nodeMap[id]
 		if len(focusSet) > 0 && !focusSet[id] {
 			return false
@@ -159,6 +170,9 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	buildNode = func(id string, level int) *LayoutNode {
 		if !keepSet[id] {
 			return nil
+		}
+		if existing, ok := visibleMap[id]; ok {
+			return existing
 		}
 		n := nodeMap[id]
 		var keptKids []string
@@ -211,6 +225,9 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		if _, ok2 := visibleMap[e.ToID]; !ok2 {
 			continue
 		}
+		if e.Type == "" {
+			e.Type = EdgeBezier
+		}
 		explicitPair[e.FromID+"->"+e.ToID] = true
 		visEdges = append(visEdges, e)
 	}
@@ -228,6 +245,7 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 				FromID: ln.ParentID,
 				ToID:   ln.ID,
 				Accent: ln.Accent,
+				Type:   EdgeBezier,
 				Dashed: ln.Variant == VariantDashed,
 			})
 		}
@@ -308,10 +326,18 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		}
 	}
 
+	// Apply explicit freeform node positions when present (ReactFlow-style free placement).
 	var maxX float32 = 960
 	for _, n := range allNodes {
+		if n.Position != nil {
+			n.X = n.Position.X
+			n.Y = n.Position.Y
+		}
 		if right := n.X + n.W + 80; right > maxX {
 			maxX = right
+		}
+		if bottom := n.Y + n.H + 90; bottom > maxY {
+			maxY = bottom
 		}
 	}
 
@@ -363,12 +389,6 @@ func BuildSampleGraph() Graph {
 			{Key: "egress", Label: "Egress"},
 			{Key: "ingress", Label: "Ingress"},
 			{Key: "listener", Label: "Endpoints"},
-		},
-		Stats: []StatItem{
-			{Label: "Tiers", Value: "5"},
-			{Label: "Routers", Value: "6"},
-			{Label: "Flows", Value: "9"},
-			{Label: "Endpoints", Value: "5"},
 		},
 		Legend: []LegendItem{
 			{Label: "Router", Tone: ToneBlue},
@@ -524,14 +544,14 @@ func BuildSampleGraph() Graph {
 			},
 		},
 		Edges: []Edge{
-			{ID: "e-wan-partner", FromID: "router:wan", ToID: "peer:partner", Label: "HTTPS :443", Accent: ToneCyan, Category: "egress"},
-			{ID: "e-wan-dns", FromID: "router:wan", ToID: "peer:dns", Label: "DNS :53", Accent: ToneCyan, Category: "egress"},
-			{ID: "e-pub-client", FromID: "router:direct-pub", ToID: "peer:client", Label: "TLS :443", Accent: ToneViolet, Category: "ingress"},
-			{ID: "e-pub-ep", FromID: "zone:public", ToID: "ep:https", Label: "HTTPS :443", Accent: ToneAmber, Dashed: true, Category: "listener"},
-			{ID: "e-lan-pg", FromID: "router:lan-direct", ToID: "peer:pg", Label: "PG :5432", Accent: ToneCyan, Category: "egress"},
-			{ID: "e-lan-redis", FromID: "router:lan-direct", ToID: "peer:redis", Label: "Redis :6379", Accent: ToneCyan, Category: "egress"},
-			{ID: "e-gw-billing", FromID: "router:lan-gw", ToID: "peer:billing", Label: "HTTPS :8443", Accent: ToneCyan, Category: "egress"},
-			{ID: "e-int-ep", FromID: "zone:internal", ToID: "ep:grpc", Label: "gRPC :8080", Accent: ToneAmber, Dashed: true, Category: "listener"},
+			{ID: "e-wan-partner", FromID: "router:wan", ToID: "peer:partner", Label: "HTTPS :443", Accent: ToneCyan, Type: EdgeBezier, Category: "egress"},
+			{ID: "e-wan-dns", FromID: "router:wan", ToID: "peer:dns", Label: "DNS :53", Accent: ToneCyan, Type: EdgeBezier, Category: "egress"},
+			{ID: "e-pub-client", FromID: "router:direct-pub", ToID: "peer:client", Label: "TLS :443", Accent: ToneViolet, Type: EdgeBezier, Category: "ingress"},
+			{ID: "e-pub-ep", FromID: "zone:public", ToID: "ep:https", Label: "HTTPS :443", Accent: ToneAmber, Type: EdgeBezier, Dashed: true, Category: "listener"},
+			{ID: "e-lan-pg", FromID: "router:lan-direct", ToID: "peer:pg", Label: "PG :5432", Accent: ToneCyan, Type: EdgeBezier, Category: "egress"},
+			{ID: "e-lan-redis", FromID: "router:lan-direct", ToID: "peer:redis", Label: "Redis :6379", Accent: ToneCyan, Type: EdgeBezier, Category: "egress"},
+			{ID: "e-gw-billing", FromID: "router:lan-gw", ToID: "peer:billing", Label: "HTTPS :8443", Accent: ToneCyan, Type: EdgeBezier, Category: "egress"},
+			{ID: "e-int-ep", FromID: "zone:internal", ToID: "ep:grpc", Label: "gRPC :8080", Accent: ToneAmber, Type: EdgeBezier, Dashed: true, Category: "listener"},
 		},
 	}
 }

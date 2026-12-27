@@ -47,7 +47,6 @@ func TestBuildLayoutDefaultSampleAndZeroOverlap(t *testing.T) {
 func TestBuildLayoutCategorySearchAndFocus(t *testing.T) {
 	g := BuildSampleGraph()
 
-	// Category filter: listener only
 	listenTree := BuildLayout(g, FilterOptions{Category: "listener"})
 	foundEP := false
 	for _, n := range listenTree.Nodes {
@@ -62,7 +61,6 @@ func TestBuildLayoutCategorySearchAndFocus(t *testing.T) {
 		t.Fatal("expected ep:https in listener category filter")
 	}
 
-	// Focus isolation: zone:public only
 	focusTree := BuildLayout(g, FilterOptions{FocusNodeID: "zone:public"})
 	for _, n := range focusTree.Nodes {
 		if n.ID == "zone:internal" {
@@ -70,7 +68,6 @@ func TestBuildLayoutCategorySearchAndFocus(t *testing.T) {
 		}
 	}
 
-	// Search query: billing
 	searchTree := BuildLayout(g, FilterOptions{SearchQuery: "billing"})
 	foundBilling := false
 	for _, n := range searchTree.Nodes {
@@ -111,6 +108,12 @@ func TestStateCameraFitAndZoomAt(t *testing.T) {
 		t.Fatalf("ZoomAt drifted anchor point: before=(%.2f,%.2f) after=(%.2f,%.2f)", wx0, wy0, wx1, wy1)
 	}
 
+	// Verify ScreenToWorld <-> WorldToScreen round-trip.
+	sx, sy := st.WorldToScreen(wx1, wy1)
+	if math.Abs(float64(sx-cx)) > 0.5 || math.Abs(float64(sy-cy)) > 0.5 {
+		t.Fatalf("WorldToScreen mismatch: got (%.2f,%.2f) want (%.2f,%.2f)", sx, sy, cx, cy)
+	}
+
 	rev0 := st.Revision.Peek()
 	st.ToggleCollapse("zone:public")
 	if !st.CollapsedIDs.Peek()["zone:public"] {
@@ -118,5 +121,110 @@ func TestStateCameraFitAndZoomAt(t *testing.T) {
 	}
 	if st.Revision.Peek() <= rev0 {
 		t.Fatal("expected Revision to increment on ToggleCollapse")
+	}
+}
+
+func TestReactFlowEditorCRUDUndoRedoAndJSON(t *testing.T) {
+	st := NewState()
+	st.GridSize = 20
+	st.SnapToGrid.Set(true)
+
+	// Start from an empty diagram and add two freeform nodes with grid snapping.
+	tpls := DefaultNodeTemplates()
+	idA := st.AddNodeAt(tpls[0], 113, 87)  // snaps to 120, 80
+	idB := st.AddNodeAt(tpls[1], 407, 163) // snaps to 400, 160
+	if idA == "" || idB == "" || idA == idB {
+		t.Fatalf("expected distinct node IDs, got %q and %q", idA, idB)
+	}
+
+	tree := BuildLayout(*st.Graph.Peek(), st.FilterOptions())
+	if len(tree.Nodes) != 2 {
+		t.Fatalf("expected 2 nodes, got %d", len(tree.Nodes))
+	}
+	if tree.Nodes[0].X != 120 || tree.Nodes[0].Y != 80 {
+		t.Fatalf("expected snapped position (120,80), got (%.1f,%.1f)", tree.Nodes[0].X, tree.Nodes[0].Y)
+	}
+
+	// Connect A -> B and verify duplicate/self-loop rejection.
+	edgeID, ok := st.AddEdge(Edge{FromID: idA, ToID: idB, Label: "gRPC", Accent: ToneCyan, Type: EdgeStep})
+	if !ok || edgeID == "" {
+		t.Fatal("expected AddEdge A->B to succeed")
+	}
+	if _, dup := st.AddEdge(Edge{FromID: idA, ToID: idB}); dup {
+		t.Fatal("expected duplicate edge A->B to be rejected")
+	}
+	if _, self := st.AddEdge(Edge{FromID: idA, ToID: idA}); self {
+		t.Fatal("expected self-loop A->A to be rejected")
+	}
+
+	// Update edge label & reverse direction.
+	if !st.UpdateEdge(edgeID, func(e *Edge) { e.Label = "HTTP/2"; e.Dashed = true }) {
+		t.Fatal("expected UpdateEdge to succeed")
+	}
+	if !st.ReverseEdge(edgeID) {
+		t.Fatal("expected ReverseEdge to succeed")
+	}
+	g := st.Graph.Peek()
+	if g.Edges[0].FromID != idB || g.Edges[0].ToID != idA || g.Edges[0].Label != "HTTP/2" {
+		t.Fatalf("unexpected reversed edge: %+v", g.Edges[0])
+	}
+
+	// Duplicate node B and commit a freeform drag move.
+	idC := st.DuplicateNode(idB)
+	if idC == "" {
+		t.Fatal("expected DuplicateNode to return new ID")
+	}
+	st.CommitNodeMove(idC, 651, 229) // snaps to 660, 220
+	tree = BuildLayout(*st.Graph.Peek(), st.FilterOptions())
+	var nodeC *LayoutNode
+	for _, n := range tree.Nodes {
+		if n.ID == idC {
+			nodeC = n
+		}
+	}
+	if nodeC == nil || nodeC.X != 660 || nodeC.Y != 220 {
+		t.Fatalf("expected moved nodeC at (660,220), got %+v", nodeC)
+	}
+
+	// JSON Export & Import round-trip.
+	raw, err := st.Graph.Peek().ExportJSON()
+	if err != nil {
+		t.Fatalf("ExportJSON failed: %v", err)
+	}
+	imported, err := ImportJSON(raw)
+	if err != nil {
+		t.Fatalf("ImportJSON failed: %v", err)
+	}
+	if len(imported.Nodes) != 3 || len(imported.Edges) != 1 {
+		t.Fatalf("JSON round-trip mismatch: nodes=%d edges=%d", len(imported.Nodes), len(imported.Edges))
+	}
+
+	// Delete node A -> removes node A and its incident edge.
+	if !st.DeleteNode(idA) {
+		t.Fatal("expected DeleteNode to succeed")
+	}
+	if len(st.Graph.Peek().Nodes) != 2 || len(st.Graph.Peek().Edges) != 0 {
+		t.Fatalf("expected 2 nodes and 0 edges after deleting A, got %d nodes %d edges",
+			len(st.Graph.Peek().Nodes), len(st.Graph.Peek().Edges))
+	}
+
+	// Undo restores node A and its edge; Redo deletes it again.
+	if !st.CanUndo() || !st.Undo() {
+		t.Fatal("expected Undo to succeed")
+	}
+	if len(st.Graph.Peek().Nodes) != 3 || len(st.Graph.Peek().Edges) != 1 {
+		t.Fatalf("expected Undo to restore 3 nodes and 1 edge, got %d nodes %d edges",
+			len(st.Graph.Peek().Nodes), len(st.Graph.Peek().Edges))
+	}
+	if !st.CanRedo() || !st.Redo() {
+		t.Fatal("expected Redo to succeed")
+	}
+	if len(st.Graph.Peek().Nodes) != 2 {
+		t.Fatalf("expected Redo to re-delete node A, got %d nodes", len(st.Graph.Peek().Nodes))
+	}
+
+	// Background cycling covers all 4 ReactFlow variants.
+	if st.CycleBackground() != BgLines || st.CycleBackground() != BgCross || st.CycleBackground() != BgNone || st.CycleBackground() != BgDots {
+		t.Fatal("unexpected CycleBackground sequence")
 	}
 }

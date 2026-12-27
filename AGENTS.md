@@ -23,7 +23,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 | Package | Responsibility | Key Files |
 | :--- | :--- | :--- |
 | `/` (`nothing`) | Root facade constructors & `BindThemeAndZoom` | `nothing.go`, `nothing_test.go` |
-| `topology/` | General-purpose collapsible multi-level Topology (`Graph`, `Node`, `Edge`, `BuildLayout`), Bezier edges, protocol pills, floating HUDs & Inspector | `model.go`, `layout.go`, `state.go`, `render.go`, `topology_test.go` |
+| `topology/` | ReactFlow-aligned interactive diagram editor: freeform + auto-layout, drag-to-connect handles, Bezier/Step/Straight edges, grid snap, undo/redo, JSON export/import, MiniMap, live Node & Edge Inspector | `model.go`, `layout.go`, `state.go`, `render.go`, `inspector.go`, `minimap.go`, `topology_test.go` |
 | `window/` | Frameless GPU title/menu bar, OS window chrome controls, z-ordered draggable/resizable/shadeable floating sub-windows & pinnable/color-tagged tab strip | `titlebar.go`, `floating.go`, `tabs.go`, `window_test.go` |
 | `theme/` | OKLab palette derivation, 617 built-in schemes, Ghostty/JSON/TOML parsers, reactive `Manager`, 16-color `RenderEditor` | `manager.go`, `oklab.go`, `parse.go`, `editor.go`, `builtin_themes.go` |
 | `components/` | 3-tier buttons, alerts, progress bars, toggles, checkboxes, segmented controls, avatars, cards, badges, modals, ISO 9241-115 inputs, sortable tables, zoom controller | `buttons.go`, `surface.go`, `modals.go`, `inputs.go`, `table.go`, `zoom.go` |

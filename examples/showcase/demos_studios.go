@@ -19,21 +19,33 @@ import (
 
 func (a *showcaseState) renderTopologyDemo() {
 	cfg := topology.DefaultConfig()
-	cfg.StatusText = "Live · 5s"
+	cfg.Editable = true
+	cfg.ShowNodePalette = true
+	cfg.ShowMiniMap = true
+	cfg.StatusText = "Editor · Snap 20px"
 	cfg.StatusColor = s.Hex("#34d399")
 	cfg.OnRefresh = func() {
 		g := topology.BuildSampleGraph()
-		a.topoState.SetGraph(&g, false)
-		a.statusToast.Set("Refreshed topology graph: " + g.Title)
+		a.topoState.SetGraph(&g, true)
+		a.statusToast.Set("Reset sample diagram: " + g.Title)
 	}
 	cfg.OnCopy = func(text string) {
 		a.statusToast.Set("Copied to clipboard: " + text)
 	}
+	cfg.OnNodeAdd = func(n topology.Node) {
+		a.statusToast.Set("Added node: " + n.Title)
+	}
+	cfg.OnNodeDelete = func(id string) {
+		a.statusToast.Set("Deleted node: " + id)
+	}
+	cfg.OnConnect = func(e topology.Edge) {
+		a.statusToast.Set(fmt.Sprintf("Connected %s -> %s", e.FromID, e.ToID))
+	}
+	cfg.OnEdgeDelete = func(id string) {
+		a.statusToast.Set("Deleted edge: " + id)
+	}
 	cfg.RenderInspectorFooter = func(n *topology.LayoutNode) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			components.PrimaryButtonSM("Inspect Details", func() {
-				a.statusToast.Set("Inspecting node: " + n.Title)
-			})
 			components.SecondaryButtonSM("Reset Pos", func() {
 				a.topoState.ResetNodeOffset(n.ID)
 			})
