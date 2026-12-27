@@ -23,6 +23,7 @@ import (
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/palette"
+	"github.com/scriptk1d/nothing/panel"
 	"github.com/scriptk1d/nothing/table"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
@@ -65,6 +66,18 @@ type showcaseState struct {
 	replicaStepper *ui.Signal[int]
 	savedSplitJSON *ui.Signal[string]
 
+	// Extended widgets demo state (datetime, panel, code)
+	pickedDate    *ui.Signal[string]
+	pickedTime    *ui.Signal[string]
+	rangeStart    *ui.Signal[string]
+	rangeEnd      *ui.Signal[string]
+	wizardStep    *ui.Signal[int]
+	accordionOpen *ui.Signal[map[string]bool]
+	drawerOpen    *ui.Signal[bool]
+	drawerSide    *ui.Signal[string]
+	notesText     *ui.Signal[string]
+	virtualSel    *ui.Signal[int]
+
 	// Tree & breadcrumb demo state
 	treeFocus  *ui.Signal[string]
 	treeSelect *ui.Signal[string]
@@ -80,10 +93,12 @@ type navSection struct {
 }
 
 var sidebarNav = []navSection{
-	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "16", Icon: icons.Home},
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "20", Icon: icons.Home},
 	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "4-LVL", Icon: icons.Globe},
+	{ID: "charts", Category: "VISUALIZATION", Label: "Charts & Metrics", Badge: "GPU", Icon: icons.Cpu},
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
 	{ID: "controls", Category: "UI ELEMENTS", Label: "Controls & Table", Icon: icons.Edit},
+	{ID: "enterprise", Category: "UI ELEMENTS", Label: "Date, Panels & Code", Badge: "NEW", Icon: icons.Calendar},
 	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "79", Icon: icons.Explorer},
 	{ID: "split", Category: "WORKSPACE", Label: "Split Panes", Icon: icons.SplitH},
 	{ID: "theme", Category: "STUDIOS", Label: "Theme Studio", Badge: "617", Icon: icons.Star},
@@ -133,6 +148,16 @@ func newShowcaseState() *showcaseState {
 		timeoutSlider:  ui.NewSignal(120.0),
 		replicaStepper: ui.NewSignal(4),
 		savedSplitJSON: ui.NewSignal(""),
+		pickedDate:     ui.NewSignal("2026-12-27"),
+		pickedTime:     ui.NewSignal("14:30"),
+		rangeStart:     ui.NewSignal("2026-12-21"),
+		rangeEnd:       ui.NewSignal("2026-12-27"),
+		wizardStep:     ui.NewSignal(2),
+		accordionOpen:  panel.NewOpenKeys("tls"),
+		drawerOpen:     ui.NewSignal(false),
+		drawerSide:     ui.NewSignal(string(panel.DrawerRight)),
+		notesText:      ui.NewSignal("// Editable release notes\nreplicas = 4\nregion = ap-southeast-1"),
+		virtualSel:     ui.NewSignal(3),
 		treeFocus:      ui.NewSignal("root"),
 		treeSelect:     ui.NewSignal("gateway-01"),
 		dblClick:       &tree.DoubleClickTracker{},
@@ -291,10 +316,14 @@ func (a *showcaseState) renderRootView() {
 								a.renderOverviewDemo()
 							case "topology":
 								a.renderTopologyDemo()
+							case "charts":
+								a.renderChartsDemo()
 							case "windows":
 								a.renderWindowsDemo()
 							case "controls":
 								a.renderControlsAndTableDemo()
+							case "enterprise":
+								a.renderEnterpriseDemo()
 							case "tree_icons":
 								a.renderTreeAndIconsDemo()
 							case "split":
@@ -310,6 +339,7 @@ func (a *showcaseState) renderRootView() {
 					a.renderStatusBar()
 				})
 			})
+			a.renderDemoDrawer()
 			feedback.RenderToastViewport(a.toastMgr)
 		})
 }

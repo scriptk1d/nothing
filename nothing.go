@@ -5,7 +5,7 @@
 // (CGO_ENABLED=0) MyGo GPU UI component library.
 //
 // Every UI primitive and studio in nothing is engineered for atomic, zero-coupled
-// imports — each of the 16 atomic subpackages imports zero other nothing/* packages:
+// imports — each of the 20 atomic subpackages imports zero other nothing/* packages:
 //   - github.com/scriptk1d/nothing/button   (3-tier 28px/24px/21px buttons, chips & ghost icons)
 //   - github.com/scriptk1d/nothing/badge    (Status badges, tinted pills & initials avatars)
 //   - github.com/scriptk1d/nothing/card     (Surface cards, section headers, KPI metrics & dividers)
@@ -21,6 +21,10 @@
 //   - github.com/scriptk1d/nothing/layout   (4-directional split-pane tree with Swap, FocusNext & JSON persistence)
 //   - github.com/scriptk1d/nothing/tree     (GPU dashed parent-child rails & drill-down breadcrumbs)
 //   - github.com/scriptk1d/nothing/window   (Frameless titlebar, 8-edge resize, Aero Snap, OS detach & tear-off tab strip)
+//   - github.com/scriptk1d/nothing/datetime (Calendar grid, DatePicker, 24h TimePicker & DateRangePicker)
+//   - github.com/scriptk1d/nothing/chart    (GPU Sparkline, multi-series Line/AreaChart, BarChart & DonutChart)
+//   - github.com/scriptk1d/nothing/panel    (Accordion, slide-over Drawer, workflow Stepper & activity Timeline)
+//   - github.com/scriptk1d/nothing/code     (Multi-line Textarea, syntax-highlighted CodeBlock & O(visible) VirtualList)
 //   - github.com/scriptk1d/nothing/topology (ReactFlow-aligned interactive diagram editor & Node/Edge Inspector)
 package nothing
 

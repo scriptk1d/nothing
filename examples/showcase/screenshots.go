@@ -67,6 +67,22 @@ func captureAllScreenshots(outDir string) error {
 			},
 		},
 		{
+			Filename: "charts-analytics.png",
+			Section:  "charts",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("GPU Vector Charts: Sparkline, Smooth Area/Line, Bar & Donut (Catppuccin Mocha)")
+			},
+		},
+		{
+			Filename: "enterprise-widgets.png",
+			Section:  "enterprise",
+			Theme:    "Tokyo Night",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Date/Time Pickers, Stepper, Accordion, Timeline, Syntax CodeBlock & 10k VirtualList")
+			},
+		},
+		{
 			Filename: "windows-floating.png",
 			Section:  "windows",
 			Theme:    "Tokyo Night",

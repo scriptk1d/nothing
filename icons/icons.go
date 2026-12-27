@@ -129,6 +129,8 @@ var (
 		`<svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 0 1 4.66 2.58V3h1.5v4.5H9.66V6h2.06A4 4 0 1 0 12 8.5h1.5A5.5 5.5 0 1 1 8 2.5z"/></svg>`))
 	ArrowUp = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M8 2.5 3.25 7.25l1.06 1.06 2.94-2.94V13.5h1.5V5.37l2.94 2.94 1.06-1.06z"/></svg>`))
+	Calendar = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M4.5 1.5h1.2v1.5h4.6V1.5h1.2V3h1.75A1.75 1.75 0 0 1 15 4.75v8.5A1.75 1.75 0 0 1 13.25 15h-10.5A1.75 1.75 0 0 1 1 13.25v-8.5A1.75 1.75 0 0 1 2.75 3H4.5zm-1.75 3a.25.25 0 0 0-.25.25V6h11V4.75a.25.25 0 0 0-.25-.25zm-.25 2.75v6c0 .14.11.25.25.25h10.5a.25.25 0 0 0 .25-.25v-6z"/></svg>`))
 	Home = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M8 2 1.75 7.5h1.75v6h3.5v-3.75h2V13.5h3.5v-6h1.75z"/></svg>`))
 	Save = ui.MustParseSVG([]byte(

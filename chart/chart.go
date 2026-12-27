@@ -1,0 +1,573 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
+// Package chart provides atomic, zero-sibling-dependency GPU vector charts for
+// MyGo applications: Sparkline, multi-series LineChart / AreaChart, BarChart,
+// and DonutChart.
+package chart
+
+import (
+	"fmt"
+	"math"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// MinMax computes the minimum and maximum values across vals (ensuring max > min).
+func MinMax(vals []float64) (lo, hi float64) {
+	if len(vals) == 0 {
+		return 0, 1
+	}
+	lo, hi = vals[0], vals[0]
+	for _, v := range vals[1:] {
+		if v < lo {
+			lo = v
+		}
+		if v > hi {
+			hi = v
+		}
+	}
+	if hi-lo < 1e-9 {
+		hi = lo + 1
+	}
+	return lo, hi
+}
+
+func appendSmoothCurve(path *ui.Path, pts [][2]float32, smooth bool) {
+	if len(pts) == 0 {
+		return
+	}
+	path.MoveTo(pts[0][0], pts[0][1])
+	if !smooth || len(pts) < 3 {
+		for _, pt := range pts[1:] {
+			path.LineTo(pt[0], pt[1])
+		}
+		return
+	}
+	for i := 0; i < len(pts)-1; i++ {
+		p0 := pts[max(0, i-1)]
+		p1 := pts[i]
+		p2 := pts[i+1]
+		p3 := pts[min(len(pts)-1, i+2)]
+
+		c1x := p1[0] + (p2[0]-p0[0])/6.0
+		c1y := p1[1] + (p2[1]-p0[1])/6.0
+		c2x := p2[0] - (p3[0]-p1[0])/6.0
+		c2y := p2[1] - (p3[1]-p1[1])/6.0
+		path.CubeTo(c1x, c1y, c2x, c2y, p2[0], p2[1])
+	}
+}
+
+// SparklineOptions customizes an inline Sparkline widget.
+type SparklineOptions struct {
+	Width       float32
+	Height      float32
+	Smooth      bool
+	FillArea    bool
+	StrokeWidth float32
+}
+
+// Sparkline renders a compact inline trend curve with optional OKLab area gradient fill
+// and a highlighted latest-value endpoint dot.
+func Sparkline(values []float64, color s.Color, opts SparklineOptions) ui.Element {
+	h := opts.Height
+	if h <= 0 {
+		h = 34
+	}
+	sw := opts.StrokeWidth
+	if sw <= 0 {
+		sw = 1.8
+	}
+	wAttr := s.Width(s.Fill)
+	if opts.Width > 0 {
+		wAttr = s.Width(opts.Width)
+	}
+
+	return ui.Box().
+		Style(wAttr, s.Height(h), s.MinWidth(40)).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if len(values) < 2 || r.W < 8 || r.H < 8 {
+				return
+			}
+			lo, hi := MinMax(values)
+			padX, padY := float32(4), float32(4)
+			plotW := r.W - 2*padX
+			plotH := r.H - 2*padY
+
+			pts := make([][2]float32, len(values))
+			for i, v := range values {
+				tx := float32(i) / float32(len(values)-1)
+				ty := float32((v - lo) / (hi - lo))
+				pts[i] = [2]float32{
+					r.X + padX + tx*plotW,
+					r.Y + padY + (1-ty)*plotH,
+				}
+			}
+
+			if opts.FillArea {
+				var area ui.Path
+				appendSmoothCurve(&area, pts, opts.Smooth)
+				last := pts[len(pts)-1]
+				first := pts[0]
+				area.LineTo(last[0], r.Y+r.H-padY)
+				area.LineTo(first[0], r.Y+r.H-padY)
+				area.Close()
+				p.FillPathGradient(&area, ui.LinearGradient{
+					From:  color.Alpha(0.32),
+					To:    color.Alpha(0.01),
+					Angle: 180,
+					Oklab: true,
+				})
+			}
+
+			var line ui.Path
+			appendSmoothCurve(&line, pts, opts.Smooth)
+			p.StrokePath(&line, sw, color)
+
+			end := pts[len(pts)-1]
+			var dot ui.Path
+			dot.Circle(end[0], end[1], 2.6)
+			p.FillPath(&dot, color)
+		})
+}
+
+// Series describes one plotted data line in a LineChart.
+type Series struct {
+	Name   string
+	Values []float64
+	Color  s.Color
+}
+
+// LineChartOptions configures a multi-series LineChart / AreaChart.
+type LineChartOptions struct {
+	Height      float32
+	Smooth      bool
+	AreaFill    bool
+	ZeroBase    bool
+	FormatValue func(v float64) string
+}
+
+// LineChart renders an interactive multi-series line or area chart with horizontal
+// dashed gridlines, Y-axis scale ticks, X-axis labels, and live pointer hover inspection.
+func LineChart(labels []string, series []Series, opts LineChartOptions) ui.Element {
+	h := opts.Height
+	if h <= 0 {
+		h = 186
+	}
+	fmtFn := opts.FormatValue
+	if fmtFn == nil {
+		fmtFn = func(v float64) string { return fmt.Sprintf("%.0f", v) }
+	}
+
+	hoverIdx := ui.NewSignal(-1)
+
+	maxLen := len(labels)
+	for _, sr := range series {
+		if len(sr.Values) > maxLen {
+			maxLen = len(sr.Values)
+		}
+	}
+
+	var lo, hi float64
+	firstVal := true
+	for _, sr := range series {
+		for _, v := range sr.Values {
+			if firstVal {
+				lo, hi = v, v
+				firstVal = false
+				continue
+			}
+			if v < lo {
+				lo = v
+			}
+			if v > hi {
+				hi = v
+			}
+		}
+	}
+	if firstVal {
+		lo, hi = 0, 100
+	}
+	if opts.ZeroBase && lo > 0 {
+		lo = 0
+	}
+	if hi-lo < 1e-9 {
+		hi = lo + 10
+	} else {
+		hi += (hi - lo) * 0.08
+	}
+
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		// Interactive Legend & Hover Readout Header
+		ui.Dynamic(func() {
+			hIdx := hoverIdx.Get()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Wrap(true)).Children(func() {
+					for _, item := range series {
+						sr := item
+						valStr := ""
+						if hIdx >= 0 && hIdx < len(sr.Values) {
+							valStr = ": " + fmtFn(sr.Values[hIdx])
+						} else if len(sr.Values) > 0 {
+							valStr = ": " + fmtFn(sr.Values[len(sr.Values)-1])
+						}
+						ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+							ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(sr.Color))
+							ui.Text(sr.Name).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+							ui.Text(valStr).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+						})
+					}
+				})
+				if hIdx >= 0 && hIdx < len(labels) {
+					ui.Text(labels[hIdx]).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Accent))
+				}
+			})
+		})
+
+		// Y-Axis Ticks + GPU Plot Canvas
+		ui.Row().Style(s.Width(s.Fill), s.Height(h), s.Gap(6)).Children(func() {
+			// Y-axis tick column
+			ui.Column().Style(s.Width(60), s.Height(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.End), s.Shrink(0), s.Padding(2, 0)).Children(func() {
+				mid := (hi + lo) / 2
+				ui.Text(fmtFn(hi)).Style(s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Text(fmtFn(mid)).Style(s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Text(fmtFn(lo)).Style(s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			})
+
+			var plotW float32
+			canvas := ui.Box().
+				OnPointer(func(ev ui.PointerEvent) {
+					if maxLen < 2 || plotW <= 12 {
+						return
+					}
+					switch ev.Kind {
+					case ui.PointerMove, ui.PointerPress:
+						rel := (ev.X - 8) / (plotW - 16)
+						idx := int(math.Round(float64(rel) * float64(maxLen-1)))
+						idx = max(0, min(maxLen-1, idx))
+						if hoverIdx.Peek() != idx {
+							hoverIdx.Set(idx)
+						}
+					case ui.PointerCancel:
+						hoverIdx.Set(-1)
+					}
+				}).
+				Style(s.Grow(1), s.Height(s.Fill), s.Cursor(s.CursorCrosshair)).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					plotW = r.W
+					if r.W < 16 || r.H < 16 || maxLen < 2 {
+						return
+					}
+					padX, padY := float32(8), float32(6)
+					innerW := r.W - 2*padX
+					innerH := r.H - 2*padY
+
+					// Horizontal dashed gridlines
+					gridCol := s.RGBA(148, 163, 184, 0.18)
+					for g := 0; g <= 4; g++ {
+						gy := r.Y + padY + (float32(g)/4.0)*innerH
+						var gl ui.Path
+						gl.MoveTo(r.X+padX, gy)
+						gl.LineTo(r.X+r.W-padX, gy)
+						gl.Dash(0, 4, 4)
+						p.StrokePath(&gl, 1, gridCol)
+					}
+
+					hIdx := hoverIdx.Peek()
+
+					for _, sr := range series {
+						if len(sr.Values) < 2 {
+							continue
+						}
+						pts := make([][2]float32, len(sr.Values))
+						for i, v := range sr.Values {
+							tx := float32(i) / float32(maxLen-1)
+							ty := float32((v - lo) / (hi - lo))
+							pts[i] = [2]float32{
+								r.X + padX + tx*innerW,
+								r.Y + padY + (1-ty)*innerH,
+							}
+						}
+
+						if opts.AreaFill {
+							var area ui.Path
+							appendSmoothCurve(&area, pts, opts.Smooth)
+							area.LineTo(pts[len(pts)-1][0], r.Y+r.H-padY)
+							area.LineTo(pts[0][0], r.Y+r.H-padY)
+							area.Close()
+							p.FillPathGradient(&area, ui.LinearGradient{
+								From:  sr.Color.Alpha(0.28),
+								To:    sr.Color.Alpha(0.01),
+								Angle: 180,
+								Oklab: true,
+							})
+						}
+
+						var line ui.Path
+						appendSmoothCurve(&line, pts, opts.Smooth)
+						p.StrokePath(&line, 2.0, sr.Color)
+
+						if hIdx >= 0 && hIdx < len(pts) {
+							var dot ui.Path
+							dot.Circle(pts[hIdx][0], pts[hIdx][1], 3.8)
+							p.FillPath(&dot, sr.Color)
+						}
+					}
+
+					if hIdx >= 0 && hIdx < maxLen {
+						hx := r.X + padX + (float32(hIdx)/float32(maxLen-1))*innerW
+						var cross ui.Path
+						cross.MoveTo(hx, r.Y+padY)
+						cross.LineTo(hx, r.Y+r.H-padY)
+						cross.Dash(0, 3, 3)
+						p.StrokePath(&cross, 1.2, s.RGBA(148, 163, 184, 0.55))
+					}
+				})
+
+			ui.Effect(func() {
+				_ = hoverIdx.Get()
+				canvas.Repaint()
+			})
+		})
+
+		// X-axis label strip (first, middle, last or up to 7 evenly spaced labels)
+		if len(labels) >= 2 {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 8, 0, 68), s.Justify(s.SpaceBetween)).Children(func() {
+				step := 1
+				if len(labels) > 7 {
+					step = (len(labels) + 5) / 6
+				}
+				for i := 0; i < len(labels); i += step {
+					ui.Text(labels[i]).Style(s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted))
+				}
+			})
+		}
+	})
+}
+
+// BarItem defines one category bar in a BarChart.
+type BarItem struct {
+	Label string
+	Value float64
+	Color s.Color
+}
+
+// BarChartOptions customizes a BarChart widget.
+type BarChartOptions struct {
+	Height      float32
+	FormatValue func(v float64) string
+}
+
+// BarChart renders a vertical rounded-bar chart with dashed gridlines, value badges,
+// and category footers.
+func BarChart(items []BarItem, opts BarChartOptions) ui.Element {
+	h := opts.Height
+	if h <= 0 {
+		h = 168
+	}
+	fmtFn := opts.FormatValue
+	if fmtFn == nil {
+		fmtFn = func(v float64) string { return fmt.Sprintf("%.0f", v) }
+	}
+	maxVal := 1.0
+	for _, it := range items {
+		if it.Value > maxVal {
+			maxVal = it.Value
+		}
+	}
+	maxVal *= 1.10
+
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Box().
+			Style(s.Width(s.Fill), s.Height(h)).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				if len(items) == 0 || r.W < 20 || r.H < 20 {
+					return
+				}
+				padX, padY := float32(8), float32(8)
+				innerW := r.W - 2*padX
+				innerH := r.H - 2*padY
+
+				gridCol := s.RGBA(148, 163, 184, 0.16)
+				for g := 0; g <= 3; g++ {
+					gy := r.Y + padY + (float32(g)/3.0)*innerH
+					var gl ui.Path
+					gl.MoveTo(r.X+padX, gy)
+					gl.LineTo(r.X+r.W-padX, gy)
+					gl.Dash(0, 4, 4)
+					p.StrokePath(&gl, 1, gridCol)
+				}
+
+				slotW := innerW / float32(len(items))
+				barW := min(float32(36), slotW*0.58)
+				for i, it := range items {
+					col := it.Color
+					if col == (s.Color{}) {
+						col = s.Hex("#3b82f6")
+					}
+					ratio := float32(max(0, it.Value) / maxVal)
+					bh := max(float32(3), ratio*innerH)
+					bx := r.X + padX + float32(i)*slotW + (slotW-barW)/2
+					by := r.Y + padY + innerH - bh
+					rect := ui.Rect{X: bx, Y: by, W: barW, H: bh}
+					p.FillRadii(rect, [4]float32{5, 5, 2, 2}, col)
+				}
+			})
+
+		// Labels + Values row
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 8)).Children(func() {
+			for _, item := range items {
+				it := item
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.Align(s.Center), s.Gap(1), s.MinWidth(0)).Children(func() {
+					ui.Text(fmtFn(it.Value)).Style(s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
+					ui.Text(it.Label).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				})
+			}
+		})
+	})
+}
+
+// DonutSlice defines one proportional ring slice in a DonutChart.
+type DonutSlice struct {
+	Label string
+	Value float64
+	Color s.Color
+}
+
+// DonutChartOptions customizes a DonutChart widget.
+type DonutChartOptions struct {
+	Diameter    float32
+	Thickness   float32
+	CenterTitle string
+	CenterSub   string
+	FormatValue func(v float64) string
+}
+
+func buildRingSectorPath(cx, cy, outerR, innerR, startRad, endRad float64) ui.Path {
+	var path ui.Path
+	span := endRad - startRad
+	if span <= 0.001 {
+		return path
+	}
+	steps := max(8, int(math.Ceil(span/(math.Pi/24))))
+	for i := 0; i <= steps; i++ {
+		ang := startRad + (float64(i)/float64(steps))*span
+		px := float32(cx + outerR*math.Cos(ang))
+		py := float32(cy + outerR*math.Sin(ang))
+		if i == 0 {
+			path.MoveTo(px, py)
+		} else {
+			path.LineTo(px, py)
+		}
+	}
+	for i := steps; i >= 0; i-- {
+		ang := startRad + (float64(i)/float64(steps))*span
+		px := float32(cx + innerR*math.Cos(ang))
+		py := float32(cy + innerR*math.Sin(ang))
+		path.LineTo(px, py)
+	}
+	path.Close()
+	return path
+}
+
+// DonutChart renders a multi-segment ring chart with a centered summary KPI and
+// an aligned percentage breakdown legend.
+func DonutChart(slices []DonutSlice, opts DonutChartOptions) ui.Element {
+	diam := opts.Diameter
+	if diam <= 0 {
+		diam = 144
+	}
+	thick := opts.Thickness
+	if thick <= 0 {
+		thick = 22
+	}
+	fmtFn := opts.FormatValue
+	if fmtFn == nil {
+		fmtFn = func(v float64) string { return fmt.Sprintf("%.0f", v) }
+	}
+
+	total := 0.0
+	for _, sl := range slices {
+		if sl.Value > 0 {
+			total += sl.Value
+		}
+	}
+
+	centerMain := opts.CenterTitle
+	if centerMain == "" {
+		centerMain = fmtFn(total)
+	}
+	centerSub := opts.CenterSub
+	if centerSub == "" {
+		centerSub = "Total"
+	}
+
+	return ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(18), s.Wrap(true)).Children(func() {
+		// Ring canvas + centered metric overlay
+		ui.Box().Style(
+			s.Width(diam),
+			s.Height(diam),
+			s.Position(s.Relative),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Shrink(0),
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			cx := float64(r.X + r.W/2)
+			cy := float64(r.Y + r.H/2)
+			outerR := float64(min(r.W, r.H)/2 - 3)
+			innerR := max(12, outerR-float64(thick))
+			if total <= 0 {
+				ring := buildRingSectorPath(cx, cy, outerR, innerR, 0, 2*math.Pi)
+				p.FillPath(&ring, s.RGBA(148, 163, 184, 0.2))
+				return
+			}
+
+			gapRad := 0.03
+			if len(slices) <= 1 {
+				gapRad = 0
+			}
+			curAngle := -math.Pi / 2
+			for _, sl := range slices {
+				if sl.Value <= 0 {
+					continue
+				}
+				frac := sl.Value / total
+				sweep := frac * 2 * math.Pi
+				a0 := curAngle + gapRad/2
+				a1 := curAngle + sweep - gapRad/2
+				if a1 > a0 {
+					sector := buildRingSectorPath(cx, cy, outerR, innerR, a0, a1)
+					p.FillPath(&sector, sl.Color)
+				}
+				curAngle += sweep
+			}
+		}).Children(func() {
+			ui.Column().Style(s.Align(s.Center), s.Gap(1)).Children(func() {
+				ui.Text(centerMain).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.SingleLine(true))
+				ui.Text(centerSub).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			})
+		})
+
+		// Breakdown legend
+		ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Gap(6)).Children(func() {
+			for _, item := range slices {
+				sl := item
+				pct := 0.0
+				if total > 0 && sl.Value > 0 {
+					pct = (sl.Value / total) * 100
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
+						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(sl.Color), s.Shrink(0))
+						ui.Text(sl.Label).Style(s.FontSize(11), s.TextColor(s.Palette.Text), s.SingleLine(true))
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
+						ui.Text(fmtFn(sl.Value)).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+						ui.Text(fmt.Sprintf("(%.0f%%)", pct)).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+					})
+				})
+			}
+		})
+	})
+}

@@ -6,7 +6,7 @@
 
 A **100% pure-Go (`CGO_ENABLED=0`)**, **zero-coupled atomic** desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-- **Atomic Imports & Zero Sibling Coupling**: Every one of the **16 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 78 icons, or unrelated widgets into your binary.
+- **Atomic Imports & Zero Sibling Coupling**: Every one of the **20 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 78 icons, or unrelated widgets into your binary.
 - **Zero Domain Coupling**: Sole direct dependency is `github.com/egoist/mygo`.
 
 ---
@@ -31,6 +31,14 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
     <td align="center"><b>Catppuccin Latte</b> — automatic OKLab light-theme contrast &amp; surface derivation</td>
   </tr>
 </table>
+
+### GPU Vector Charts & Analytics (`nothing/chart`, Catppuccin Mocha)
+
+![GPU Vector Charts](docs/screenshots/charts-analytics.png)
+
+### Date/Time Pickers, Workflow Panels & Syntax Code (`datetime` · `panel` · `code`, Tokyo Night)
+
+![Date Panels and Code](docs/screenshots/enterprise-widgets.png)
 
 ### Windows, Tabs & Floating Sub-Windows (`nothing/window`, Tokyo Night)
 
@@ -63,7 +71,7 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ## Atomic Packages (Zero Sibling Coupling)
 
-All **16 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
+All **20 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
 
 | Atomic Import Path | Category | Key Exports |
 | :--- | :--- | :--- |
@@ -82,6 +90,10 @@ All **16 atomic packages** below depend **only** on `github.com/egoist/mygo` and
 | `github.com/scriptk1d/nothing/layout` | Workspace | `SplitTree`, `SplitLeft`/`Right`/`Up`/`Down`, `Swap`, `FocusNext`/`FocusPrev`, `ExportJSON`/`ImportJSON`, `Equalize`, `ToggleZoom` |
 | `github.com/scriptk1d/nothing/tree` | Navigation | `ComputeRails`, `PaintDashedRails`, `DoubleClickTracker`, `RenderBreadcrumbBar` |
 | `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `Manager` (8-edge resize, Aero `Snap` + Snap Layouts picker, `Minimize` dock, `TileGrid`, OS `Detach`/`DockBack`), `RenderTabStrip` (drag reorder & tear-off) |
+| `github.com/scriptk1d/nothing/datetime` | Date & Time | `Calendar`, `DatePicker`, `TimePicker` (24h), `DateRangePicker` (presets & range highlight), `MonthGrid`, `ParseDate` |
+| `github.com/scriptk1d/nothing/chart` | Visualization | `Sparkline`, `LineChart` / `AreaChart` (OKLab gradient + hover crosshair), `BarChart`, `DonutChart` |
+| `github.com/scriptk1d/nothing/panel` | Containers | `Accordion` (single/multi expand), `Drawer` (left/right/bottom slide-over), `Stepper`, `Timeline` |
+| `github.com/scriptk1d/nothing/code` | Editor & Logs | `Textarea` (line/char metrics), `CodeBlock` (pure-Go lexical syntax highlighter + Copy), `VirtualList` (O(visible) 10k+ rows) |
 | `github.com/scriptk1d/nothing/topology` | Visualization | ReactFlow-aligned diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, `EdgeBezier`/`EdgeSmoothStep`/`EdgeStep`/`EdgeStraight`, 4-side `PortSide`, marquee multi-select, snap guides, MiniMap, JSON modal, `State`, `Render` |
 
 ### Optional Convenience Barrels
