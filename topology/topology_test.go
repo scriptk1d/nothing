@@ -581,3 +581,59 @@ func TestExportSVGGroupAutoFrameAndArrowKeyNudge(t *testing.T) {
 		t.Fatalf("expected valid <svg> output, got %d bytes", len(svg))
 	}
 }
+
+func TestCollapseButtonCenteredOnOutgoingBorderAcrossZoomLevels(t *testing.T) {
+	g := BuildSampleGraph()
+	st := NewState()
+	st.SetGraph(&g, true)
+	cfg := DefaultConfig()
+
+	tester := ui.NewTester(func() {
+		Render(st, cfg)
+	}, 1280, 800)
+	defer tester.Close()
+
+	checkLR := func(zoom int) {
+		st.ZoomPercent.Set(zoom)
+		tester.Frame()
+		for _, id := range []string{"hub:root", "zone:public", "zone:tunnel", "router:wan", "router:lan-gw"} {
+			nRect, okN := tester.Find("topo-node:" + id)
+			cRect, okC := tester.Find("topo-collapse:" + id)
+			if !okN || !okC {
+				t.Fatalf("zoom=%d%%: missing node(%v) or collapse(%v) for %s", zoom, okN, okC, id)
+			}
+			wantCX := nRect.X + nRect.W
+			wantCY := nRect.Y + nRect.H*0.5
+			gotCX := cRect.X + cRect.W*0.5
+			gotCY := cRect.Y + cRect.H*0.5
+			if math.Abs(float64(gotCX-wantCX)) > 2.0 || math.Abs(float64(gotCY-wantCY)) > 1.5 {
+				t.Fatalf("LR zoom=%d%% %s collapse button offset: got center=(%.2f,%.2f), want right-border midpoint=(%.2f,%.2f)",
+					zoom, id, gotCX, gotCY, wantCX, wantCY)
+			}
+		}
+	}
+
+	for _, z := range []int{59, 81, 100, 125} {
+		checkLR(z)
+	}
+
+	// Switch to Top-to-Bottom (LayoutTB) and verify bottom-border midpoint alignment.
+	st.ToggleLayoutDirection()
+	st.ZoomPercent.Set(85)
+	tester.Frame()
+	for _, id := range []string{"hub:root", "zone:public", "zone:tunnel", "router:lan-gw"} {
+		nRect, okN := tester.Find("topo-node:" + id)
+		cRect, okC := tester.Find("topo-collapse:" + id)
+		if !okN || !okC {
+			t.Fatalf("TB: missing node(%v) or collapse(%v) for %s", okN, okC, id)
+		}
+		wantCX := nRect.X + nRect.W*0.5
+		wantCY := nRect.Y + nRect.H
+		gotCX := cRect.X + cRect.W*0.5
+		gotCY := cRect.Y + cRect.H*0.5
+		if math.Abs(float64(gotCX-wantCX)) > 1.5 || math.Abs(float64(gotCY-wantCY)) > 2.0 {
+			t.Fatalf("TB %s collapse button offset: got center=(%.2f,%.2f), want bottom-border midpoint=(%.2f,%.2f)",
+				id, gotCX, gotCY, wantCX, wantCY)
+		}
+	}
+}

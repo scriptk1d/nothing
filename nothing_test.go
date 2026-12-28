@@ -87,8 +87,8 @@ func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
 }
 
 func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
-	if nothing.Version != "v0.4.0" {
-		t.Fatalf("expected nothing.Version v0.4.0, got %q", nothing.Version)
+	if nothing.Version != "v0.4.1" {
+		t.Fatalf("expected nothing.Version v0.4.1, got %q", nothing.Version)
 	}
 
 	tm := nothing.NewThemeManager("Nord")

@@ -89,7 +89,7 @@ func ExportSVG(tree LayoutGraph, offs map[string]Point, dark bool) string {
 				break
 			}
 		}
-		return 0.24 + 0.52*float32(pos)/float32(len(slots)-1)
+		return 0.20 + 0.60*float32(pos)/float32(len(slots)-1)
 	}
 
 	var b strings.Builder
@@ -99,7 +99,7 @@ func ExportSVG(tree LayoutGraph, offs map[string]Point, dark bool) string {
 	// Layer 1: Group frames
 	for _, n := range tree.Nodes {
 		if n != nil && n.Variant == VariantGroup {
-			writeSVGNode(&b, n, offs[n.ID], cardHex, textHex, mutedHex, borderHex)
+			writeSVGNode(&b, n, offs[n.ID], tree.Direction, cardHex, textHex, mutedHex, borderHex)
 		}
 	}
 
@@ -113,7 +113,7 @@ func ExportSVG(tree LayoutGraph, offs map[string]Point, dark bool) string {
 		fo := offs[fn.ID]
 		to := offs[tn.ID]
 		srcSide, dstSide := resolveEdgeSides(e, tree.Direction)
-		x1, y1 := portAnchor(fn, fo, srcSide, slotFrac(outSlots[e.FromID], idx), 1.0, 0, 0)
+		x1, y1, onJunc := sourcePortAnchor(fn, fo, srcSide, slotFrac(outSlots[e.FromID], idx), 1.0, 0, 0, tree.Direction)
 		x2, y2 := portAnchor(tn, to, dstSide, slotFrac(inSlots[e.ToID], idx), 1.0, 0, 0)
 		col := ToneHex(e.Accent)
 		pathD := svgEdgePathD(e.Type, x1, y1, srcSide, x2, y2, dstSide)
@@ -122,7 +122,9 @@ func ExportSVG(tree LayoutGraph, offs map[string]Point, dark bool) string {
 			dashAttr = ` stroke-dasharray="6 4"`
 		}
 		fmt.Fprintf(&b, `  <path d="%s" fill="none" stroke="%s" stroke-width="1.8"%s/>`+"\n", pathD, col, dashAttr)
-		fmt.Fprintf(&b, `  <circle cx="%.1f" cy="%.1f" r="2.5" fill="%s"/>`+"\n", x1, y1, col)
+		if !onJunc {
+			fmt.Fprintf(&b, `  <circle cx="%.1f" cy="%.1f" r="2.5" fill="%s"/>`+"\n", x1, y1, col)
+		}
 		fmt.Fprintf(&b, `  <polygon points="%s" fill="%s"/>`+"\n", svgArrowPoints(x2, y2, dstSide), col)
 
 		if lbl := strings.TrimSpace(e.Label); lbl != "" {
@@ -142,7 +144,7 @@ func ExportSVG(tree LayoutGraph, offs map[string]Point, dark bool) string {
 	// Layer 3: Regular node cards
 	for _, n := range tree.Nodes {
 		if n != nil && n.Variant != VariantGroup {
-			writeSVGNode(&b, n, offs[n.ID], cardHex, textHex, mutedHex, borderHex)
+			writeSVGNode(&b, n, offs[n.ID], tree.Direction, cardHex, textHex, mutedHex, borderHex)
 		}
 	}
 
@@ -183,7 +185,7 @@ func ToneHex(tone AccentTone) string {
 	}
 }
 
-func writeSVGNode(b *strings.Builder, n *LayoutNode, off Point, cardHex, textHex, mutedHex, _ string) {
+func writeSVGNode(b *strings.Builder, n *LayoutNode, off Point, dir LayoutDirection, cardHex, textHex, mutedHex, _ string) {
 	x := n.X + off.DX
 	y := n.Y + off.DY
 	accent := ToneHex(n.Accent)
@@ -238,12 +240,31 @@ func writeSVGNode(b *strings.Builder, n *LayoutNode, off Point, cardHex, textHex
 		fmt.Fprintf(b, `  <text x="%.1f" y="%.1f" fill="%s" font-size="9.2" text-anchor="%s">%s</text>`+"\n",
 			tx, ty+29, mutedHex, anchor, html.EscapeString(n.MetaLine))
 	}
-	if n.Collapsible && n.Collapsed && n.HiddenChildren > 0 {
-		bx := x + n.W - 13
-		by := y + n.H*0.5 - 9
-		fmt.Fprintf(b, `  <rect x="%.1f" y="%.1f" width="26" height="18" rx="9" fill="%s"/>`+"\n", bx, by, accent)
-		fmt.Fprintf(b, `  <text x="%.1f" y="%.1f" fill="#ffffff" font-size="9.5" font-weight="700" text-anchor="middle" dominant-baseline="central">+%d</text>`+"\n",
-			bx+13, by+9, n.HiddenChildren)
+	if n.Collapsible && n.Variant != VariantGroup {
+		cx := x + n.W
+		cy := y + n.H*0.5
+		if dir == LayoutTB {
+			cx = x + n.W*0.5
+			cy = y + n.H
+		}
+		if n.Collapsed {
+			lbl := "+"
+			bw := float32(18)
+			if n.HiddenChildren > 0 {
+				lbl = fmt.Sprintf("+%d", n.HiddenChildren)
+				bw = 25
+			}
+			fmt.Fprintf(b, `  <rect x="%.1f" y="%.1f" width="%.1f" height="18" rx="9" fill="%s" stroke="%s" stroke-width="1.5"/>`+"\n",
+				cx-bw*0.5, cy-9, bw, accent, cardHex)
+			fmt.Fprintf(b, `  <text x="%.1f" y="%.1f" fill="#ffffff" font-size="9.5" font-weight="700" text-anchor="middle" dominant-baseline="central">%s</text>`+"\n",
+				cx, cy, lbl)
+		} else {
+			r := collapseJunctionRadius(1.0)
+			fmt.Fprintf(b, `  <circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s" stroke="%s" stroke-width="1.4"/>`+"\n",
+				cx, cy, r, cardHex, accent)
+			fmt.Fprintf(b, `  <rect x="%.1f" y="%.1f" width="7.2" height="1.6" rx="0.8" fill="%s"/>`+"\n",
+				cx-3.6, cy-0.8, accent)
+		}
 	}
 }
 

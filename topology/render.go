@@ -415,7 +415,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				break
 			}
 		}
-		return 0.24 + 0.52*float32(pos)/float32(n-1)
+		return 0.20 + 0.60*float32(pos)/float32(n-1)
 	}
 
 	var panning bool
@@ -581,7 +581,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				fo := offs[fn.ID]
 				to := offs[tn.ID]
 				srcSide, dstSide := resolveEdgeSides(e, tree.Direction)
-				x1, y1 := portAnchor(fn, fo, srcSide, portYFrac(outSlots[e.FromID], idx), scale, panX, panY)
+				x1, y1, onJunction := sourcePortAnchor(fn, fo, srcSide, portYFrac(outSlots[e.FromID], idx), scale, panX, panY, tree.Direction)
 				x2, y2 := portAnchor(tn, to, dstSide, portYFrac(inSlots[e.ToID], idx), scale, panX, panY)
 				x1 += r.X
 				y1 += r.Y
@@ -615,8 +615,10 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				}
 				p.StrokePath(&path, width, col)
 
-				dotD := clampF(4.0*scale, 2.8, 4.6)
-				p.Fill(ui.Rect{X: x1 - dotD*0.5, Y: y1 - dotD*0.5, W: dotD, H: dotD}, col, dotD*0.5)
+				if !onJunction {
+					dotD := clampF(4.0*scale, 2.8, 4.6)
+					p.Fill(ui.Rect{X: x1 - dotD*0.5, Y: y1 - dotD*0.5, W: dotD, H: dotD}, col, dotD*0.5)
+				}
 				drawDirectionalArrow(p, x2, y2, dstSide, scale, col)
 			}
 
@@ -742,7 +744,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					fo := offs[fn.ID]
 					to := offs[tn.ID]
 					srcSide, dstSide := resolveEdgeSides(e, tree.Direction)
-					x1, y1 := portAnchor(fn, fo, srcSide, fFrac, scale, panX, panY)
+					x1, y1, _ := sourcePortAnchor(fn, fo, srcSide, fFrac, scale, panX, panY, tree.Direction)
 					x2, y2 := portAnchor(tn, to, dstSide, tFrac, scale, panX, panY)
 					midX, midY := evalEdgeMidpoint(e.Type, x1, y1, srcSide, x2, y2, dstSide, scale)
 					if showPill {
@@ -1230,21 +1232,45 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 			padLeft = 13
 		}
 		padRight := float32(11)
-		if n.Collapsible && !n.Collapsed {
-			padRight = 22
-		} else if n.Collapsed {
-			padRight = 16
+		if n.Collapsible && tree.Direction != LayoutTB {
+			padRight = 15
+		}
+
+		cardBorderWidthFor := func() float32 {
+			selected := st.SelectedNodeID.Get() == n.ID || st.SelectedNodeIDs.Get()[n.ID]
+			draft := st.ConnectDraft.Get()
+			if draft != nil && draft.HoverNodeID == n.ID {
+				return 2.2
+			}
+			if selected {
+				return 2.0
+			}
+			if isGroup || isRoot {
+				return 1.5
+			}
+			return 1.2
 		}
 
 		ui.Column().Style(
-			s.Width(s.Fill), s.Height(s.Fill), s.Padding(5, padRight, 5, padLeft),
+			s.Width(s.Fill), s.Height(s.Fill),
 			s.Align(alignItems), s.Justify(justifyItems), s.Gap(2), s.Overflow(s.Clip),
+			s.Dynamic(func() s.Attr {
+				scale := float32(st.ZoomPercent.Get()) / 100.0
+				if scale < 0.35 {
+					scale = 0.35
+				}
+				vPad := clampF(5*scale, 2.5, 6.5)
+				rPad := clampF(padRight*scale, 8, 17)
+				lPad := clampF(padLeft*scale, 7, 15)
+				return s.Padding(vPad, rPad, vPad, lPad)
+			}),
 		).Children(func() {
 			titleCol := s.Palette.Text
 			if isDashed || isGroup {
 				titleCol = accent
 			}
 			ui.Text(n.Title).Style(
+				s.MaxWidth(s.Fill),
 				s.FontWeight(s.Semibold), s.TextColor(titleCol),
 				s.NoWrap(true), s.Overflow(s.Clip),
 				s.Dynamic(func() s.Attr {
@@ -1259,6 +1285,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					subCol = accent
 				}
 				ui.Text(n.Subtitle).Style(
+					s.MaxWidth(s.Fill),
 					s.TextColor(subCol), s.NoWrap(true), s.Overflow(s.Clip),
 					s.Dynamic(func() s.Attr {
 						scale := float32(st.ZoomPercent.Get()) / 100.0
@@ -1269,6 +1296,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 
 			if n.MetaLine != "" {
 				ui.Text(n.MetaLine).Style(
+					s.MaxWidth(s.Fill),
 					s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.Overflow(s.Clip),
 					s.Dynamic(func() s.Attr {
 						scale := float32(st.ZoomPercent.Get()) / 100.0
@@ -1278,17 +1306,17 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 			}
 		})
 
-		// Non-colliding Collapse / Expand Controls:
-		// - Expanded collapsible node: sleek compact "-" button in top-right corner of card,
-		//   leaving the entire right border completely unobstructed for outgoing edge ports.
-		// - Collapsed node: crisp "+N" pill badge on the right edge center.
-		if n.Collapsible {
+		// Unified Outgoing-Border Collapse / Expand Junction Badge:
+		// Both expanded ("-") and collapsed ("+N") sit centered dead-on the outgoing border
+		// midpoint (right border in LayoutLR, bottom border in LayoutTB) with zoom-proportional
+		// dimensions and a sub-pixel vector-painted minus glyph so it never drifts or overlaps text.
+		if n.Collapsible && !isGroup {
 			if n.Collapsed {
 				handleLabel := "+"
-				handleW := float32(20)
+				baseW := float32(18)
 				if n.HiddenChildren > 0 {
 					handleLabel = fmt.Sprintf("+%d", n.HiddenChildren)
-					handleW = 26
+					baseW = 25
 				}
 				ui.Box().Label("topo-collapse:"+n.ID).PassThrough(false).OnPointer(func(ev ui.PointerEvent) {
 					if ev.Kind == ui.PointerRelease && ev.Button == 0 {
@@ -1296,8 +1324,6 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					}
 				}).Style(
 					s.Position(s.Absolute),
-					s.Right(-handleW*0.5),
-					s.Width(handleW), s.Height(18), s.Radius(9),
 					s.Background(accent),
 					s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface),
 					s.Align(s.Center), s.Justify(s.Center),
@@ -1307,33 +1333,106 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 						if scale < 0.35 {
 							scale = 0.35
 						}
-						return s.Top(n.H*scale*0.5 - 9)
+						bw := cardBorderWidthFor()
+						innerW := maxF(0, n.W*scale-2*bw)
+						innerH := maxF(0, n.H*scale-2*bw)
+						btnH := clampF(17.5*scale, 13.5, 19.5)
+						btnW := clampF(baseW*scale, 18.5, 27.5)
+						if n.HiddenChildren == 0 {
+							btnW = btnH
+						}
+						if tree.Direction == LayoutTB {
+							cx := innerW * 0.5
+							cy := innerH + bw*0.5
+							return s.Of(
+								s.Left(cx-btnW*0.5), s.Top(cy-btnH*0.5),
+								s.Width(btnW), s.Height(btnH), s.Radius(btnH*0.5),
+							)
+						}
+						cx := innerW + bw*0.5
+						cy := innerH * 0.5
+						return s.Of(
+							s.Left(cx-btnW*0.5), s.Top(cy-btnH*0.5),
+							s.Width(btnW), s.Height(btnH), s.Radius(btnH*0.5),
+						)
 					}),
 				).Children(func() {
-					ui.Text(handleLabel).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(s.Hex("#ffffff")), s.NoWrap(true))
+					ui.Text(handleLabel).Style(
+						s.FontWeight(s.Bold), s.TextColor(s.Hex("#ffffff")), s.NoWrap(true),
+						s.Dynamic(func() s.Attr {
+							scale := float32(st.ZoomPercent.Get()) / 100.0
+							return s.FontSize(clampF(9.5*scale, 8.0, 10.5))
+						}),
+					)
 				})
 			} else {
-				ui.Box().Label("topo-collapse:"+n.ID).PassThrough(false).OnPointer(func(ev ui.PointerEvent) {
-					if ev.Kind == ui.PointerRelease && ev.Button == 0 {
-						st.ToggleCollapse(n.ID)
-					}
-				}).Style(
-					s.Position(s.Absolute),
-					s.Right(5), s.Top(5),
-					s.Width(15), s.Height(15), s.Radius(4),
-					s.Background(s.Palette.Background.Alpha(0.75)),
-					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
-					s.Hover(s.BorderColor(accent), s.Background(accent.Alpha(0.18))),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Cursor(s.CursorPointer),
-				).Children(func() {
-					ui.Text("-").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+				btnHover := ui.NewSignal(false)
+				collapseBtn := ui.Box().Label("topo-collapse:"+n.ID).PassThrough(false).
+					OnHover(func(in bool) { btnHover.Set(in) }).
+					OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind == ui.PointerRelease && ev.Button == 0 {
+							st.ToggleCollapse(n.ID)
+						}
+					}).
+					Style(
+						s.Position(s.Absolute),
+						s.Cursor(s.CursorPointer),
+						s.Dynamic(func() s.Attr {
+							scale := float32(st.ZoomPercent.Get()) / 100.0
+							if scale < 0.35 {
+								scale = 0.35
+							}
+							bw := cardBorderWidthFor()
+							innerW := maxF(0, n.W*scale-2*bw)
+							innerH := maxF(0, n.H*scale-2*bw)
+							d := collapseJunctionRadius(scale) * 2
+							bg := s.Palette.Surface
+							bCol := accent.Alpha(0.85)
+							if btnHover.Get() {
+								bg = accent
+								bCol = accent
+							}
+							if tree.Direction == LayoutTB {
+								cx := innerW * 0.5
+								cy := innerH + bw*0.5
+								return s.Of(
+									s.Left(cx-d*0.5), s.Top(cy-d*0.5),
+									s.Width(d), s.Height(d), s.Radius(d*0.5),
+									s.Background(bg), s.BorderWidth(1.4), s.BorderColor(bCol),
+								)
+							}
+							cx := innerW + bw*0.5
+							cy := innerH * 0.5
+							return s.Of(
+								s.Left(cx-d*0.5), s.Top(cy-d*0.5),
+								s.Width(d), s.Height(d), s.Radius(d*0.5),
+								s.Background(bg), s.BorderWidth(1.4), s.BorderColor(bCol),
+							)
+						}),
+					).
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						barW := maxF(5.0, float32(math.Round(float64(r.W*0.44))))
+						barH := clampF(r.H*0.11, 1.4, 1.9)
+						col := accent
+						if btnHover.Peek() {
+							col = s.Hex("#ffffff")
+						}
+						p.Fill(ui.Rect{
+							X: r.X + (r.W-barW)*0.5,
+							Y: r.Y + (r.H-barH)*0.5,
+							W: barW,
+							H: barH,
+						}, col, barH*0.5)
+					})
+				ui.Effect(func() {
+					_ = btnHover.Get()
+					_ = st.ZoomPercent.Get()
+					collapseBtn.Repaint()
 				})
 			}
 		}
 
-		// ReactFlow-style Left Target Handle (input port): always interactive, visually emphasized
-		// when hovered, selected, or during an active connection drag.
+		// ReactFlow-style Left Target Handle (input port): revealed on hover or active connection drag.
 		if cfg.Editable {
 			ui.Box().Label("topo-port-in:"+n.ID).Style(
 				s.Position(s.Absolute),
@@ -1345,14 +1444,15 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					if scale < 0.35 {
 						scale = 0.35
 					}
-					return s.Top(n.H*scale*0.5 - 5)
+					bw := cardBorderWidthFor()
+					innerH := maxF(0, n.H*scale-2*bw)
+					return s.Top(innerH*0.5 - 5)
 				}),
 			).Children(func() {
 				ui.Box().Style(
 					s.Dynamic(func() s.Attr {
 						draft := st.ConnectDraft.Get()
-						active := cardHovered.Get() || st.ConnectMode.Get() || draft != nil ||
-							st.SelectedNodeID.Get() == n.ID || st.SelectedNodeIDs.Get()[n.ID]
+						active := cardHovered.Get() || st.ConnectMode.Get() || draft != nil
 						if draft != nil && draft.FromNodeID != n.ID {
 							return s.Of(
 								s.Width(9), s.Height(9), s.Radius(5),
@@ -1444,17 +1544,18 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					if scale < 0.35 {
 						scale = 0.35
 					}
-					hScaled := n.H * scale
-					if n.Collapsed {
-						return s.Top(clampF(hScaled*0.5+11, 2, hScaled-11))
+					bw := cardBorderWidthFor()
+					innerH := maxF(0, n.H*scale-2*bw)
+					if n.Collapsible && tree.Direction != LayoutTB {
+						r := collapseJunctionRadius(scale)
+						return s.Top(clampF(innerH*0.5+r+2, 2, maxF(2, innerH-10)))
 					}
-					return s.Top(hScaled*0.5 - 5)
+					return s.Top(innerH*0.5 - 5)
 				}),
 			).Children(func() {
 				ui.Box().Style(
 					s.Dynamic(func() s.Attr {
-						active := cardHovered.Get() || st.ConnectMode.Get() || st.ConnectDraft.Get() != nil ||
-							st.SelectedNodeID.Get() == n.ID || st.SelectedNodeIDs.Get()[n.ID]
+						active := cardHovered.Get() || st.ConnectMode.Get() || st.ConnectDraft.Get() != nil
 						if active {
 							return s.Of(
 								s.Width(9), s.Height(9), s.Radius(5),
@@ -1862,6 +1963,10 @@ func resolveEdgeSides(e Edge, dir LayoutDirection) (PortSide, PortSide) {
 	return src, dst
 }
 
+func collapseJunctionRadius(scale float32) float32 {
+	return clampF(16.5*scale, 13.0, 19.0) * 0.5
+}
+
 func portAnchor(n *LayoutNode, off Point, side PortSide, frac, scale, panX, panY float32) (float32, float32) {
 	baseX := n.X + off.DX
 	baseY := n.Y + off.DY
@@ -1875,6 +1980,35 @@ func portAnchor(n *LayoutNode, off Point, side PortSide, frac, scale, panX, panY
 	default: // PortRight
 		return (baseX+n.W)*scale + panX, (baseY+n.H*frac)*scale + panY
 	}
+}
+
+func sourcePortAnchor(n *LayoutNode, off Point, side PortSide, frac, scale, panX, panY float32, dir LayoutDirection) (float32, float32, bool) {
+	x, y := portAnchor(n, off, side, frac, scale, panX, panY)
+	if n != nil && n.Collapsible && !n.Collapsed && n.Variant != VariantGroup {
+		r := collapseJunctionRadius(scale)
+		if dir != LayoutTB && side == PortRight {
+			midY := (n.Y+off.DY+n.H*0.5)*scale + panY
+			dy := y - midY
+			if float32(math.Abs(float64(dy))) < r+2.0 {
+				rem := float64(r*r - dy*dy)
+				if rem > 0 {
+					x += float32(math.Sqrt(rem))
+				}
+				return x, y, true
+			}
+		} else if dir == LayoutTB && side == PortBottom {
+			midX := (n.X+off.DX+n.W*0.5)*scale + panX
+			dx := x - midX
+			if float32(math.Abs(float64(dx))) < r+2.0 {
+				rem := float64(r*r - dx*dx)
+				if rem > 0 {
+					y += float32(math.Sqrt(rem))
+				}
+				return x, y, true
+			}
+		}
+	}
+	return x, y, false
 }
 
 func portNormal(side PortSide) (float32, float32) {
