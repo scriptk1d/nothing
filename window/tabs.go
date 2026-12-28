@@ -221,14 +221,12 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 							if tearArmed && !tearTriggered {
 								dy := ev.Window.Y - pressWinY
 								dx := ev.Window.X - pressWinX
-								// Tear off tab when dragged vertically outside the strip
 								if cfg.OnDetachTab != nil && !t.Pinned && (dy > 34 || dy < -30) {
 									tearTriggered = true
 									tearArmed = false
 									cfg.OnDetachTab(t.ID)
 									return
 								}
-								// Step-reorder horizontally across adjacent sibling tabs of same pin state
 								if cfg.OnMove != nil {
 									if dx > 72 && i+1 < len(ordered) && ordered[i+1].Pinned == t.Pinned {
 										pressWinX = ev.Window.X
@@ -300,7 +298,7 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 						s.Height(26),
 						s.Padding(0, 8),
 						s.Gap(6),
-						s.Radius(5),
+						rad(5),
 						s.Align(s.Center),
 						s.Background(bg),
 						s.BorderWidth(1),
@@ -310,7 +308,7 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 						s.Shrink(0),
 					).
 					Children(func() {
-						ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Hex(dotHex)), s.Shrink(0))
+						ui.Box().Style(s.Width(7), s.Height(7), rad(4), s.Background(s.Hex(dotHex)), s.Shrink(0))
 						if t.Pinned {
 							ui.Icon(svgPin).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent), s.Shrink(0))
 						} else if t.Icon != nil {
@@ -331,7 +329,7 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 								Label("Close "+t.Title).
 								OnClick(func() { cfg.OnClose(t.ID) }).
 								Style(
-									s.Width(16), s.Height(16), s.Radius(3),
+									s.Width(16), s.Height(16), rad(3),
 									s.Align(s.Center), s.Justify(s.Center),
 									s.TextColor(s.Palette.TextMuted),
 									s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -351,7 +349,7 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 				Tooltip("New Tab").
 				OnClick(cfg.OnNewTab).
 				Style(
-					s.Width(24), s.Height(24), s.Radius(4),
+					s.Width(24), s.Height(24), rad(4),
 					s.Align(s.Center), s.Justify(s.Center),
 					s.TextColor(s.Palette.TextMuted),
 					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),

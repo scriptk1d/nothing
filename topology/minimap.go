@@ -112,7 +112,7 @@ func renderMiniMap(st *State, tree LayoutGraph, nodeByID map[string]*LayoutNode)
 		}
 	}).Style(
 		s.Position(s.Absolute), s.Right(10), s.Bottom(10),
-		s.Width(mapW), s.Height(mapH), s.Radius(8),
+		s.Width(mapW), s.Height(mapH), rad(8),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
 		s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: s.RGBA(0, 0, 0, 0.28)}),

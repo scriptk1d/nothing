@@ -83,7 +83,7 @@ func RenderTitleBar(cfg TitleBarConfig) ui.Element {
 						s.TextColor(s.Palette.Accent),
 						s.Background(s.Palette.Accent.Alpha(0.14)),
 						s.Padding(1, 5),
-						s.Radius(3),
+						rad(3),
 						s.SingleLine(true),
 					)
 				}
@@ -130,7 +130,7 @@ func renderTopMenuButton(label string, populate func(m *ui.Menu)) {
 			s.Padding(0, 7),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Radius(4),
+			rad(4),
 			s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
 			s.Cursor(s.CursorPointer),

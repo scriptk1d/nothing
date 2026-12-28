@@ -136,7 +136,7 @@ func (a *showcaseState) renderChartsDemo() {
 				chart.RadarChart(
 					[]string{"RPS", "Latency", "SLA", "Cache", "Density", "Scale"},
 					[]chart.RadarSeries{
-						{Name: "v0.4", Values: []float64{94, 91, 96, 98, 88, 93}, Color: s.Hex("#3b82f6")},
+						{Name: "v0.5", Values: []float64{94, 91, 96, 98, 88, 93}, Color: s.Hex("#3b82f6")},
 						{Name: "Base", Values: []float64{70, 66, 80, 82, 64, 72}, Color: s.Hex("#34d399")},
 					},
 					chart.RadarOptions{Size: 102, MaxValue: 100, Rings: 4, ShowLegend: true, ShowDots: true},
@@ -231,7 +231,7 @@ func openPanel(mgr *window.Manager) {
 			card.Header(
 				icons.Bolt,
 				"Workflow Stepper & Slide-Over Drawer (nothing/panel)",
-				"Click any stage or Advance Step, or open left/right/bottom slide-over drawers",
+				"Click any stage or Advance Step, or open left/right/bottom slide-over drawers (Esc to dismiss)",
 				func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						button.SecondarySM("Advance Step", func() {
@@ -253,90 +253,30 @@ func openPanel(mgr *window.Manager) {
 			}, a.wizardStep, panel.StepperOptions{Clickable: true})
 		})
 
-		// Row 2: Date/Time Pickers (nothing/datetime) + Accordion & Timeline (nothing/panel)
+		// Row 2: Encapsulated GPU Code Editor (code.Editor) + 10,000-Row VirtualList
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
 			card.Card(func() {
-				card.Header(icons.Calendar, "Date, Time & Range Pickers (nothing/datetime)", "Popover DatePicker, 24h TimePicker, DateRangePicker presets & inline Calendar", nil)
-				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
-						input.Field("Release Date", "", "", func() {
-							datetime.DatePicker(a.pickedDate, datetime.DatePickerOptions{TodayISO: "2026-12-27"})
-						})
-					})
-					ui.Box().Style(s.Width(108), s.Shrink(0)).Children(func() {
-						input.Field("Window (24h)", "", "", func() {
-							datetime.TimePicker(a.pickedTime, datetime.TimePickerOptions{MinuteStep: 15})
-						})
-					})
-				})
-				input.Field("Audit Window (Presets + Range Highlight)", "", "", func() {
-					datetime.DateRangePicker(a.rangeStart, a.rangeEnd, datetime.DateRangeOptions{TodayISO: "2026-12-27"})
-				})
-			}, s.Grow(1), s.Basis(0))
-
-			card.Card(func() {
-				card.Header(icons.Explorer, "Accordion & Activity Timeline (nothing/panel)", "Collapsible disclosure sections beside a semantic event rail", nil)
-				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
-					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
-						panel.Accordion([]panel.AccordionItem{
-							{
-								ID: "tls", Title: "Transport Security", Subtitle: "mTLS 1.3 strict", Badge: "ACTIVE",
-								Icon: icons.Lock,
-								Body: func() {
-									ui.Text("Automatic certificate rotation every 24h across all regional gateways.").
-										Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-								},
-							},
-							{
-								ID: "quota", Title: "Burst Rate Quotas", Subtitle: "Token-bucket limiter", Badge: "10K RPS",
-								Icon: icons.Shield,
-								Body: func() {
-									ui.Text("Per-tenant burst ceiling set to 10,000 requests/sec with graceful retry headers.").
-										Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
-								},
-							},
-						}, a.accordionOpen, panel.AccordionOptions{})
-					})
-					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
-						panel.Timeline([]panel.TimelineEvent{
-							{Title: "Schema validated", Timestamp: "21:48:10", Detail: "28 atomic packages verified", Tone: panel.ToneSuccess},
-							{Title: "Canary shifted to 25%", Timestamp: "21:52:04", Detail: "Zero error-rate regression", Tone: panel.ToneAccent},
-							{Title: "Rollout scheduled", Timestamp: "22:00:00", Detail: "Awaiting maintenance window", Tone: panel.ToneWarning},
-						})
-					})
-				})
-			}, s.Grow(1), s.Basis(0))
-		})
-
-		// Row 3: Syntax-Highlighted CodeBlock, Multi-Line Textarea & 10,000-Row VirtualList (nothing/code)
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-			card.Card(func() {
-				card.Header(icons.Terminal, "Syntax CodeBlock & Textarea (nothing/code)", "Pure-Go lexical highlighter with line numbers + multi-line editor", nil)
-				code.CodeBlock(sampleGoSnippet, code.CodeBlockOptions{
-					Language:    "go",
-					Title:       "detach_window.go",
-					LineNumbers: true,
-					MaxHeight:   178,
-					OnCopy: func(_ string) {
-						a.toastMgr.Push("Copied Snippet", "Go source copied from code.CodeBlock.", feedback.ToneSuccess)
-					},
-				})
-				code.Textarea(a.notesText, code.TextareaOptions{
-					Placeholder: "Write release notes or configuration...",
-					Height:      66,
-					Monospace:   true,
-					ShowMetrics: true,
-					OnCopy: func(_ string) {
-						a.toastMgr.Push("Copied Notes", "Textarea contents copied.", feedback.ToneAccent)
-					},
-				})
-			}, s.Grow(1), s.Basis(0))
+				card.Header(
+					icons.Edit,
+					"Encapsulated GPU Code & Text Editor (code.Editor)",
+					"OKLab syntax theme, Undo/Redo, Find/Replace, Wrap/Lines/Minimap toggles, OS Copy & live Ln/Col",
+					nil,
+				)
+				edOpts := code.DefaultEditorOptions("go")
+				edOpts.Title = "editor_demo.go"
+				edOpts.Height = 200
+				edOpts.ShowMinimap = true
+				edOpts.OnCopy = func(_ string) {
+					a.toastMgr.Push("Copied Buffer", "Editor source copied to OS clipboard.", feedback.ToneSuccess)
+				}
+				code.Editor(a.codeEditor, edOpts)
+			}, s.Grow(3), s.Basis(0))
 
 			card.Card(func() {
 				card.Header(icons.Server, "10,000-Row Virtualized Stream (code.VirtualList)", "O(visible) GPU list materializing only on-screen rows", nil)
 				code.VirtualList(demoVirtualLogs, func(r virtualLogItem) int { return r.ID }, code.VirtualListOptions[virtualLogItem, int]{
 					Title:     "Cluster Event Stream",
-					Height:    278,
+					Height:    200,
 					RowHeight: 22,
 					Selected:  a.virtualSel,
 					OnActivate: func(item virtualLogItem) {
@@ -352,6 +292,68 @@ func openPanel(mgr *window.Manager) {
 						})
 					},
 				})
+			}, s.Grow(2), s.Basis(0))
+		})
+
+		// Row 3: Virtualized CodeBlock & Textarea + Date/Time Pickers & Accordion/Timeline
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+			card.Card(func() {
+				card.Header(icons.Terminal, "Virtualized CodeBlock & Textarea (nothing/code)", "Virtualized line gutter + OS clipboard Copy with 1.5s auto-reset", nil)
+				code.CodeBlock(sampleGoSnippet, code.CodeBlockOptions{
+					Language:    "go",
+					Title:       "detach_window.go",
+					LineNumbers: true,
+					MaxHeight:   146,
+					OnCopy: func(_ string) {
+						a.toastMgr.Push("Copied Snippet", "Go source copied to OS clipboard.", feedback.ToneSuccess)
+					},
+				})
+				code.Textarea(a.notesText, code.TextareaOptions{
+					Placeholder: "Write release notes or configuration...",
+					Height:      62,
+					Monospace:   true,
+					ShowMetrics: true,
+					OnCopy: func(_ string) {
+						a.toastMgr.Push("Copied Notes", "Textarea contents copied to OS clipboard.", feedback.ToneAccent)
+					},
+				})
+			}, s.Grow(1), s.Basis(0))
+
+			card.Card(func() {
+				card.Header(icons.Calendar, "Date, Time, Accordion & Timeline", "Popover DatePicker/TimePicker/DateRangePicker + disclosure panels", nil)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
+						input.Field("Release Date", "", "", func() {
+							datetime.DatePicker(a.pickedDate, datetime.DatePickerOptions{TodayISO: "2026-12-27"})
+						})
+					})
+					ui.Box().Style(s.Width(108), s.Shrink(0)).Children(func() {
+						input.Field("Window (24h)", "", "", func() {
+							datetime.TimePicker(a.pickedTime, datetime.TimePickerOptions{MinuteStep: 15})
+						})
+					})
+				})
+				input.Field("Audit Window (Presets + Range Highlight)", "", "", func() {
+					datetime.DateRangePicker(a.rangeStart, a.rangeEnd, datetime.DateRangeOptions{TodayISO: "2026-12-27"})
+				})
+				panel.Accordion([]panel.AccordionItem{
+					{
+						ID: "tls", Title: "Transport Security", Subtitle: "mTLS 1.3 strict", Badge: "ACTIVE",
+						Icon: icons.Lock,
+						Body: func() {
+							ui.Text("Automatic certificate rotation every 24h across all regional gateways.").
+								Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+						},
+					},
+					{
+						ID: "quota", Title: "Burst Rate Quotas", Subtitle: "Token-bucket limiter", Badge: "10K RPS",
+						Icon: icons.Shield,
+						Body: func() {
+							ui.Text("Per-tenant burst ceiling set to 10,000 requests/sec with graceful retry headers.").
+								Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+						},
+					},
+				}, a.accordionOpen, panel.AccordionOptions{})
 			}, s.Grow(1), s.Basis(0))
 		})
 	})
@@ -364,14 +366,14 @@ func (a *showcaseState) renderDemoDrawer() {
 		Side:     side,
 		Size:     360,
 		Title:    "Release Inspector Drawer",
-		Subtitle: "Slide-over overlay from github.com/scriptk1d/nothing/panel",
+		Subtitle: "Slide-over overlay from github.com/scriptk1d/nothing/panel (Esc to close)",
 		Body: func() {
 			ui.Text("Drawers keep contextual inspection, forms, and live timelines accessible without leaving the current workspace view.").
 				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			datetime.Calendar(a.pickedDate, datetime.CalendarOptions{TodayISO: "2026-12-27"})
 			panel.Timeline([]panel.TimelineEvent{
 				{Title: "Drawer opened", Timestamp: "Now", Detail: "Docked to " + string(side) + " edge", Tone: panel.ToneAccent},
-				{Title: "Zero sibling coupling", Timestamp: "CI Gate", Detail: "All 28 packages verified", Tone: panel.ToneSuccess},
+				{Title: "Zero sibling coupling", Timestamp: "CI Gate", Detail: "All 29 packages verified", Tone: panel.ToneSuccess},
 			})
 		},
 		Footer: func() {

@@ -10,6 +10,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // Tone selects semantic foreground and border colors for badges and avatars.
 type Tone string
 
@@ -65,13 +86,13 @@ func Status(label string, tone Tone) ui.Element {
 		s.Padding(0, 7),
 		s.Gap(5),
 		s.Align(s.Center),
-		s.Radius(10),
+		rad(10),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1),
 		s.BorderColor(border),
 		s.Shrink(0),
 	).Children(func() {
-		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dot), s.Shrink(0))
+		ui.Box().Style(s.Width(6), s.Height(6), rad(3), s.Background(dot), s.Shrink(0))
 		ui.Text(label).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(fg), s.SingleLine(true))
 	})
 }
@@ -82,7 +103,7 @@ func Pill(label string, tone Tone) ui.Element {
 	return ui.Box().Style(
 		s.Height(18),
 		s.Padding(0, 6),
-		s.Radius(4),
+		rad(4),
 		s.Background(col.Alpha(0.16)),
 		s.BorderWidth(1),
 		s.BorderColor(col.Alpha(0.45)),
@@ -94,7 +115,7 @@ func Pill(label string, tone Tone) ui.Element {
 	})
 }
 
-// Avatar renders a circular initials badge with semantic tinting.
+// Avatar renders a circular initials badge (or sharp square when Theme.Radius <= 0) with semantic tinting.
 func Avatar(initials string, tone Tone, size float32) ui.Element {
 	if size <= 0 {
 		size = 28
@@ -103,7 +124,12 @@ func Avatar(initials string, tone Tone, size float32) ui.Element {
 	return ui.Box().Style(
 		s.Width(size),
 		s.Height(size),
-		s.Radius(size*0.5),
+		s.Dynamic(func() s.Attr {
+			if radPx(4) <= 0 {
+				return s.Radius(0)
+			}
+			return s.Radius(size * 0.5)
+		}),
 		s.Background(accent.Alpha(0.18)),
 		s.BorderWidth(1),
 		s.BorderColor(accent.Alpha(0.55)),

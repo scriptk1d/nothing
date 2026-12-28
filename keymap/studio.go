@@ -11,12 +11,34 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 var svgSearch = ui.MustParseSVG([]byte(
 	`<svg viewBox="0 0 16 16"><path d="M6.75 2a4.75 4.75 0 1 0 2.97 8.46l3.16 3.16a.75.75 0 1 0 1.06-1.06l-3.16-3.16A4.75 4.75 0 0 0 6.75 2zm-3.25 4.75a3.25 3.25 0 1 1 6.5 0 3.25 3.25 0 0 1-6.5 0z"/></svg>`))
 
 // StudioOptions configures the appearance and labels of RenderStudio.
 type StudioOptions struct {
 	ListHeight        float32
+	FillHeight        bool
 	HideSearch        bool
 	SearchPlaceholder string
 	RecordingHint     string
@@ -28,8 +50,8 @@ type StudioOptions struct {
 }
 
 // RenderStudio renders an atomic, zero-sibling-dependency interactive Keybinding Studio
-// with live search filtering, key-capture recording, conflict warnings, per-action
-// Save/Default controls, and a Reset All action.
+// with live search filtering, stable-focus key-capture recording, conflict warnings,
+// per-action Save/Default controls, and a Reset All action.
 func RenderStudio(reg *Registry, opts StudioOptions) {
 	if reg == nil {
 		return
@@ -69,23 +91,36 @@ func RenderStudio(reg *Registry, opts StudioOptions) {
 
 	filterSig := ui.NewSignal("")
 
+	rootStyle := []s.Attr{s.Gap(8), s.Width(s.Fill)}
+	if opts.FillHeight {
+		rootStyle = append(rootStyle, s.Height(0), s.Grow(1), s.MinHeight(0))
+	}
+
 	ui.Column().
 		OnKey(func(ev ui.KeyEvent) bool {
 			return reg.HandleRecordingKey(ev)
 		}).
-		Style(s.Gap(8), s.Width(s.Fill)).
+		Style(rootStyle...).
 		Children(func() {
 			if !opts.HideSearch {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Row().Style(
-						s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(26),
-						s.Padding(0, 8), s.Gap(6), s.Align(s.Center), s.Radius(5),
-						s.Background(s.Palette.Background),
-						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-						s.FocusWithin(s.BorderColor(s.Palette.Accent)),
-					).Children(func() {
-						ui.Icon(svgSearch).Style(s.Width(11.5), s.Height(11.5), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
-						inp := ui.TextInput(filterSig).
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
+					var searchInp *ui.TextInputElement
+					ui.Row().
+						OnClick(func() {
+							if searchInp != nil {
+								searchInp.Focus()
+							}
+						}).
+						Style(
+							s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(26),
+							s.Padding(0, 8), s.Gap(6), s.Align(s.Center), rad(5),
+							s.Background(s.Palette.Background),
+							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+						).Children(func() {
+						ui.Icon(svgSearch).KeepFocus().Style(s.Width(11.5), s.Height(11.5), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
+						searchInp = ui.TextInputBase(filterSig).
+							Search().
 							Placeholder(searchPh).
 							OnTextKey(func(tk ui.TextKey) bool {
 								if tk.Key == ui.KeyEscape && filterSig.Peek() != "" {
@@ -95,11 +130,11 @@ func RenderStudio(reg *Registry, opts StudioOptions) {
 								}
 								return false
 							})
-						inp.Style(
-							s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(11),
-							s.BorderWidth(0), s.Background(s.Transparent), s.Padding(0),
+						searchInp.Style(
+							s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(11), s.TextColor(s.Palette.Text),
+							s.BorderWidth(0), s.Background(s.Transparent), s.Padding(2, 0),
 						)
-						inp.FocusRing(false)
+						searchInp.FocusRing(false)
 					})
 					ui.Dynamic(func() {
 						overrides := reg.Overrides.Get()
@@ -129,15 +164,21 @@ func RenderStudio(reg *Registry, opts StudioOptions) {
 				}
 			})
 
-			ui.ScrollView().Style(
-				s.Height(listH),
+			scrollStyle := []s.Attr{
 				s.Width(s.Fill),
 				s.Padding(6, 10, 6, 6),
-				s.Radius(5),
+				rad(5),
 				s.Background(s.Palette.Background),
 				s.BorderWidth(1),
 				s.BorderColor(s.Palette.Border),
-			).Children(func() {
+			}
+			if opts.FillHeight {
+				scrollStyle = append(scrollStyle, s.Height(0), s.Grow(1), s.MinHeight(0))
+			} else {
+				scrollStyle = append(scrollStyle, s.Height(listH))
+			}
+
+			ui.ScrollView().Style(scrollStyle...).Children(func() {
 				ui.Dynamic(func() {
 					q := strings.ToLower(strings.TrimSpace(filterSig.Get()))
 					_ = reg.Overrides.Get()
@@ -168,7 +209,7 @@ func RenderStudio(reg *Registry, opts StudioOptions) {
 								s.Justify(s.SpaceBetween),
 								s.Align(s.Center),
 								s.Padding(5, 8),
-								s.Radius(4),
+								rad(4),
 								s.Background(s.Palette.Surface),
 								s.Gap(6),
 								s.Width(s.Fill),
@@ -180,24 +221,72 @@ func RenderStudio(reg *Registry, opts StudioOptions) {
 									}
 								})
 
-								ui.Dynamic(func() {
-									isRec := reg.RecordingID.Get() == spec.ID
-									btnLbl := recLbl
-									if isRec {
-										btnLbl = pressLbl
-									}
-									studioChip(btnLbl, "Capture live key combination", isRec, func() {
+								// Stably mounted Record button: updates text/border reactively in place
+								// and keeps keyboard focus inside the studio subtree so HandleRecordingKey
+								// captures the very next chord reliably!
+								var recBtn ui.Element
+								recBtn = ui.ButtonBase().
+									Label("record:"+spec.ID).
+									Tooltip("Capture live key combination").
+									OnKey(func(ev ui.KeyEvent) bool {
+										return reg.HandleRecordingKey(ev)
+									}).
+									OnClick(func() {
 										if reg.RecordingID.Peek() == spec.ID {
 											reg.RecordingID.Set("")
 										} else {
 											reg.RecordingID.Set(spec.ID)
+											recBtn.Focus()
 										}
+									}).
+									Style(
+										s.Height(24), s.Padding(0, 8), rad(4),
+										s.Align(s.Center), s.Justify(s.Center),
+										s.BorderWidth(1),
+										s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)),
+										s.Cursor(s.CursorPointer), s.Shrink(0),
+										s.Dynamic(func() s.Attr {
+											if reg.RecordingID.Get() == spec.ID {
+												return s.Of(
+													s.Background(s.Palette.Accent.Alpha(0.16)),
+													s.BorderColor(s.Palette.Accent),
+												)
+											}
+											return s.Of(
+												s.Background(s.Palette.Background),
+												s.BorderColor(s.Palette.Border),
+											)
+										}),
+									).
+									Children(func() {
+										ui.Text(func() string {
+											if reg.RecordingID.Get() == spec.ID {
+												return pressLbl
+											}
+											return recLbl
+										}).Style(
+											s.FontSize(11),
+											s.SingleLine(true),
+											s.Dynamic(func() s.Attr {
+												if reg.RecordingID.Get() == spec.ID {
+													return s.Of(s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+												}
+												return s.Of(s.FontWeight(s.Regular), s.TextColor(s.Palette.Text))
+											}),
+										)
 									})
-								})
 
-								ui.TextInput(sig).
-									OnSubmit(func() { _ = reg.Set(spec.ID, sig.Peek()) }).
-									Style(s.Font("monospace"), s.Width(145))
+								inp := ui.TextInputBase(sig).
+									OnSubmit(func() { _ = reg.Set(spec.ID, sig.Peek()) })
+								inp.Style(
+									s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text),
+									s.Width(145), s.Height(24),
+									s.Padding(0, 8), rad(4),
+									s.Background(s.Palette.Background),
+									s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+									s.Focused(s.BorderColor(s.Palette.Accent)),
+								)
+								inp.FocusRing(false)
 
 								studioChip(saveLbl, "Apply shortcut", false, func() {
 									_ = reg.Set(spec.ID, sig.Peek())
@@ -216,7 +305,7 @@ func RenderStudio(reg *Registry, opts StudioOptions) {
 				})
 			})
 
-			ui.Row().Style(s.Justify(s.End), s.Width(s.Fill)).Children(func() {
+			ui.Row().Style(s.Justify(s.End), s.Width(s.Fill), s.Shrink(0)).Children(func() {
 				studioDangerBtn(resetLbl, func() {
 					reg.ResetAll()
 				})
@@ -240,7 +329,7 @@ func studioChip(text, tip string, active bool, onClick func()) ui.Element {
 		Tooltip(tip).
 		OnClick(onClick).
 		Style(
-			s.Height(24), s.Padding(0, 8), s.Radius(4),
+			s.Height(24), s.Padding(0, 8), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)),
@@ -252,15 +341,19 @@ func studioChip(text, tip string, active bool, onClick func()) ui.Element {
 }
 
 func studioDangerBtn(label string, onClick func()) ui.Element {
-	return ui.Button(label).
+	return ui.ButtonBase().
+		Label(label).
 		OnClick(onClick).
 		Style(
-			s.Height(24), s.Padding(0, 9), s.Radius(4),
-			s.FontSize(11), s.FontWeight(s.Semibold),
+			s.Height(24), s.Padding(0, 9), rad(4),
+			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(s.Hex("#DC2626")),
 			s.BorderWidth(1), s.BorderColor(s.Hex("#DC2626")),
 			s.TextColor(s.Hex("#FFFFFF")),
 			s.Hover(s.Opacity(0.88)),
 			s.Cursor(s.CursorPointer), s.Shrink(0),
-		)
+		).
+		Children(func() {
+			ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.SingleLine(true))
+		})
 }

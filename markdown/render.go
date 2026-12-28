@@ -6,11 +6,33 @@ package markdown
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
+
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
 
 var (
 	svgDoc = ui.MustParseSVG([]byte(
@@ -36,8 +58,12 @@ const (
 
 // ViewOptions configures the standalone read-only / interactive GFM Markdown viewer.
 type ViewOptions struct {
+	// Chromeless omits the outer ScrollView, border, and corner radius so the rendered
+	// Markdown blocks can be embedded seamlessly inside a caller's own card or scroll container.
+	Chromeless       bool
 	EmptyPlaceholder string
 	CodeActionLabel  string
+	HideCodeCopy     bool
 	OnCodeCopy       func(code, language string)
 	OnCodeAction     func(code, language string, index int)
 	OnLinkClick      func(url, title string)
@@ -146,9 +172,11 @@ func NewStudioStateWithDocs(docs []DocumentItem, activeID string) *StudioState {
 		Revision:     ui.NewSignal(uint64(1)),
 		Editor: &editor.State{
 			Buffer:      buf,
+			Font:        editor.Font{Size: 12},
 			LineHeight:  1.45,
 			TabSize:     2,
 			SoftWrap:    true,
+			SmoothCaret: true,
 			NoAutoClose: true,
 			Label:       "markdown-studio-editor",
 		},
@@ -354,7 +382,28 @@ func (st *StudioState) InsertSnippet(snippet string) {
 	st.bump()
 }
 
-// RenderView mounts a scrollable, rich CommonMark + GFM Markdown preview surface.
+// WrapSelection wraps the currently selected editor text with prefix and suffix (or inserts
+// prefix + placeholder + suffix when no selection is active).
+func (st *StudioState) WrapSelection(prefix, suffix, placeholder string) {
+	if st == nil || st.Editor == nil || st.Editor.Buffer == nil {
+		return
+	}
+	if st.Editor.Focused() {
+		if sel := st.Editor.SelectedText(); sel != "" {
+			st.Editor.Insert(prefix + sel + suffix)
+			st.bump()
+			return
+		}
+		st.Editor.Insert(prefix + placeholder + suffix)
+		st.bump()
+		return
+	}
+	st.InsertSnippet(prefix + placeholder + suffix)
+}
+
+// RenderView mounts a rich CommonMark + GFM Markdown preview surface.
+// Set opts.Chromeless = true to omit the outer ScrollView, border, and corner radius
+// when embedding inside a parent scroll view or custom card.
 func RenderView(src string, opts ViewOptions) ui.Element {
 	blocks := Parse(src)
 	emptyText := opts.EmptyPlaceholder
@@ -362,18 +411,14 @@ func RenderView(src string, opts ViewOptions) ui.Element {
 		emptyText = "Nothing to preview yet. Type Markdown in the editor to render live."
 	}
 
-	return ui.ScrollView().Label("markdown-preview").Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Grow(1),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-		s.Radius(6),
-		s.Background(s.Palette.Background),
-	).Children(func() {
-		ui.Column().Style(
+	renderBlocks := func() ui.Element {
+		padAttr := s.Padding(14, 16)
+		if opts.Chromeless {
+			padAttr = s.Padding(0)
+		}
+		return ui.Column().Style(
 			s.Width(s.Fill),
-			s.Padding(14, 16),
+			padAttr,
 			s.Gap(10),
 		).Children(func() {
 			if len(blocks) == 0 {
@@ -390,6 +435,23 @@ func RenderView(src string, opts ViewOptions) ui.Element {
 				renderBlock(blk, opts)
 			}
 		})
+	}
+
+	if opts.Chromeless {
+		return renderBlocks().Label("markdown-preview")
+	}
+
+	return ui.ScrollView().Label("markdown-preview").Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Grow(1),
+		s.MinHeight(0),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		rad(6),
+		s.Background(s.Palette.Background),
+	).Children(func() {
+		renderBlocks()
 	})
 }
 
@@ -438,7 +500,7 @@ func renderBlock(blk Block, opts ViewOptions) {
 			s.Width(s.Fill),
 			s.Padding(9, 12),
 			s.Gap(5),
-			s.Radius(6),
+			rad(6),
 			s.Background(accent.Alpha(0.09)),
 			s.BorderWidth(1, 1, 1, 3.5),
 			s.BorderColor(accent.Alpha(0.65)),
@@ -469,7 +531,7 @@ func renderBlock(blk Block, opts ViewOptions) {
 			ui.Row().Style(
 				s.Width(s.Fill),
 				s.Padding(7, 11),
-				s.Radius(5),
+				rad(5),
 				s.Background(s.Palette.Surface),
 				s.BorderWidth(0, 0, 0, 3),
 				s.BorderColor(s.Palette.Accent),
@@ -509,7 +571,7 @@ func renderBlock(blk Block, opts ViewOptions) {
 					s.Width(15),
 					s.Height(15),
 					s.Margin(2, 0, 0, 0),
-					s.Radius(3.5),
+					rad(3.5),
 					s.Align(s.Center),
 					s.Justify(s.Center),
 					s.Shrink(0),
@@ -535,7 +597,7 @@ func renderBlock(blk Block, opts ViewOptions) {
 			}
 			box.Children(func() {
 				if isChecked {
-					ui.Icon(svgCheck).Style(s.Width(10.5), s.Height(10.5), s.TextColor(s.Hex("#ffffff")))
+					ui.Icon(svgCheck).Style(s.Width(10.5), s.Height(10.5), s.TextColor(s.Palette.AccentText))
 				}
 			})
 
@@ -566,12 +628,12 @@ func renderBlock(blk Block, opts ViewOptions) {
 		leftPad := float32(indent) * 16
 		ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Start), s.Padding(0, 0, 0, leftPad)).Children(func() {
 			if blk.Bullet == "-" || blk.Bullet == "+" || blk.Bullet == "*" {
-				radius := float32(2.5)
+				baseRad := float32(2.5)
 				if blk.Bullet == "+" {
-					radius = 1
+					baseRad = 1
 				}
 				ui.Box().Style(
-					s.Width(5), s.Height(5), s.Radius(radius),
+					s.Width(5), s.Height(5), rad(baseRad),
 					s.Margin(6.5, 2, 0, 2),
 					s.Background(s.Palette.Accent),
 					s.Shrink(0),
@@ -632,10 +694,11 @@ func renderCodeBlock(blk Block, opts ViewOptions) {
 	codeBody := blk.Code
 	blockIdx := blk.CodeIndex
 	copied := ui.NewSignal(false)
+	var copySeq uint64
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Radius(6),
+		rad(6),
 		s.Overflow(s.Clip),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
@@ -660,37 +723,51 @@ func renderCodeBlock(blk Block, opts ViewOptions) {
 			)
 
 			ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
-				ui.ButtonBase().
-					Label(fmt.Sprintf("md-copy:%d", blockIdx)).
-					OnClick(func() {
-						copied.Set(true)
-						if opts.OnCodeCopy != nil {
-							opts.OnCodeCopy(codeBody, blk.Language)
-						}
-					}).
-					Style(
-						s.Height(19),
-						s.Padding(0, 7),
-						s.Radius(3.5),
-						s.Align(s.Center),
-						s.Gap(4),
-						s.Background(s.Palette.Surface),
-						s.BorderWidth(1),
-						s.BorderColor(s.Palette.Border),
-						s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)),
-						s.Cursor(s.CursorPointer),
-					).
-					Children(func() {
-						ui.Dynamic(func() {
-							if copied.Get() {
-								ui.Icon(svgCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Hex("#34d399")))
-								ui.Text("Copied").Style(s.FontSize(9.5), s.TextColor(s.Hex("#34d399")), s.SingleLine(true))
-							} else {
-								ui.Icon(svgCopy).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
-								ui.Text("Copy").Style(s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				if !opts.HideCodeCopy {
+					ui.ButtonBase().
+						Label(fmt.Sprintf("md-copy:%d", blockIdx)).
+						OnClick(func() {
+							if c := ui.Current(); c != nil {
+								c.WriteClipboard(codeBody)
 							}
+							if opts.OnCodeCopy != nil {
+								opts.OnCodeCopy(codeBody, blk.Language)
+							}
+							copySeq++
+							ticket := copySeq
+							copied.Set(true)
+							if c := ui.Current(); c != nil {
+								c.After(1500*time.Millisecond, func() {
+									if copySeq == ticket {
+										copied.Set(false)
+									}
+								})
+							}
+						}).
+						Style(
+							s.Height(19),
+							s.Padding(0, 7),
+							rad(3.5),
+							s.Align(s.Center),
+							s.Gap(4),
+							s.Background(s.Palette.Surface),
+							s.BorderWidth(1),
+							s.BorderColor(s.Palette.Border),
+							s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)),
+							s.Cursor(s.CursorPointer),
+						).
+						Children(func() {
+							ui.Dynamic(func() {
+								if copied.Get() {
+									ui.Icon(svgCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Hex("#34d399")))
+									ui.Text("Copied").Style(s.FontSize(9.5), s.TextColor(s.Hex("#34d399")), s.SingleLine(true))
+								} else {
+									ui.Icon(svgCopy).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
+									ui.Text("Copy").Style(s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+								}
+							})
 						})
-					})
+				}
 
 				if opts.OnCodeAction != nil {
 					actLbl := opts.CodeActionLabel
@@ -705,7 +782,7 @@ func renderCodeBlock(blk Block, opts ViewOptions) {
 						Style(
 							s.Height(19),
 							s.Padding(0, 7),
-							s.Radius(3.5),
+							rad(3.5),
 							s.Align(s.Center),
 							s.Background(s.Palette.Accent.Alpha(0.14)),
 							s.BorderWidth(1),
@@ -762,7 +839,7 @@ func renderTableBlock(blk Block, opts ViewOptions) {
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Radius(6),
+		rad(6),
 		s.Overflow(s.Clip),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -920,7 +997,7 @@ func renderInlineSpans(spans []InlineSpan, baseSize float32, baseColor s.Color, 
 							}).
 							Style(
 								s.Padding(2, 7),
-								s.Radius(4),
+								rad(4),
 								s.Align(s.Center),
 								s.Gap(4),
 								s.Background(s.Palette.Accent.Alpha(0.12)),
@@ -941,7 +1018,7 @@ func renderInlineSpans(spans []InlineSpan, baseSize float32, baseColor s.Color, 
 						}
 						ui.Box().Style(
 							s.Padding(1, 5),
-							s.Radius(3.5),
+							rad(3.5),
 							s.Background(s.Palette.Surface),
 							s.BorderWidth(1),
 							s.BorderColor(s.Palette.Border),
@@ -1005,15 +1082,86 @@ func renderInlineSpans(spans []InlineSpan, baseSize float32, baseColor s.Color, 
 	})
 }
 
+func deriveStudioEditorTheme(th *ui.Theme) *editor.Theme {
+	if th == nil {
+		th = ui.DarkTheme()
+	}
+	et := editor.DefaultTheme(th)
+	et.Background = th.Resolve(th.Background)
+	et.Text = th.Resolve(th.Text)
+	et.LineNumber = th.Resolve(th.TextMuted).Alpha(0.65)
+	et.ActiveLineNumber = th.Resolve(th.Accent)
+	et.ActiveLine = th.Resolve(th.SurfaceHover).Alpha(0.55)
+	et.GutterBorder = th.Resolve(th.Border).Alpha(0.6)
+	et.Cursor = th.Resolve(th.Accent)
+	et.Selection = th.Resolve(th.Selection)
+	return et
+}
+
+func studioTextField(sig *ui.Signal[string], placeholder string, boxAttrs ...s.Attr) {
+	var inp *ui.TextInputElement
+	base := []s.Attr{
+		s.Height(26),
+		s.Padding(0, 8),
+		rad(4),
+		s.Align(s.Center),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+		s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+		s.Cursor(s.CursorText),
+	}
+	row := ui.Row().
+		OnClick(func() {
+			if inp != nil {
+				inp.Focus()
+			}
+		}).
+		Style(base...)
+	if len(boxAttrs) > 0 {
+		row.Style(boxAttrs...)
+	}
+	row.Children(func() {
+		inp = ui.TextInputBase(sig).Placeholder(placeholder)
+		inp.Style(
+			s.Width(s.Fill),
+			s.MinWidth(0),
+			s.MinHeight(0),
+			s.FontSize(11),
+			s.TextColor(s.Palette.Text),
+			s.Overflow(s.Clip),
+		)
+		inp.FocusRing(false)
+	})
+}
+
 // RenderStudio mounts the full desktop Markdown Studio: Document Explorer sidebar,
-// quick formatting toolbar, Edit | Split | Preview mode switcher, MyGo GPU code/markdown
-// editor (`NoAutoClose: true`), live synced GFM preview with interactive task checkboxes,
-// clickable Heading Outline rail, and live document metrics footer.
+// KeepFocus formatting toolbar, Edit | Split | Preview mode switcher, OKLab-themed MyGo
+// GPU markdown editor (`NoAutoClose: true`), live synced GFM preview with interactive
+// task checkboxes, clickable Heading Outline rail, and live Ln/Col + metrics footer.
 func RenderStudio(st *StudioState, opts StudioOptions) ui.Element {
 	if st == nil {
 		st = NewStudioState("")
 	}
 	st.Editor.NoAutoClose = true
+	if st.Editor.Font.Size <= 0 {
+		st.Editor.Font.Size = 12
+	}
+
+	if opts.OnChange != nil && st.Editor != nil && st.Editor.Buffer != nil {
+		off := st.Editor.Buffer.OnEdit(func(_, next editor.Snapshot, _ []editor.Change) {
+			opts.OnChange(next.String())
+		})
+		ui.OnCleanup(off)
+	}
+
+	ui.Effect(func() {
+		if c := ui.Current(); c != nil {
+			st.Editor.Theme = deriveStudioEditorTheme(c.Theme())
+			st.Editor.Refresh()
+		}
+	})
 
 	return ui.Column().Label("markdown-studio").Style(
 		s.Width(s.Fill),
@@ -1051,7 +1199,8 @@ func RenderStudio(st *StudioState, opts StudioOptions) ui.Element {
 						s.Height(s.Fill),
 						s.Grow(1),
 						s.MinWidth(0),
-						s.Radius(6),
+						s.MinHeight(0),
+						rad(6),
 						s.Overflow(s.Clip),
 						s.Background(s.Palette.Background),
 						s.BorderWidth(1),
@@ -1068,6 +1217,7 @@ func RenderStudio(st *StudioState, opts StudioOptions) ui.Element {
 						s.Height(s.Fill),
 						s.Grow(1),
 						s.MinWidth(0),
+						s.MinHeight(0),
 					).Children(func() {
 						ui.Dynamic(func() {
 							_ = st.Editor.Version()
@@ -1079,9 +1229,7 @@ func RenderStudio(st *StudioState, opts StudioOptions) ui.Element {
 								OnCodeAction:    opts.OnCodeAction,
 								OnLinkClick:     opts.OnLinkClick,
 								OnToggleTask: func(sourceLine int, _ bool) {
-									if st.ToggleTaskAtLine(sourceLine) && opts.OnChange != nil {
-										opts.OnChange(st.Text())
-									}
+									st.ToggleTaskAtLine(sourceLine)
 								},
 							})
 						})
@@ -1105,10 +1253,11 @@ func renderStudioToolbar(st *StudioState, opts StudioOptions) {
 		s.Width(s.Fill),
 		s.Gap(6),
 		s.Padding(8, 10),
-		s.Radius(6),
+		rad(6),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
+		s.Shrink(0),
 	).Children(func() {
 		// Row 1: Explorer toggle, Title & Folder inputs, Mode switcher (Edit | Split | Preview), Outline toggle
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
@@ -1116,40 +1265,26 @@ func renderStudioToolbar(st *StudioState, opts StudioOptions) {
 				if opts.ShowExplorer {
 					ui.Dynamic(func() {
 						open := st.ExplorerOpen.Get()
-						mdPillBtn("Docs", "md-toggle-explorer", open, func() {
+						mdPillBtn("Docs", "md-toggle-explorer", open, false, func() {
 							st.ExplorerOpen.Set(!st.ExplorerOpen.Peek())
 						})
 					})
 				}
 
-				ui.TextInput(st.Title).
-					Placeholder("Document title...").
-					Style(
-						s.Grow(2), s.MinWidth(110), s.Height(26), s.Padding(0, 8), s.Radius(4),
-						s.FontSize(11.5), s.FontWeight(s.Semibold),
-						s.Background(s.Palette.Background),
-						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					)
-				ui.TextInput(st.Folder).
-					Placeholder("Folder").
-					Style(
-						s.Width(108), s.Height(26), s.Padding(0, 8), s.Radius(4),
-						s.FontSize(11),
-						s.Background(s.Palette.Background),
-						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					)
+				studioTextField(st.Title, "Document title...", s.Grow(2), s.MinWidth(110))
+				studioTextField(st.Folder, "Folder", s.Width(108))
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
 				ui.Dynamic(func() {
 					mode := st.Mode.Get()
-					mdPillBtn("Edit", "md-mode:edit", mode == ModeEdit, func() {
+					mdPillBtn("Edit", "md-mode:edit", mode == ModeEdit, false, func() {
 						st.Mode.Set(ModeEdit)
 					})
-					mdPillBtn("Split", "md-mode:split", mode == ModeSplit, func() {
+					mdPillBtn("Split", "md-mode:split", mode == ModeSplit, false, func() {
 						st.Mode.Set(ModeSplit)
 					})
-					mdPillBtn("Preview", "md-mode:preview", mode == ModePreview, func() {
+					mdPillBtn("Preview", "md-mode:preview", mode == ModePreview, false, func() {
 						st.Mode.Set(ModePreview)
 					})
 				})
@@ -1158,7 +1293,7 @@ func renderStudioToolbar(st *StudioState, opts StudioOptions) {
 					ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 2), s.Background(s.Palette.Border))
 					ui.Dynamic(func() {
 						open := st.OutlineOpen.Get()
-						mdPillBtn("Outline", "md-toggle-outline", open, func() {
+						mdPillBtn("Outline", "md-toggle-outline", open, false, func() {
 							st.OutlineOpen.Set(!st.OutlineOpen.Peek())
 						})
 					})
@@ -1166,22 +1301,24 @@ func renderStudioToolbar(st *StudioState, opts StudioOptions) {
 			})
 		})
 
-		// Row 2: Quick Formatting Insert Bar + Undo/Redo
+		// Row 2: KeepFocus Quick Formatting Bar + Find + Undo/Redo
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Wrap(true)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {
 				insertBtn := func(label, aria, snippet string) {
-					mdFormatBtn(label, aria, func() {
+					mdFormatBtn(label, aria, true, func() {
 						st.InsertSnippet(snippet)
-						if opts.OnChange != nil {
-							opts.OnChange(st.Text())
-						}
+					})
+				}
+				wrapBtn := func(label, aria, prefix, suffix, ph string) {
+					mdFormatBtn(label, aria, true, func() {
+						st.WrapSelection(prefix, suffix, ph)
 					})
 				}
 				insertBtn("H1", "md-fmt:h1", "\n# Heading 1\n")
 				insertBtn("H2", "md-fmt:h2", "\n## Heading 2\n")
-				insertBtn("Bold", "md-fmt:bold", "**bold**")
-				insertBtn("Italic", "md-fmt:italic", "*italic*")
-				insertBtn("Code", "md-fmt:code", "`code`")
+				wrapBtn("Bold", "md-fmt:bold", "**", "**", "bold")
+				wrapBtn("Italic", "md-fmt:italic", "*", "*", "italic")
+				wrapBtn("Code", "md-fmt:code", "`", "`", "code")
 				insertBtn("Fence", "md-fmt:fence", "\n```go\nfunc main() {}\n```\n")
 				insertBtn("Task", "md-fmt:task", "\n- [ ] Action item\n")
 				insertBtn("Callout", "md-fmt:callout", "\n> [!NOTE]\n> Key architectural note.\n")
@@ -1190,14 +1327,23 @@ func renderStudioToolbar(st *StudioState, opts StudioOptions) {
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				mdFormatBtn("Undo", "md-undo", func() {
-					if st.Editor != nil && st.Editor.Buffer != nil && st.Editor.Buffer.Undo() {
-						st.bump()
+				mdFormatBtn("Find", "md-find", true, func() {
+					if st.Editor != nil {
+						st.Editor.Run(editor.Find)
 					}
 				})
-				mdFormatBtn("Redo", "md-redo", func() {
-					if st.Editor != nil && st.Editor.Buffer != nil && st.Editor.Buffer.Redo() {
-						st.bump()
+				mdFormatBtn("Undo", "md-undo", true, func() {
+					if st.Editor != nil {
+						if st.Editor.Run(editor.Undo) || (st.Editor.Buffer != nil && st.Editor.Buffer.Undo()) {
+							st.bump()
+						}
+					}
+				})
+				mdFormatBtn("Redo", "md-redo", true, func() {
+					if st.Editor != nil {
+						if st.Editor.Run(editor.Redo) || (st.Editor.Buffer != nil && st.Editor.Buffer.Redo()) {
+							st.bump()
+						}
 					}
 				})
 			})
@@ -1212,7 +1358,7 @@ func renderExplorerSidebar(st *StudioState) {
 		s.Shrink(0),
 		s.Padding(8),
 		s.Gap(6),
-		s.Radius(6),
+		rad(6),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -1222,12 +1368,12 @@ func renderExplorerSidebar(st *StudioState) {
 				s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted),
 			)
 			ui.Row().Style(s.Gap(4)).Children(func() {
-				mdPillBtn("+ New", "md-doc-new", true, func() {
+				mdPillBtn("+ New", "md-doc-new", true, false, func() {
 					st.CreateDocument("", "General", "# New Note\n\n- [ ] First item\n")
 				})
 				ui.Dynamic(func() {
 					if len(st.Documents.Get()) > 1 {
-						mdFormatBtn("Delete", "md-doc-delete", func() {
+						mdFormatBtn("Delete", "md-doc-delete", false, func() {
 							st.DeleteDocument(st.ActiveDocID.Peek())
 						})
 					}
@@ -1235,15 +1381,9 @@ func renderExplorerSidebar(st *StudioState) {
 			})
 		})
 
-		ui.TextInput(st.SearchQuery).
-			Placeholder("Filter documents...").
-			Style(
-				s.Width(s.Fill), s.Height(25), s.Padding(0, 8), s.Radius(4),
-				s.FontSize(11), s.Background(s.Palette.Background),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			)
+		studioTextField(st.SearchQuery, "Filter documents...", s.Width(s.Fill), s.Height(25))
 
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Dynamic(func() {
 				q := strings.ToLower(strings.TrimSpace(st.SearchQuery.Get()))
 				docs := st.Documents.Get()
@@ -1279,7 +1419,7 @@ func renderExplorerSidebar(st *StudioState) {
 							Style(
 								s.Width(s.Fill),
 								s.Padding(6, 8),
-								s.Radius(5),
+								rad(5),
 								s.Background(bg),
 								s.BorderWidth(1),
 								s.BorderColor(bd),
@@ -1327,7 +1467,7 @@ func renderOutlineSidebar(st *StudioState) {
 		s.Shrink(0),
 		s.Padding(8),
 		s.Gap(6),
-		s.Radius(6),
+		rad(6),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -1335,7 +1475,7 @@ func renderOutlineSidebar(st *StudioState) {
 		ui.Text("OUTLINE").Style(
 			s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted),
 		)
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Dynamic(func() {
 				_ = st.Editor.Version()
 				_ = st.Revision.Get()
@@ -1362,6 +1502,7 @@ func renderOutlineSidebar(st *StudioState) {
 							col = s.Palette.Text
 						}
 						ui.ButtonBase().
+							KeepFocus().
 							Label(fmt.Sprintf("md-outline:%d", h.SourceLine)).
 							OnClick(func() {
 								if st.Editor != nil {
@@ -1371,7 +1512,7 @@ func renderOutlineSidebar(st *StudioState) {
 							Style(
 								s.Width(s.Fill),
 								s.Padding(4, 6, 4, 6+indent),
-								s.Radius(4),
+								rad(4),
 								s.Align(s.Center),
 								s.Hover(s.Background(s.Palette.SurfaceHover)),
 								s.Cursor(s.CursorPointer),
@@ -1398,32 +1539,34 @@ func renderStudioFooter(st *StudioState, opts StudioOptions) {
 		s.Width(s.Fill),
 		s.Height(28),
 		s.Padding(0, 10),
-		s.Radius(6),
+		rad(6),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
+		s.Shrink(0),
 	).Children(func() {
-		ui.Dynamic(func() {
+		ui.Text(func() string {
 			_ = st.Editor.Version()
 			_ = st.Revision.Get()
+			pos := st.Editor.CursorPos()
 			stats := ComputeStats(st.Text())
-			summary := fmt.Sprintf("%d lines · %d words · %d chars · %d blocks",
-				stats.Lines, stats.Words, stats.Chars, stats.Blocks)
+			summary := fmt.Sprintf("Ln %d, Col %d · %d lines · %d words · %d chars · %d blocks",
+				pos.Line+1, pos.Col+1, stats.Lines, stats.Words, stats.Chars, stats.Blocks)
 			if stats.TasksTotal > 0 {
 				summary += fmt.Sprintf(" · Tasks %d/%d", stats.TasksDone, stats.TasksTotal)
 			}
-			ui.Text(summary).Style(
-				s.Font("monospace"),
-				s.FontSize(10.5),
-				s.TextColor(s.Palette.TextMuted),
-				s.SingleLine(true),
-			)
-		})
+			return summary
+		}).Style(
+			s.Font("monospace"),
+			s.FontSize(10.5),
+			s.TextColor(s.Palette.TextMuted),
+			s.SingleLine(true),
+		)
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			mdPillBtn("Save Document", "md-save", true, func() {
+			mdPillBtn("Save Document", "md-save", true, true, func() {
 				saved := st.SaveActiveDocument()
 				if opts.OnSave != nil {
 					opts.OnSave(saved)
@@ -1443,7 +1586,7 @@ func firstNonEmptyDocLine(src string) string {
 	return ""
 }
 
-func mdPillBtn(text, label string, active bool, onClick func()) {
+func mdPillBtn(text, label string, active, keepFocus bool, onClick func()) {
 	bg := s.Palette.Background
 	bd := s.Palette.Border
 	fg := s.Palette.TextMuted
@@ -1454,13 +1597,13 @@ func mdPillBtn(text, label string, active bool, onClick func()) {
 		fg = s.Palette.Accent
 		fw = s.Semibold
 	}
-	ui.ButtonBase().
+	btn := ui.ButtonBase().
 		Label(label).
 		OnClick(onClick).
 		Style(
 			s.Height(23),
 			s.Padding(0, 8),
-			s.Radius(4),
+			rad(4),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.Background(bg),
@@ -1468,20 +1611,23 @@ func mdPillBtn(text, label string, active bool, onClick func()) {
 			s.BorderColor(bd),
 			s.Hover(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text)),
 			s.Cursor(s.CursorPointer),
-		).
-		Children(func() {
-			ui.Text(text).Style(s.FontSize(10.5), s.FontWeight(fw), s.TextColor(fg), s.SingleLine(true))
-		})
+		)
+	if keepFocus {
+		btn.KeepFocus()
+	}
+	btn.Children(func() {
+		ui.Text(text).Style(s.FontSize(10.5), s.FontWeight(fw), s.TextColor(fg), s.SingleLine(true))
+	})
 }
 
-func mdFormatBtn(text, label string, onClick func()) {
-	ui.ButtonBase().
+func mdFormatBtn(text, label string, keepFocus bool, onClick func()) {
+	btn := ui.ButtonBase().
 		Label(label).
 		OnClick(onClick).
 		Style(
 			s.Height(21),
 			s.Padding(0, 7),
-			s.Radius(3.5),
+			rad(3.5),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.Background(s.Palette.Background),
@@ -1489,10 +1635,13 @@ func mdFormatBtn(text, label string, onClick func()) {
 			s.BorderColor(s.Palette.Border),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)),
 			s.Cursor(s.CursorPointer),
-		).
-		Children(func() {
-			ui.Text(text).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Text), s.SingleLine(true))
-		})
+		)
+	if keepFocus {
+		btn.KeepFocus()
+	}
+	btn.Children(func() {
+		ui.Text(text).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Text), s.SingleLine(true))
+	})
 }
 
 // SampleDocuments returns a multi-document CommonMark + GFM workspace demonstrating
@@ -1501,11 +1650,11 @@ func SampleDocuments() []DocumentItem {
 	return []DocumentItem{
 		{
 			ID:        "release-plan",
-			Title:     "Architecture & v0.4 Plan",
+			Title:     "Architecture & v0.5 Plan",
 			Folder:    "Specs",
 			UpdatedAt: "2m ago",
 			Content: strings.Join([]string{
-				"# Nothing UI v0.4 Architecture",
+				"# Nothing UI v0.5 Architecture",
 				"",
 				"> [!NOTE] Zero-Coupled Atomic Design",
 				"> Every component package compiles with `CGO_ENABLED=0` and imports **zero** sibling packages.",
@@ -1514,14 +1663,14 @@ func SampleDocuments() []DocumentItem {
 				"",
 				"- [x] Layered Sugiyama DAG & hierarchical auto-layout in `topology`",
 				"- [x] Keyed `ui.For` floating window layer with 8-edge resize & Aero Snap",
-				"- [ ] Publish `v0.4.0` tag with CommonMark + GFM `markdown` Studio",
+				"- [ ] Encapsulated GPU `code.Editor`, virtualized viewers & global corner-radius tokens",
 				"",
 				"## Package Capability Matrix",
 				"",
 				"| Package | Surface | Coupling | Status |",
 				"| :--- | :--- | :---: | ---: |",
 				"| `markdown` | AST + GFM Preview + Split Studio | `0` | **Ready** |",
-				"| `topology` | ReactFlow Canvas + Sugiyama Layout | `0` | **Ready** |",
+				"| `code` | GPU Editor + Virtualized CodeBlock | `0` | **Ready** |",
 				"| `window` | 8-Edge Resize + Aero Snap + OS Detach | `0` | **Ready** |",
 				"",
 				"## Quick Embed Snippet",

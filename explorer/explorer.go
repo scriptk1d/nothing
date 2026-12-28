@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-// Package explorer provides a zero-coupled virtual file browser, dual-pane commander
+// Package explorer provides a zero-coupled virtualized file browser, dual-pane commander
 // workspace, and file/folder picker supporting pluggable backends (in-memory VFS and
 // local OS filesystem) for MyGo desktop applications.
 package explorer
@@ -20,6 +20,27 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
 
 var (
 	svgFolder = ui.MustParseSVG([]byte(
@@ -98,7 +119,6 @@ func (m *MemoryProvider) Put(fullPath string, isDir bool, size int64, modTime ti
 			perms = "-rw-r--r--"
 		}
 	}
-	// Ensure ancestor directories exist
 	cur := path.Dir(clean)
 	for cur != "." && cur != "/" {
 		if _, ok := m.entries[cur]; !ok {
@@ -559,12 +579,83 @@ type Options struct {
 	OnDropFrom func(srcPaneID, srcPath, dstDir string)
 }
 
-// Render mounts a single-pane interactive File Explorer with navigation bar, clickable
-// path breadcrumbs, search, view-mode switcher, inline folder creator, and List/Grid views.
+type gridRowChunk struct {
+	Index int
+	Items []Entry
+}
+
+func expTextField(sig *ui.Signal[string], placeholder string, onSubmit, onEscape func(), boxAttrs ...s.Attr) {
+	var inp *ui.TextInputElement
+	row := ui.Row().
+		OnClick(func() {
+			if inp != nil {
+				inp.Focus()
+			}
+		}).
+		Style(
+			s.Height(22),
+			s.Padding(0, 6),
+			rad(4),
+			s.Align(s.Center),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+			s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+			s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+			s.Cursor(s.CursorText),
+		)
+	if len(boxAttrs) > 0 {
+		row.Style(boxAttrs...)
+	}
+	row.Children(func() {
+		inp = ui.TextInputBase(sig).Placeholder(placeholder)
+		if onSubmit != nil {
+			inp.OnSubmit(onSubmit)
+		}
+		if onEscape != nil {
+			inp.OnTextKey(func(tk ui.TextKey) bool {
+				if tk.Key == ui.KeyEscape && tk.Mods == 0 {
+					onEscape()
+					return true
+				}
+				return false
+			})
+		}
+		inp.Style(
+			s.Width(s.Fill),
+			s.MinWidth(0),
+			s.MinHeight(0),
+			s.FontSize(10.5),
+			s.TextColor(s.Palette.Text),
+			s.Overflow(s.Clip),
+		)
+		inp.FocusRing(false)
+	})
+}
+
+// Render mounts a single-pane interactive File Explorer backed by ui.List virtualization
+// for both List and Grid modes, supporting 10,000+ file directories smoothly.
 func Render(st *State, opts Options) ui.Element {
 	if st == nil {
 		st = NewState("primary", SampleMemoryProvider(), "/workspace")
 	}
+
+	type entriesSnapshot struct {
+		list []Entry
+		err  error
+	}
+	entriesMemo := ui.NewMemoFunc(func() entriesSnapshot {
+		_ = st.Revision.Get()
+		_ = st.CurrentDir.Get()
+		_ = st.SearchQuery.Get()
+		_ = st.ShowHidden.Get()
+		_ = st.SortBy.Get()
+		_ = st.SortDesc.Get()
+		items, err := st.VisibleEntries()
+		return entriesSnapshot{list: items, err: err}
+	}, nil)
+
+	gridColsSig := ui.NewSignal(4)
 
 	paneBox := ui.Column().
 		Label("explorer-pane:"+st.ID).
@@ -585,12 +676,20 @@ func Render(st *State, opts Options) ui.Element {
 			s.Grow(1),
 			s.MinWidth(0),
 			s.MinHeight(0),
-			s.Radius(8),
+			rad(8),
 			s.Overflow(s.Clip),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border),
 		)
+
+	activateEntry := func(e Entry) {
+		if e.IsDir {
+			st.Navigate(e.Path)
+		} else if opts.OnOpenFile != nil {
+			opts.OnOpenFile(e)
+		}
+	}
 
 	paneBox.Children(func() {
 		// Row 1: Pane Title + Back/Forward/Up + Filter + List/Grid + Hidden + New Folder
@@ -602,6 +701,7 @@ func Render(st *State, opts Options) ui.Element {
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Background(s.Palette.Background),
+			s.Shrink(0),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(3), s.MinWidth(0)).Children(func() {
 				if opts.Title != "" {
@@ -616,13 +716,9 @@ func Render(st *State, opts Options) ui.Element {
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
-				ui.TextInput(st.SearchQuery).
-					Placeholder("Filter...").
-					Style(
-						s.Width(96), s.Height(22), s.Padding(0, 6), s.Radius(4),
-						s.FontSize(10.5), s.Background(s.Palette.Surface),
-						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					)
+				expTextField(st.SearchQuery, "Filter...", nil, func() {
+					st.SearchQuery.Set("")
+				}, s.Width(98))
 				ui.Dynamic(func() {
 					mode := st.Mode.Get()
 					expPillBtn("List", st.ID+"-mode-list", mode == ModeList, func() { st.Mode.Set(ModeList) })
@@ -655,6 +751,7 @@ func Render(st *State, opts Options) ui.Element {
 				s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(s.Palette.Border),
 				s.Overflow(s.Clip),
+				s.Shrink(0),
 			).Children(func() {
 				ui.Icon(svgFolder).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Accent), s.Shrink(0))
 				for idx, seg := range segs {
@@ -670,7 +767,7 @@ func Render(st *State, opts Options) ui.Element {
 						Label(st.ID+"-crumb:"+sg.Path).
 						OnClick(func() { st.Navigate(sg.Path) }).
 						Style(
-							s.Padding(1, 4), s.Radius(3),
+							s.Padding(1, 4), rad(3),
 							s.Hover(s.Background(s.Palette.SurfaceHover)),
 							s.Cursor(s.CursorPointer),
 						).
@@ -688,23 +785,21 @@ func Render(st *State, opts Options) ui.Element {
 		})
 
 		// Optional inline New Folder bar
-		ui.Dynamic(func() {
-			if !st.NewFolderOpen.Get() {
-				return
-			}
+		ui.Show(st.NewFolderOpen.Get, func() {
 			ui.Row().Style(
 				s.Width(s.Fill), s.Height(32), s.Padding(0, 8), s.Gap(6), s.Align(s.Center),
 				s.Background(s.Palette.SurfaceHover),
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+				s.Shrink(0),
 			).Children(func() {
 				ui.Text("New Folder:").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-				ui.TextInput(st.NewFolderName).
-					Placeholder("folder-name").
-					Style(
-						s.Grow(1), s.Height(23), s.Padding(0, 6), s.Radius(4),
-						s.FontSize(11), s.Background(s.Palette.Background),
-						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					)
+				expTextField(
+					st.NewFolderName,
+					"folder-name",
+					func() { _ = st.CreateFolder(st.NewFolderName.Peek()) },
+					func() { st.NewFolderOpen.Set(false) },
+					s.Grow(1), s.Height(23), s.Background(s.Palette.Background),
+				)
 				expPillBtn("Create", st.ID+"-create-folder-confirm", true, func() {
 					_ = st.CreateFolder(st.NewFolderName.Peek())
 				})
@@ -714,84 +809,165 @@ func Render(st *State, opts Options) ui.Element {
 			})
 		})
 
-		// Main directory entries viewport (List or Grid)
-		ui.Dynamic(func() {
-			_ = st.Revision.Get()
-			_ = st.CurrentDir.Get()
-			_ = st.SearchQuery.Get()
-			_ = st.ShowHidden.Get()
-			sortCol := st.SortBy.Get()
-			sortDesc := st.SortDesc.Get()
-			mode := st.Mode.Get()
-			entries, err := st.VisibleEntries()
-
-			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0)).Children(func() {
-				if mode == ModeList {
-					// Sortable table header
-					ui.Row().Style(
-						s.Width(s.Fill), s.Height(26), s.Padding(0, 10), s.Gap(8), s.Align(s.Center),
-						s.Background(s.Palette.Background.Alpha(0.6)),
-						s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
-					).Children(func() {
-						sortHdr := func(title, col string, width float32, grow bool) {
-							arrow := ""
-							fg := s.Palette.TextMuted
-							if sortCol == col {
-								fg = s.Palette.Accent
-								if sortDesc {
-									arrow = " v"
+		// Main directory entries viewport (Virtualized List or Virtualized Grid)
+		ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Show(func() bool { return st.Mode.Get() == ModeList }, func() {
+				// Stably mounted Sortable Table Header
+				ui.Row().Style(
+					s.Width(s.Fill), s.Height(26), s.Padding(0, 10), s.Gap(8), s.Align(s.Center),
+					s.Background(s.Palette.Background.Alpha(0.6)),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+					s.Shrink(0),
+				).Children(func() {
+					sortHdr := func(title, col string, width float32, grow bool) {
+						b := ui.ButtonBase().
+							Label(st.ID+"-sort:"+col).
+							OnClick(func() {
+								if st.SortBy.Peek() == col {
+									st.SortDesc.Set(!st.SortDesc.Peek())
 								} else {
-									arrow = " ^"
+									st.SortBy.Set(col)
+									st.SortDesc.Set(false)
 								}
-							}
-							b := ui.ButtonBase().
-								Label(st.ID+"-sort:"+col).
-								OnClick(func() {
-									if st.SortBy.Peek() == col {
-										st.SortDesc.Set(!st.SortDesc.Peek())
+							}).
+							Style(s.Align(s.Center), s.Cursor(s.CursorPointer))
+						if grow {
+							b.Style(s.Grow(1), s.MinWidth(0))
+						} else {
+							b.Style(s.Width(width), s.Shrink(0))
+						}
+						b.Children(func() {
+							ui.Text(func() string {
+								arrow := ""
+								if st.SortBy.Get() == col {
+									if st.SortDesc.Get() {
+										arrow = " v"
 									} else {
-										st.SortBy.Set(col)
-										st.SortDesc.Set(false)
+										arrow = " ^"
 									}
-								}).
-								Style(s.Align(s.Center), s.Cursor(s.CursorPointer))
-							if grow {
-								b.Style(s.Grow(1), s.MinWidth(0))
-							} else {
-								b.Style(s.Width(width), s.Shrink(0))
-							}
-							b.Children(func() {
-								ui.Text(title+arrow).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(fg), s.SingleLine(true))
-							})
-						}
-						sortHdr("Name", "name", 0, true)
-						sortHdr("Kind", "kind", 68, false)
-						sortHdr("Size", "size", 68, false)
-						sortHdr("Perms", "perms", 78, false)
-					})
+								}
+								return title + arrow
+							}).Style(
+								s.FontSize(10),
+								s.FontWeight(s.Bold),
+								s.Dynamic(func() s.Attr {
+									if st.SortBy.Get() == col {
+										return s.TextColor(s.Palette.Accent)
+									}
+									return s.TextColor(s.Palette.TextMuted)
+								}),
+								s.SingleLine(true),
+							)
+						})
+					}
+					sortHdr("Name", "name", 0, true)
+					sortHdr("Kind", "kind", 68, false)
+					sortHdr("Size", "size", 68, false)
+					sortHdr("Perms", "perms", 78, false)
+				})
+			})
+
+			ui.Dynamic(func() {
+				snap := entriesMemo.Get()
+				if snap.err != nil {
+					ui.Text("Error: "+snap.err.Error()).Style(s.FontSize(11), s.TextColor(s.Hex("#f43f5e")), s.Padding(12))
+					return
 				}
+				if len(snap.list) == 0 {
+					ui.Text("Empty folder.").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(14))
+					return
+				}
+			})
 
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).Children(func() {
-					if err != nil {
-						ui.Text("Error: "+err.Error()).Style(s.FontSize(11), s.TextColor(s.Hex("#f43f5e")), s.Padding(12))
-						return
-					}
-					if len(entries) == 0 {
-						ui.Text("Empty folder.").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(14))
-						return
-					}
-
-					activateEntry := func(e Entry) {
+			ui.Show(func() bool {
+				snap := entriesMemo.Get()
+				return snap.err == nil && len(snap.list) > 0 && st.Mode.Get() == ModeList
+			}, func() {
+				ui.List(
+					func() []Entry { return entriesMemo.Get().list },
+					func(e Entry) string { return e.Path },
+					func(e Entry, r ui.ListRow) {
+						ri := r.Index()
+						ic := svgFile
+						icCol := s.Palette.TextMuted
 						if e.IsDir {
-							st.Navigate(e.Path)
-						} else if opts.OnOpenFile != nil {
-							opts.OnOpenFile(e)
+							ic = svgFolder
+							icCol = s.Palette.Accent
 						}
-					}
+						szTxt := FormatSize(e.Size)
+						if e.IsDir {
+							szTxt = "--"
+						}
+						ui.Row().
+							Label(st.ID+"-item:"+e.Name).
+							Drag(draggedEntryPayload{PaneID: st.ID, Path: e.Path, Name: e.Name}).
+							OnClick(func() {
+								now := time.Now()
+								dbl := st.lastClickPath == e.Path && now.Sub(st.lastClickAt) <= 450*time.Millisecond
+								st.lastClickPath = e.Path
+								st.lastClickAt = now
+								st.SelectedPath.Set(e.Path)
+								if opts.OnSelect != nil {
+									opts.OnSelect(e)
+								}
+								if dbl {
+									st.lastClickPath = ""
+									activateEntry(e)
+								}
+							}).
+							Style(
+								s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Gap(8),
+								s.Align(s.Center),
+								s.Dynamic(func() s.Attr {
+									if st.SelectedPath.Get() == e.Path {
+										return s.Background(s.Palette.Accent.Alpha(0.16))
+									}
+									if ri%2 == 1 {
+										return s.Background(s.Palette.Background.Alpha(0.35))
+									}
+									return s.Background(s.Color{})
+								}),
+								s.Hover(s.Background(s.Palette.SurfaceHover)),
+								s.Cursor(s.CursorPointer),
+							).
+							Children(func() {
+								ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(7)).Children(func() {
+									ui.Icon(ic).Style(s.Width(13), s.Height(13), s.TextColor(icCol), s.Shrink(0))
+									fw := s.Regular
+									if e.IsDir {
+										fw = s.Semibold
+									}
+									ui.Text(e.Name).Style(s.FontSize(11), s.FontWeight(fw), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Overflow(s.Clip))
+								})
+								ui.Text(e.Kind).Style(s.Width(68), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0))
+								ui.Text(szTxt).Style(s.Width(68), s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0))
+								ui.Text(e.Permissions).Style(s.Width(78), s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0))
+							})
+					},
+				).
+					RowHeight(28).
+					Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0))
+			})
 
-					if mode == ModeGrid {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(10), s.Gap(8), s.Wrap(true)).Children(func() {
-							for _, item := range entries {
+			ui.Show(func() bool {
+				snap := entriesMemo.Get()
+				return snap.err == nil && len(snap.list) > 0 && st.Mode.Get() == ModeGrid
+			}, func() {
+				gridList := ui.List(
+					func() []gridRowChunk {
+						items := entriesMemo.Get().list
+						cols := max(1, gridColsSig.Get())
+						rows := make([]gridRowChunk, 0, (len(items)+cols-1)/cols)
+						for i := 0; i < len(items); i += cols {
+							end := min(len(items), i+cols)
+							rows = append(rows, gridRowChunk{Index: len(rows), Items: items[i:end]})
+						}
+						return rows
+					},
+					func(c gridRowChunk) int { return c.Index },
+					func(c gridRowChunk, _ ui.ListRow) {
+						ui.Row().Style(s.Width(s.Fill), s.Height(78), s.Padding(4, 10), s.Gap(8), s.Align(s.Center)).Children(func() {
+							for _, item := range c.Items {
 								e := item
 								ic := svgFile
 								icCol := s.Palette.TextMuted
@@ -817,8 +993,8 @@ func Render(st *State, opts Options) ui.Element {
 										}
 									}).
 									Style(
-										s.Width(96), s.Padding(8, 6), s.Gap(4), s.Radius(6),
-										s.Align(s.Center), s.BorderWidth(1),
+										s.Width(96), s.Height(68), s.Padding(7, 6), s.Gap(3), rad(6),
+										s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1),
 										s.Dynamic(func() s.Attr {
 											if st.SelectedPath.Get() == e.Path {
 												return s.Of(s.Background(s.Palette.Accent.Alpha(0.15)), s.BorderColor(s.Palette.Accent))
@@ -827,9 +1003,10 @@ func Render(st *State, opts Options) ui.Element {
 										}),
 										s.Hover(s.BorderColor(s.Palette.Accent)),
 										s.Cursor(s.CursorPointer),
+										s.Shrink(0),
 									).
 									Children(func() {
-										ui.Icon(ic).Style(s.Width(22), s.Height(22), s.TextColor(icCol))
+										ui.Icon(ic).Style(s.Width(20), s.Height(20), s.TextColor(icCol))
 										ui.Text(e.Name).Style(
 											s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text),
 											s.SingleLine(true), s.Overflow(s.Clip), s.TextAlign(s.Center), s.Width(s.Fill),
@@ -842,71 +1019,17 @@ func Render(st *State, opts Options) ui.Element {
 									})
 							}
 						})
-						return
-					}
-
-					ui.Column().Style(s.Width(s.Fill)).Children(func() {
-						for rIdx, item := range entries {
-							ri := rIdx
-							e := item
-							ic := svgFile
-							icCol := s.Palette.TextMuted
-							if e.IsDir {
-								ic = svgFolder
-								icCol = s.Palette.Accent
-							}
-							szTxt := FormatSize(e.Size)
-							if e.IsDir {
-								szTxt = "--"
-							}
-							ui.Row().
-								Label(st.ID+"-item:"+e.Name).
-								Drag(draggedEntryPayload{PaneID: st.ID, Path: e.Path, Name: e.Name}).
-								OnClick(func() {
-									now := time.Now()
-									dbl := st.lastClickPath == e.Path && now.Sub(st.lastClickAt) <= 450*time.Millisecond
-									st.lastClickPath = e.Path
-									st.lastClickAt = now
-									st.SelectedPath.Set(e.Path)
-									if opts.OnSelect != nil {
-										opts.OnSelect(e)
-									}
-									if dbl {
-										st.lastClickPath = ""
-										activateEntry(e)
-									}
-								}).
-								Style(
-									s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Gap(8),
-									s.Align(s.Center),
-									s.Dynamic(func() s.Attr {
-										if st.SelectedPath.Get() == e.Path {
-											return s.Background(s.Palette.Accent.Alpha(0.16))
-										}
-										if ri%2 == 1 {
-											return s.Background(s.Palette.Background.Alpha(0.35))
-										}
-										return s.Background(s.Color{})
-									}),
-									s.Hover(s.Background(s.Palette.SurfaceHover)),
-									s.Cursor(s.CursorPointer),
-								).
-								Children(func() {
-									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(7)).Children(func() {
-										ui.Icon(ic).Style(s.Width(13), s.Height(13), s.TextColor(icCol), s.Shrink(0))
-										fw := s.Regular
-										if e.IsDir {
-											fw = s.Semibold
-										}
-										ui.Text(e.Name).Style(s.FontSize(11), s.FontWeight(fw), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Overflow(s.Clip))
-									})
-									ui.Text(e.Kind).Style(s.Width(68), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0))
-									ui.Text(szTxt).Style(s.Width(68), s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0))
-									ui.Text(e.Permissions).Style(s.Width(78), s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0))
-								})
+					},
+				).
+					RowHeight(78).
+					OnWidth(func(w float32) {
+						cols := max(1, int((w-20)/104))
+						if cols != gridColsSig.Peek() {
+							gridColsSig.Set(cols)
 						}
-					})
-				})
+					}).
+					Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0))
+				_ = gridList
 			})
 		})
 
@@ -916,17 +1039,17 @@ func Render(st *State, opts Options) ui.Element {
 			s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+			s.Shrink(0),
 		).Children(func() {
-			ui.Dynamic(func() {
-				_ = st.Revision.Get()
-				_ = st.CurrentDir.Get()
-				list, _ := st.VisibleEntries()
+			ui.Text(func() string {
+				list := entriesMemo.Get().list
 				msg := fmt.Sprintf("%d items", len(list))
 				if status := st.StatusMsg.Get(); status != "" {
 					msg += " · " + status
 				}
-				ui.Text(msg).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			})
+				return msg
+			}).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+
 			ui.Dynamic(func() {
 				sel := st.SelectedPath.Get()
 				if sel == "" {
@@ -934,14 +1057,9 @@ func Render(st *State, opts Options) ui.Element {
 				}
 				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 					expPillBtn("Open", st.ID+"-open-selected", true, func() {
-						list, _ := st.VisibleEntries()
-						for _, e := range list {
+						for _, e := range entriesMemo.Peek().list {
 							if e.Path == sel {
-								if e.IsDir {
-									st.Navigate(e.Path)
-								} else if opts.OnOpenFile != nil {
-									opts.OnOpenFile(e)
-								}
+								activateEntry(e)
 								break
 							}
 						}
@@ -1015,7 +1133,6 @@ func RenderDualPane(left, right *State, opts DualPaneOptions) ui.Element {
 				},
 			})
 
-			// Center directional transfer rail
 			ui.Column().Style(
 				s.Width(68), s.Shrink(0), s.Height(s.Fill),
 				s.Justify(s.Center), s.Align(s.Center), s.Gap(6),
@@ -1046,7 +1163,7 @@ func expIconBtn(ic *ui.SVG, label string, onClick func()) {
 		Label(label).
 		OnClick(onClick).
 		Style(
-			s.Width(22), s.Height(22), s.Radius(4),
+			s.Width(22), s.Height(22), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -1070,7 +1187,7 @@ func expPillBtn(text, label string, active bool, onClick func()) {
 		Label(label).
 		OnClick(onClick).
 		Style(
-			s.Height(22), s.Padding(0, 7), s.Radius(4),
+			s.Height(22), s.Padding(0, 7), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
 			s.Hover(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text)),

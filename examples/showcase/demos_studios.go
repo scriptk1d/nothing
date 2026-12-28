@@ -14,6 +14,7 @@ import (
 	"github.com/scriptk1d/nothing/card"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
+	"github.com/scriptk1d/nothing/input"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/markdown"
@@ -60,6 +61,9 @@ func (a *showcaseState) renderTopologyDemo() {
 
 func (a *showcaseState) renderSplitLayoutDemo() {
 	paneCounter := 2
+	paneNotes := make(map[string]*ui.Signal[string])
+	paneToggles := make(map[string]*ui.Signal[bool])
+
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(6), s.Width(s.Fill)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
@@ -124,20 +128,22 @@ func (a *showcaseState) renderSplitLayoutDemo() {
 			s.Width(s.Fill),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border),
-			s.Radius(6),
+			showcaseRad(6),
 			s.Overflow(s.Clip),
 		).Children(func() {
-			a.splitTree.Render(func(paneID string, focused bool) {
-				border := s.Palette.Border
-				tone := badge.ToneNeutral
-				if focused {
-					border = s.Palette.Accent
-					tone = badge.ToneAccent
+			a.splitTree.RenderReactive(func(paneID string, isFocused func() bool) {
+				noteSig, ok := paneNotes[paneID]
+				if !ok {
+					noteSig = ui.NewSignal("Focus-stable input inside " + paneID)
+					paneNotes[paneID] = noteSig
 				}
+				swSig, ok := paneToggles[paneID]
+				if !ok {
+					swSig = ui.NewSignal(true)
+					paneToggles[paneID] = swSig
+				}
+
 				ui.Column().
-					OnClick(func() {
-						a.splitTree.ActivePaneID.Set(paneID)
-					}).
 					Style(
 						s.Width(s.Fill),
 						s.Height(s.Fill),
@@ -145,24 +151,38 @@ func (a *showcaseState) renderSplitLayoutDemo() {
 						s.Gap(8),
 						s.Background(s.Palette.Surface),
 						s.BorderWidth(1),
-						s.BorderColor(border),
+						s.Dynamic(func() s.Attr {
+							if isFocused() {
+								return s.BorderColor(s.Palette.Accent)
+							}
+							return s.BorderColor(s.Palette.Border)
+						}),
 					).
 					Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 							ui.Text("Pane: "+paneID).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-							if focused {
-								badge.Status("Focused", tone)
-							}
-						})
-						ui.Text("Click any pane to focus it, drag dividers to resize, or drag to edge to snap-collapse.").
-							Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-						if a.splitTree.IsSplit() {
-							ui.Row().Style(s.Align(s.Center)).Children(func() {
-								button.DangerSM("Close Pane", func() {
-									a.splitTree.Remove(paneID)
-								})
+							ui.Dynamic(func() {
+								if isFocused() {
+									badge.Status("Focused", badge.ToneAccent)
+								} else {
+									badge.Status("Idle", badge.ToneNeutral)
+								}
 							})
-						}
+						})
+						ui.Text("Clicking buttons, switches, or inputs inside an inactive pane activates it without unmounting or swallowing the first click.").
+							Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+						input.Text(noteSig, input.TextOptions{Placeholder: "Type inside this split pane..."})
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+							input.Switch(swSig, "Live Stream", nil)
+							ui.Dynamic(func() {
+								_ = a.splitTree.Root.Get()
+								if a.splitTree.IsSplit() {
+									button.DangerSM("Close Pane", func() {
+										a.splitTree.Remove(paneID)
+									})
+								}
+							})
+						})
 					})
 			})
 		})
@@ -207,7 +227,7 @@ func (a *showcaseState) renderThemeEditorDemo() {
 			card.Header(
 				icons.Edit,
 				"16-Color ANSI Theme Editor & JSON/TOML Importer",
-				"Clone a preset, paint any of the 16 ANSI slots, preview live, or paste JSON/TOML",
+				"Clone a preset, toggle 0px/4px/8px global corner radius, paint ANSI slots, or paste JSON/TOML",
 				nil,
 			)
 			theme.RenderEditor(a.themeMgr, a.themeEditor, theme.EditorOptions{
@@ -231,7 +251,7 @@ func (a *showcaseState) renderKeymapStudioDemo() {
 			card.Header(
 				icons.Command,
 				"Interactive Keybinding Studio",
-				"Click Record to capture live modifier+key chords with automatic duplicate-conflict detection",
+				"Click Record to capture live modifier+key chords with stable focus and duplicate-conflict detection",
 				nil,
 			)
 			keymap.RenderStudio(a.keys, keymap.StudioOptions{ListHeight: 340})
@@ -249,19 +269,8 @@ func (a *showcaseState) renderMarkdownStudioDemo() {
 	opts.OnCodeCopy = func(code, lang string) {
 		a.statusToast.Set(fmt.Sprintf("Copied %s code block (%d bytes)", lang, len(code)))
 	}
-	opts.OnCodeAction = func(_, lang string, idx int) {
-		a.toastMgr.Push("Staged Snippet", fmt.Sprintf("Staged %s block #%d", lang, idx), feedback.ToneAccent)
+	opts.OnCodeAction = func(_ string, lang string, _ int) {
+		a.toastMgr.Push("Code Block Staged", "Staged "+lang+" snippet from Markdown Studio.", feedback.ToneAccent)
 	}
-	opts.OnLinkClick = func(url, _ string) {
-		a.statusToast.Set("Activated Markdown link: " + url)
-	}
-
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Padding(12),
-		s.Overflow(s.Clip),
-	).Children(func() {
-		markdown.RenderStudio(a.mdStudio, opts)
-	})
+	markdown.RenderStudio(a.mdStudio, opts)
 }

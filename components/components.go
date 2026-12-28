@@ -6,6 +6,7 @@
 //   - github.com/scriptk1d/nothing/button
 //   - github.com/scriptk1d/nothing/badge
 //   - github.com/scriptk1d/nothing/card
+//   - github.com/scriptk1d/nothing/code
 //   - github.com/scriptk1d/nothing/input
 //   - github.com/scriptk1d/nothing/feedback
 //   - github.com/scriptk1d/nothing/loading
@@ -25,6 +26,7 @@ import (
 	"github.com/scriptk1d/nothing/badge"
 	"github.com/scriptk1d/nothing/button"
 	"github.com/scriptk1d/nothing/card"
+	"github.com/scriptk1d/nothing/code"
 	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/input"
@@ -113,16 +115,24 @@ func Divider(label string) ui.Element {
 	return card.Divider(label)
 }
 
-// --- Inputs & Form Controls (re-exported from package input) ---
+// --- Inputs & Form Controls (re-exported from package input & code) ---
 
 type (
 	SearchInputOptions   = input.SearchOptions
+	TextInputOptions     = input.TextOptions
 	PasswordInputOptions = input.PasswordOptions
+	SwitchOptions        = input.SwitchOptions
 	SegmentOption        = input.SegmentOption
+	CodeEditorOptions    = code.EditorOptions
+	CodeEditorState      = code.EditorState
 )
 
 func SearchInput(querySig *ui.Signal[string], opts SearchInputOptions) ui.Element {
 	return input.Search(querySig, opts)
+}
+
+func TextInput(sig *ui.Signal[string], opts TextInputOptions) ui.Element {
+	return input.Text(sig, opts)
 }
 
 func PasswordInput(sig *ui.Signal[string], opts PasswordInputOptions) ui.Element {
@@ -133,12 +143,24 @@ func ToggleSwitch(checked *ui.Signal[bool], label string, onChange func(bool)) u
 	return input.Switch(checked, label, onChange)
 }
 
+func ToggleSwitchWithOptions(checked *ui.Signal[bool], opts SwitchOptions) ui.Element {
+	return input.SwitchWithOptions(checked, opts)
+}
+
 func Checkbox(checked *ui.Signal[bool], label string, onChange func(bool)) ui.Element {
 	return input.Checkbox(checked, label, onChange)
 }
 
 func SegmentedControl(options []SegmentOption, active *ui.Signal[string], onChange func(string)) ui.Element {
 	return input.Segmented(options, active, onChange)
+}
+
+func CodeEditor(st *CodeEditorState, opts CodeEditorOptions) ui.Element {
+	return code.Editor(st, opts)
+}
+
+func TextEditor(sig *ui.Signal[string], opts CodeEditorOptions) ui.Element {
+	return code.TextEditor(sig, opts)
 }
 
 // --- Feedback, Loading, Popovers & Empty States (re-exported from feedback & loading) ---

@@ -15,6 +15,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // Priority classifies urgency on a Kanban CardItem.
 type Priority string
 
@@ -286,7 +307,7 @@ func Render(state *BoardState, opts Options) ui.Element {
 					s.Height(s.Fill),
 					s.Padding(10),
 					s.Gap(8),
-					s.Radius(8),
+					rad(8),
 					s.Background(s.Palette.Surface),
 					s.BorderWidth(1.5),
 					s.Dynamic(func() s.Attr {
@@ -307,7 +328,7 @@ func Render(state *BoardState, opts Options) ui.Element {
 					// Column Header
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Shrink(0)).Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-							ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(accent))
+							ui.Box().Style(s.Width(8), s.Height(8), rad(4), s.Background(accent))
 							ui.Text(col.Title).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 							countTxt := fmt.Sprintf("%d", len(cards))
 							if col.WIPLimit > 0 {
@@ -322,7 +343,7 @@ func Render(state *BoardState, opts Options) ui.Element {
 							ui.Text(countTxt).Style(
 								s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Semibold),
 								s.TextColor(pillCol), s.Background(pillBg),
-								s.Padding(1, 6), s.Radius(10),
+								s.Padding(1, 6), rad(10),
 							)
 						})
 
@@ -339,7 +360,7 @@ func Render(state *BoardState, opts Options) ui.Element {
 									}
 								}).
 								Style(
-									s.Width(22), s.Height(22), s.Radius(4),
+									s.Width(22), s.Height(22), rad(4),
 									s.Align(s.Center), s.Justify(s.Center),
 									s.TextColor(s.Palette.TextMuted),
 									s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -368,11 +389,11 @@ func Render(state *BoardState, opts Options) ui.Element {
 						}
 						ui.Row().Style(
 							s.Width(s.Fill), s.Height(28), s.Padding(0, 6), s.Gap(4),
-							s.Align(s.Center), s.Radius(5),
+							s.Align(s.Center), rad(5),
 							s.Background(s.Palette.Background),
 							s.BorderWidth(1), s.BorderColor(accent),
 						).Children(func() {
-							inp := ui.TextInput(draftTitle).
+							inp := ui.TextInputBase(draftTitle).
 								Placeholder("Card title (Enter)...").
 								OnSubmit(submitCard)
 							inp.Style(
@@ -446,7 +467,7 @@ func Render(state *BoardState, opts Options) ui.Element {
 									s.Width(s.Fill),
 									s.Padding(9, 10),
 									s.Gap(5),
-									s.Radius(6),
+									rad(6),
 									s.Background(s.Palette.Background),
 									s.BorderWidth(1, 1, 1, 3),
 									s.BorderColor(pCol.Alpha(0.75)),
@@ -462,7 +483,7 @@ func Render(state *BoardState, opts Options) ui.Element {
 											s.FontSize(9.5), s.FontWeight(s.Semibold),
 											s.TextColor(accent),
 											s.Background(accent.Alpha(0.14)),
-											s.Padding(1, 5), s.Radius(3),
+											s.Padding(1, 5), rad(3),
 										)
 									}
 									ui.Text(strings.ToUpper(string(cd.Priority))).Style(
@@ -476,7 +497,7 @@ func Render(state *BoardState, opts Options) ui.Element {
 								if cd.Assignee != "" {
 									ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 										ui.Box().Style(
-											s.Width(20), s.Height(20), s.Radius(10),
+											s.Width(20), s.Height(20), rad(10),
 											s.Align(s.Center), s.Justify(s.Center),
 											s.Background(s.Palette.Surface),
 											s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),

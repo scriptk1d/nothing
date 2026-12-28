@@ -82,12 +82,22 @@ func collectLeaves(n *SplitNode, out *[]string) {
 }
 
 // SplitTree manages reactive 4-directional recursive split panes, active focus,
-// pane swapping, JSON persistence, non-destructive single-pane zoom, and drag-to-snap auto-collapse.
+// pane swapping, JSON persistence, non-destructive single-pane zoom, and drag-end snap auto-collapse.
 type SplitTree struct {
 	Root         *ui.Signal[*SplitNode]
 	ActivePaneID *ui.Signal[string]
 	ZoomedPaneID *ui.Signal[string]
-	SnapCollapse bool // when true, dragging splitter below 14% or above 86% collapses the branch
+
+	// SnapCollapse collapses a split branch when the user finishes dragging a splitter
+	// (on PointerRelease) into the outer SnapThreshold percentage band (default 14% / 86%).
+	// Unlike eager mid-drag collapsing, evaluating on PointerRelease preserves narrow
+	// initial sidebars and lets the user drag back out of the edge zone before releasing.
+	SnapCollapse  bool
+	SnapThreshold float32
+
+	// Limits configures optional DIP minimum/maximum pane constraints passed to MyGo's SplitElement.
+	// When zero and SnapCollapse is false, a sensible 64 DIP minimum per pane is applied.
+	Limits ui.SplitLimits
 }
 
 // NewSplitTree creates a SplitTree initialized with a single leaf pane.
@@ -97,11 +107,21 @@ func NewSplitTree(initialPaneID string) *SplitTree {
 		root = NewLeaf(initialPaneID)
 	}
 	return &SplitTree{
-		Root:         ui.NewSignal(root),
-		ActivePaneID: ui.NewSignal(initialPaneID),
-		ZoomedPaneID: ui.NewSignal(""),
-		SnapCollapse: true,
+		Root:          ui.NewSignal(root),
+		ActivePaneID:  ui.NewSignal(initialPaneID),
+		ZoomedPaneID:  ui.NewSignal(""),
+		SnapCollapse:  true,
+		SnapThreshold: 14.0,
 	}
+}
+
+// IsActive reactively reports whether paneID currently holds active focus in t.
+// Safe to call inside s.Dynamic, ui.Text(func() string), or ui.Show without remounting the pane body.
+func (t *SplitTree) IsActive(paneID string) bool {
+	if t == nil || t.ActivePaneID == nil {
+		return false
+	}
+	return t.ActivePaneID.Get() == paneID
 }
 
 // LeafIDs returns all visible leaf PaneIDs in visual order.
@@ -271,7 +291,7 @@ func decodeSplitNode(sn *serializedSplitNode) (*SplitNode, error) {
 		axis = "horizontal"
 	}
 	pct := sn.Pct
-	if pct <= 5 || pct >= 95 {
+	if pct <= 2 || pct >= 98 {
 		pct = 50
 	}
 	return &SplitNode{
@@ -410,12 +430,37 @@ func (t *SplitTree) collapseBranch(branchID string, keepSecond bool) {
 	}
 	leaves := next.LeafIDs()
 	if len(leaves) > 0 {
-		t.ActivePaneID.Set(leaves[0])
+		curActive := t.ActivePaneID.Peek()
+		stillPresent := false
+		for _, id := range leaves {
+			if id == curActive {
+				stillPresent = true
+				break
+			}
+		}
+		if !stillPresent {
+			t.ActivePaneID.Set(leaves[0])
+		}
 	}
 }
 
-// Render mounts the reactive split-pane workspace, invoking renderPane for each visible leaf.
+// Render mounts the reactive split-pane workspace without remounting leaf subtrees when
+// ActivePaneID changes (preserving button clicks, virtual-list scroll positions, and input focus).
+// Callers needing fine-grained reactive focus styling inside a pane should use RenderReactive
+// or call t.IsActive(paneID) inside s.Dynamic.
 func (t *SplitTree) Render(renderPane func(paneID string, focused bool)) {
+	if t == nil || renderPane == nil {
+		return
+	}
+	t.RenderReactive(func(paneID string, isFocused func() bool) {
+		renderPane(paneID, t.ActivePaneID.Peek() == paneID)
+	})
+}
+
+// RenderReactive mounts the reactive split-pane workspace, passing a reactive isFocused
+// accessor to each leaf pane so focus indicators update via s.Dynamic without unmounting
+// or remounting pane subtrees on PointerPress.
+func (t *SplitTree) RenderReactive(renderPane func(paneID string, isFocused func() bool)) {
 	if t == nil || renderPane == nil {
 		return
 	}
@@ -425,8 +470,8 @@ func (t *SplitTree) Render(renderPane func(paneID string, focused bool)) {
 			return
 		}
 		if zoomID := t.ZoomedPaneID.Get(); zoomID != "" && !root.IsLeaf() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1)).Children(func() {
-				renderPane(zoomID, true)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+				renderPane(zoomID, func() bool { return true })
 			})
 			return
 		}
@@ -434,23 +479,47 @@ func (t *SplitTree) Render(renderPane func(paneID string, focused bool)) {
 	})
 }
 
-func (t *SplitTree) renderNode(node *SplitNode, renderPane func(paneID string, focused bool)) {
+func (t *SplitTree) effectiveLimits() ui.SplitLimits {
+	if t.Limits != (ui.SplitLimits{}) {
+		return t.Limits
+	}
+	if t.SnapCollapse {
+		return ui.SplitLimits{FirstMin: 0, SecondMin: 0}
+	}
+	return ui.SplitLimits{FirstMin: 64, SecondMin: 64}
+}
+
+func (t *SplitTree) snapThresholdPct() float32 {
+	if t.SnapThreshold > 0 && t.SnapThreshold < 45 {
+		return t.SnapThreshold
+	}
+	return 14.0
+}
+
+func (t *SplitTree) renderNode(node *SplitNode, renderPane func(paneID string, isFocused func() bool)) {
 	if node == nil {
 		return
 	}
 	if node.IsLeaf() {
 		pid := node.PaneID
+		isFocused := func() bool {
+			return t.ActivePaneID.Get() == pid
+		}
 		ui.Column().
 			OnPressInside(func() {
 				if t.ActivePaneID.Peek() != pid {
 					t.ActivePaneID.Set(pid)
 				}
 			}).
-			Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0)).
+			Style(
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Grow(1),
+				s.MinWidth(0),
+				s.MinHeight(0),
+			).
 			Children(func() {
-				ui.Dynamic(func() {
-					renderPane(pid, t.ActivePaneID.Get() == pid)
-				})
+				renderPane(pid, isFocused)
 			})
 		return
 	}
@@ -463,32 +532,43 @@ func (t *SplitTree) renderNode(node *SplitNode, renderPane func(paneID string, f
 	first := node.First
 	second := node.Second
 
-	if t.SnapCollapse {
-		ui.Effect(func() {
-			p := pctSig.Get()
-			if p <= 14.0 {
-				t.collapseBranch(branchID, true)
-			} else if p >= 86.0 {
-				t.collapseBranch(branchID, false)
-			}
-		})
+	var sp *ui.SplitElement
+	if node.Axis == "vertical" {
+		sp = ui.SplitVerticalPercent(pctSig,
+			func() { t.renderNode(first, renderPane) },
+			func() { t.renderNode(second, renderPane) },
+		)
+	} else {
+		sp = ui.SplitPercent(pctSig,
+			func() { t.renderNode(first, renderPane) },
+			func() { t.renderNode(second, renderPane) },
+		)
 	}
 
-	if node.Axis == "vertical" {
-		ui.SplitVerticalPercent(pctSig,
-			func() { t.renderNode(first, renderPane) },
-			func() { t.renderNode(second, renderPane) },
-		).Limits(ui.SplitLimits{FirstMin: 0, SecondMin: 0}).
-			Reset(50).
-			Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1))
-	} else {
-		ui.SplitPercent(pctSig,
-			func() { t.renderNode(first, renderPane) },
-			func() { t.renderNode(second, renderPane) },
-		).Limits(ui.SplitLimits{FirstMin: 0, SecondMin: 0}).
-			Reset(50).
-			Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1))
-	}
+	splitterDragged := false
+	sp.Limits(t.effectiveLimits()).
+		Reset(50).
+		OnChange(func() {
+			splitterDragged = true
+		}).
+		ObserveInput(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				splitterDragged = false
+			case ui.InputPointerUp:
+				if t.SnapCollapse && splitterDragged {
+					splitterDragged = false
+					p := pctSig.Peek()
+					thresh := t.snapThresholdPct()
+					if p <= thresh {
+						t.collapseBranch(branchID, true)
+					} else if p >= 100.0-thresh {
+						t.collapseBranch(branchID, false)
+					}
+				}
+			}
+		}).
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 }
 
 func replaceLeafWithSplit(node *SplitNode, targetPaneID, newPaneID string, dir Direction) (*SplitNode, bool) {

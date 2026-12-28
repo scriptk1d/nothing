@@ -16,6 +16,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // DefaultSwatches provides 12 balanced semantic and accent colors.
 var DefaultSwatches = []string{
 	"#ef4444", "#f97316", "#f59e0b", "#84cc16",
@@ -140,6 +161,7 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 	satSig := ui.NewSignal(initS)
 	valSig := ui.NewSignal(initV)
 	textSig := ui.NewSignal(FormatHex(initR, initG, initB))
+	var inputFocused bool
 
 	w := opts.Width
 	if w <= 0 {
@@ -153,39 +175,59 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 	syncFromHSV := func() {
 		cr, cg, cb := HSVToRGB(hueSig.Peek(), satSig.Peek(), valSig.Peek())
 		hx := FormatHex(cr, cg, cb)
+		textSig.Set(hx)
 		if hexSig.Peek() != hx {
 			hexSig.Set(hx)
-			textSig.Set(hx)
 			if opts.OnChange != nil {
 				opts.OnChange(hx)
 			}
 		}
 	}
 
-	syncFromHex := func(hx string) {
-		if r, g, b, valid := ParseHex(hx); valid {
-			nh, ns, nv := RGBToHSV(r, g, b)
-			if ns > 0.001 {
-				hueSig.Set(nh)
+	applyParsedRGB := func(r, g, b uint8, rewriteText bool, fireChange bool) {
+		nh, ns, nv := RGBToHSV(r, g, b)
+		if ns > 0.001 {
+			hueSig.Set(nh)
+		}
+		satSig.Set(ns)
+		valSig.Set(nv)
+		norm := FormatHex(r, g, b)
+		if hexSig.Peek() != norm {
+			hexSig.Set(norm)
+			if fireChange && opts.OnChange != nil {
+				opts.OnChange(norm)
 			}
-			satSig.Set(ns)
-			valSig.Set(nv)
-			norm := FormatHex(r, g, b)
-			if hexSig.Peek() != norm {
-				hexSig.Set(norm)
-				if opts.OnChange != nil {
-					opts.OnChange(norm)
-				}
-			}
+		}
+		if rewriteText {
 			textSig.Set(norm)
 		}
 	}
+
+	syncFromHex := func(hx string, rewriteText bool) {
+		if r, g, b, valid := ParseHex(hx); valid {
+			applyParsedRGB(r, g, b, rewriteText, true)
+		}
+	}
+
+	ui.Watch(hexSig.Get, func(ext, _ string) {
+		r, g, b, valid := ParseHex(ext)
+		if !valid {
+			return
+		}
+		cr, cg, cb := HSVToRGB(hueSig.Peek(), satSig.Peek(), valSig.Peek())
+		norm := FormatHex(r, g, b)
+		if FormatHex(cr, cg, cb) != norm {
+			applyParsedRGB(r, g, b, !inputFocused, false)
+		} else if !inputFocused && textSig.Peek() != norm {
+			textSig.Set(norm)
+		}
+	})
 
 	return ui.Column().Style(
 		s.Width(w),
 		s.Padding(10),
 		s.Gap(8),
-		s.Radius(8),
+		rad(8),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -224,7 +266,7 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 			Style(
 				s.Width(s.Fill),
 				s.Height(124),
-				s.Radius(6),
+				rad(6),
 				s.Cursor(s.CursorCrosshair),
 				s.Overflow(s.Clip),
 			).
@@ -232,22 +274,27 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 				svW, svH = r.W, r.H
 				hr, hg, hb := HSVToRGB(hueSig.Peek(), 1, 1)
 				pureHue := s.RGB(hr, hg, hb)
+				cr := float32(6)
+				if th := p.Theme(); th != nil {
+					if th.Radius <= 0 {
+						cr = 0
+					} else {
+						cr = 6 * (th.Radius / 4.0)
+					}
+				}
 
-				// Horizontal White -> Pure Hue
 				p.FillGradient(r, ui.LinearGradient{
 					From:  s.Hex("#ffffff"),
 					To:    pureHue,
 					Angle: 90,
-				}, 6)
-				// Vertical Transparent -> Black
+				}, cr)
 				p.FillGradient(r, ui.LinearGradient{
 					From:  s.RGBA(0, 0, 0, 0),
 					To:    s.RGBA(0, 0, 0, 1),
 					Angle: 180,
-				}, 6)
-				p.Border(r, s.RGBA(255, 255, 255, 0.14), 1, 6)
+				}, cr)
+				p.Border(r, s.RGBA(255, 255, 255, 0.14), 1, cr)
 
-				// Reticle ring at (sat, 1-val)
 				cx := r.X + float32(satSig.Peek())*r.W
 				cy := r.Y + float32(1.0-valSig.Peek())*r.H
 				var outer, inner ui.Path
@@ -296,19 +343,29 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 			Style(
 				s.Width(s.Fill),
 				s.Height(14),
-				s.Radius(7),
+				rad(7),
 				s.Cursor(s.CursorPointer),
 			).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				hueW = r.W
+				cr := float32(7)
+				tr := float32(4)
+				if th := p.Theme(); th != nil {
+					if th.Radius <= 0 {
+						cr, tr = 0, 0
+					} else {
+						cr = 7 * (th.Radius / 4.0)
+						tr = 4 * (th.Radius / 4.0)
+					}
+				}
 				p.FillGradient(r, ui.LinearGradient{
 					Angle: 90,
 					Stops: hueStops,
-				}, 7)
+				}, cr)
 				tx := r.X + float32(hueSig.Peek()/360.0)*r.W
 				thumb := ui.Rect{X: tx - 4, Y: r.Y - 1, W: 8, H: r.H + 2}
-				p.Fill(thumb, s.Hex("#ffffff"), 4)
-				p.Border(thumb, s.RGBA(0, 0, 0, 0.55), 1.2, 4)
+				p.Fill(thumb, s.Hex("#ffffff"), tr)
+				p.Border(thumb, s.RGBA(0, 0, 0, 0.55), 1.2, tr)
 			})
 
 		ui.Effect(func() {
@@ -319,7 +376,7 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 		// 3. Live Swatch + Editable #RRGGBB Input + RGB Readout
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Box().Style(
-				s.Width(28), s.Height(28), s.Radius(6),
+				s.Width(28), s.Height(28), rad(6),
 				s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
 				s.Shrink(0),
 				s.Dynamic(func() s.Attr {
@@ -331,26 +388,48 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 				}),
 			)
 
-			ui.Row().Style(
-				s.Width(86), s.Height(28), s.Padding(0, 6),
-				s.Align(s.Center), s.Radius(5),
-				s.Background(s.Palette.Background),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				s.FocusWithin(s.BorderColor(s.Palette.Accent)),
-				s.Shrink(0),
-			).Children(func() {
-				inp := ui.TextInput(textSig).
+			var inp *ui.TextInputElement
+			ui.Row().
+				OnClick(func() {
+					if inp != nil {
+						inp.Focus()
+					}
+				}).
+				Style(
+					s.Width(86), s.Height(28), s.Padding(0, 6),
+					s.Align(s.Center), rad(5),
+					s.Background(s.Palette.Background),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+					s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+					s.Shrink(0),
+				).Children(func() {
+				// Preserve partial #RGB typing without expanding to #RRGGBB mid-keystroke;
+				// live-update on full 6-digit hex and normalize 3-digit #RGB on Enter or blur.
+				inp = ui.TextInputBase(textSig).
 					OnChange(func() {
-						if _, _, _, valid := ParseHex(textSig.Peek()); valid {
-							syncFromHex(textSig.Peek())
+						raw := textSig.Peek()
+						clean := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+						if len(clean) == 6 {
+							syncFromHex(raw, false)
 						}
 					}).
 					OnSubmit(func() {
-						syncFromHex(textSig.Peek())
+						syncFromHex(textSig.Peek(), true)
 					})
+				inp.OnFocus(func(in bool) {
+					inputFocused = in
+					if !in {
+						if _, _, _, valid := ParseHex(textSig.Peek()); valid {
+							syncFromHex(textSig.Peek(), true)
+						} else if r, g, b, valid := ParseHex(hexSig.Peek()); valid {
+							textSig.Set(FormatHex(r, g, b))
+						}
+					}
+				})
+				inp.Label("colorpicker-hex")
 				inp.Style(
-					s.Width(s.Fill), s.Font("monospace"), s.FontSize(11),
-					s.BorderWidth(0), s.Background(s.Transparent), s.Padding(0),
+					s.Width(s.Fill), s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text),
+					s.BorderWidth(0), s.Background(s.Transparent), s.Padding(2, 0),
 				)
 				inp.FocusRing(false)
 			})
@@ -372,10 +451,10 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 					Label("Select "+sw).
 					Tooltip(sw).
 					OnClick(func() {
-						syncFromHex(sw)
+						syncFromHex(sw, true)
 					}).
 					Style(
-						s.Width(15), s.Height(15), s.Radius(4),
+						s.Width(15), s.Height(15), rad(4),
 						s.Background(s.Hex(sw)),
 						s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.2)),
 						s.Cursor(s.CursorPointer),
@@ -401,7 +480,7 @@ func Popover(hexSig *ui.Signal[string], opts Options) ui.Element {
 			s.Height(28),
 			s.Padding(0, 8),
 			s.Gap(7),
-			s.Radius(5),
+			rad(5),
 			s.Align(s.Center),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1),
@@ -410,24 +489,30 @@ func Popover(hexSig *ui.Signal[string], opts Options) ui.Element {
 			s.Cursor(s.CursorPointer),
 		).
 		Children(func() {
-			ui.Dynamic(func() {
+			ui.Box().Style(
+				s.Width(14), s.Height(14), rad(3),
+				s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.25)),
+				s.Dynamic(func() s.Attr {
+					hx := hexSig.Get()
+					if _, _, _, valid := ParseHex(hx); !valid {
+						hx = "#3b82f6"
+					}
+					return s.Background(s.Hex(hx))
+				}),
+			)
+			ui.Text(func() string {
 				hx := hexSig.Get()
 				if _, _, _, valid := ParseHex(hx); !valid {
-					hx = "#3b82f6"
+					return "#3b82f6"
 				}
-				ui.Box().Style(
-					s.Width(14), s.Height(14), s.Radius(3),
-					s.Background(s.Hex(hx)),
-					s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.25)),
-				)
-				ui.Text(hx).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
-			})
+				return hx
+			}).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
 		})
 
 	ui.Popover(anchor, openSig, func(panel ui.Element) {
 		panel.Style(
 			s.Padding(0),
-			s.Radius(8),
+			rad(8),
 			s.Background(s.Transparent),
 			s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(0, 0, 0, 0.44)}),
 		)

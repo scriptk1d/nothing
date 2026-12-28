@@ -9,35 +9,36 @@
 //   - github.com/scriptk1d/nothing/button      (3-tier 28px/24px/21px buttons, loading state, chips & ghost icons)
 //   - github.com/scriptk1d/nothing/badge       (Status badges, tinted pills & initials avatars)
 //   - github.com/scriptk1d/nothing/card        (Surface cards, section headers, KPI metrics & dividers)
-//   - github.com/scriptk1d/nothing/input       (Search, text, password, select, slider, stepper, tags, radio & dropzone)
+//   - github.com/scriptk1d/nothing/input       (GPU-animated Switch, Search, Text, Password, Select, Slider, Stepper, Tags, Radio & Dropzone)
 //   - github.com/scriptk1d/nothing/feedback    (Alerts, stacked toasts, progress bars, spinners, popovers, empty states & shimmer skeletons)
 //   - github.com/scriptk1d/nothing/loading     (12 GPU vector loading animations, indeterminate/shimmer bars, skeletons & overlays)
-//   - github.com/scriptk1d/nothing/dialog      (Modal backdrop/panel chrome & declarative modal dialog)
-//   - github.com/scriptk1d/nothing/table       (Sortable/resizable headers, multi-select, pagination, CSV export & DataTable[T])
+//   - github.com/scriptk1d/nothing/dialog      (DialogBase modal backdrop/panel chrome with Esc dismiss & focus trapping)
+//   - github.com/scriptk1d/nothing/table       (Virtualized sortable/resizable tables, multi-select, pagination, CSV export & DataTable[T])
 //   - github.com/scriptk1d/nothing/zoom        (Stepped interface zoom controller & page options)
 //   - github.com/scriptk1d/nothing/icons       (79 pure-path 16x16 vector SVG icons)
-//   - github.com/scriptk1d/nothing/theme       (OKLab UI theme derivation, 617 schemes & 16-color editor)
+//   - github.com/scriptk1d/nothing/theme       (OKLab UI theme derivation, global RadiusSM/MD/LG tokens, 617 schemes & 16-color editor)
 //   - github.com/scriptk1d/nothing/palette     (Command Palette controller & structural ThemeSource adapter)
-//   - github.com/scriptk1d/nothing/keymap      (Shortcut parser, conflict detector & searchable recording studio)
-//   - github.com/scriptk1d/nothing/layout      (4-directional split-pane tree with Swap, FocusNext & JSON persistence)
+//   - github.com/scriptk1d/nothing/keymap      (Shortcut parser, conflict detector, reactive BindShortcuts & recording studio)
+//   - github.com/scriptk1d/nothing/layout      (4-directional split-pane tree with focus-preserving RenderReactive, Swap & JSON persistence)
 //   - github.com/scriptk1d/nothing/tree        (GPU dashed parent-child rails & drill-down breadcrumbs)
-//   - github.com/scriptk1d/nothing/window      (Frameless titlebar, 8-edge resize, Aero Snap, OS detach & tear-off tab strip)
+//   - github.com/scriptk1d/nothing/window      (Frameless titlebar, 8-edge resize, Aero Snap, DetachWindowOptions & tear-off tab strip)
 //   - github.com/scriptk1d/nothing/datetime    (Calendar grid, DatePicker, 24h TimePicker & DateRangePicker)
 //   - github.com/scriptk1d/nothing/chart       (GPU Sparkline, Line/Area, Bar, StackedBar, Donut, Gauge, Heatmap & RadarChart)
-//   - github.com/scriptk1d/nothing/panel       (Accordion, slide-over Drawer, workflow Stepper & activity Timeline)
-//   - github.com/scriptk1d/nothing/code        (Multi-line Textarea, syntax-highlighted CodeBlock & O(visible) VirtualList)
+//   - github.com/scriptk1d/nothing/panel       (Accordion, Esc-dismissable slide-over Drawer, workflow Stepper & activity Timeline)
+//   - github.com/scriptk1d/nothing/code        (Encapsulated GPU Editor/TextEditor, Textarea, virtualized CodeBlock & VirtualList)
 //   - github.com/scriptk1d/nothing/kanban      (Drag-and-drop Kanban board with WIP limits, priorities & inline composer)
 //   - github.com/scriptk1d/nothing/colorpicker (2D GPU Saturation-Value canvas, 360-deg Hue bar, swatches & Popover)
-//   - github.com/scriptk1d/nothing/inspector   (Unified/Split LCS DiffViewer, collapsible JSONTree & PropertyGrid)
-//   - github.com/scriptk1d/nothing/markdown    (CommonMark + GFM AST parser, HTML exporter, GPU previewer & Split Studio)
-//   - github.com/scriptk1d/nothing/explorer    (Single & Commander dual-pane virtual file browser with VFS/OS providers)
-//   - github.com/scriptk1d/nothing/form        (Declarative schema-driven form builder, live validator & multi-step wizard)
+//   - github.com/scriptk1d/nothing/inspector   (Virtualized Unified/Split LCS DiffViewer, virtualized JSONTree & PropertyGrid)
+//   - github.com/scriptk1d/nothing/markdown    (CommonMark + GFM AST parser, HTML exporter, Chromeless RenderView & Split Studio)
+//   - github.com/scriptk1d/nothing/explorer    (Virtualized Single & Commander dual-pane file browser with VFS/OS providers)
+//   - github.com/scriptk1d/nothing/form        (Focus-stable declarative schema-driven form builder, validator & multi-step wizard)
 //   - github.com/scriptk1d/nothing/transfer    (File transfer & background task queue with throughput, ETA & lifecycle controls)
 //   - github.com/scriptk1d/nothing/hexview     (Virtualized 16-byte/row Hex + ASCII inspector & Little/Big-Endian interpreter)
 //   - github.com/scriptk1d/nothing/topology    (ReactFlow-aligned Sugiyama DAG diagram editor, SVG exporter & Inspector)
 package nothing
 
 import (
+	"github.com/scriptk1d/nothing/code"
 	"github.com/scriptk1d/nothing/explorer"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/form"
@@ -54,7 +55,7 @@ import (
 )
 
 // Version is the semantic release version of the nothing UI component library.
-const Version = "v0.5.0"
+const Version = "v0.5.1"
 
 // NewThemeManager creates a reactive theme manager initialized with initialThemeName
 // (defaults to "Catppuccin Mocha" when empty or unknown).
@@ -65,6 +66,18 @@ func NewThemeManager(initialThemeName string, extraDirs ...string) *theme.Manage
 // NewThemeEditorState initializes reactive draft signals for the 16-color theme editor and importer.
 func NewThemeEditorState() *theme.EditorState {
 	return theme.NewEditorState()
+}
+
+// NewCodeEditorState initializes an encapsulated GPU code/text editor state with undo/redo,
+// find/replace, word-wrap, line-number, and minimap controls.
+func NewCodeEditorState(initialText string, opts ...code.EditorOptions) *code.EditorState {
+	var o code.EditorOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	} else {
+		o = code.DefaultEditorOptions("go")
+	}
+	return code.NewEditorState(initialText, o)
 }
 
 // NewZoomController creates a reactive interface zoom controller clamped to [50, 250].

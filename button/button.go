@@ -16,6 +16,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // Variant selects the semantic visual treatment of a button.
 type Variant string
 
@@ -47,6 +68,7 @@ type Options struct {
 	Active       bool
 	Loading      bool
 	Disabled     bool
+	KeepFocus    bool
 	OnClick      func()
 }
 
@@ -76,15 +98,15 @@ func inlineButtonSpinner(size float32, fg s.Color) ui.Element {
 			dim := min(r.W, r.H)
 			sw := max(1.4, dim*0.13)
 			cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
-			rad := max(1.5, (dim-sw)*0.5-0.4)
+			radius := max(1.5, (dim-sw)*0.5-0.4)
 
-			path.Reset().Circle(cx, cy, rad)
+			path.Reset().Circle(cx, cy, radius)
 			p.StrokePath(&path, sw, fg.Alpha(0.24))
 
 			sweep := float32(0.28 + 0.42*(0.5-0.5*math.Cos(cycles*2*math.Pi)))
 			rotDeg := float32(math.Mod(cycles*360.0*1.35+295.0, 360.0))
 			p.Transform(ui.Rotation(rotDeg).Around(cx, cy), func() {
-				path.Reset().Circle(cx, cy, rad).Trim(0, sweep).Cap(ui.RoundCap)
+				path.Reset().Circle(cx, cy, radius).Trim(0, sweep).Cap(ui.RoundCap)
 				p.StrokePath(&path, sw, fg)
 			})
 		})
@@ -94,13 +116,13 @@ func inlineButtonSpinner(size float32, fg s.Color) ui.Element {
 func Render(opts Options) ui.Element {
 	h := float32(28)
 	padX := float32(12)
-	rad := float32(5)
+	baseRad := float32(5)
 	spinSize := float32(12)
 	switch opts.Size {
 	case SizeSM:
-		h, padX, rad, spinSize = 24, 9, 4, 11.5
+		h, padX, baseRad, spinSize = 24, 9, 4, 11.5
 	case SizeXS:
-		h, padX, rad, spinSize = 21, 7, 4, 10.5
+		h, padX, baseRad, spinSize = 21, 7, 4, 10.5
 	}
 
 	bg := s.Palette.Surface
@@ -174,7 +196,7 @@ func Render(opts Options) ui.Element {
 			s.Gap(5),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Radius(rad),
+			rad(baseRad),
 			s.Background(bg),
 			s.BorderWidth(bw),
 			s.BorderColor(border),
@@ -184,6 +206,9 @@ func Render(opts Options) ui.Element {
 			s.Cursor(cursor),
 			s.Shrink(0),
 		)
+	if opts.KeepFocus {
+		btn.KeepFocus()
+	}
 	if opts.OnClick != nil && !inactive {
 		btn = btn.OnClick(opts.OnClick)
 	}
@@ -219,7 +244,7 @@ func Primary[T ui.StringValue](label T, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
 		s.Height(28),
 		s.Padding(0, 12),
-		s.Radius(5),
+		rad(5),
 		s.FontSize(11),
 		s.FontWeight(s.Semibold),
 		s.Background(s.Palette.Accent),
@@ -241,7 +266,7 @@ func PrimarySM[T ui.StringValue](label T, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
 		s.Height(24),
 		s.Padding(0, 9),
-		s.Radius(4),
+		rad(4),
 		s.FontSize(11),
 		s.FontWeight(s.Semibold),
 		s.Background(s.Palette.Accent),
@@ -263,7 +288,7 @@ func Secondary[T ui.StringValue](label T, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
 		s.Height(28),
 		s.Padding(0, 12),
-		s.Radius(5),
+		rad(5),
 		s.FontSize(11),
 		s.FontWeight(s.Medium),
 		s.Background(s.Palette.Surface),
@@ -285,7 +310,7 @@ func SecondarySM[T ui.StringValue](label T, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
 		s.Height(24),
 		s.Padding(0, 9),
-		s.Radius(4),
+		rad(4),
 		s.FontSize(11),
 		s.FontWeight(s.Medium),
 		s.Background(s.Palette.Surface),
@@ -307,7 +332,7 @@ func Danger[T ui.StringValue](label T, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
 		s.Height(28),
 		s.Padding(0, 12),
-		s.Radius(5),
+		rad(5),
 		s.FontSize(11),
 		s.FontWeight(s.Semibold),
 		s.Background(s.Hex("#DC2626")),
@@ -329,7 +354,7 @@ func DangerSM[T ui.StringValue](label T, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
 		s.Height(24),
 		s.Padding(0, 9),
-		s.Radius(4),
+		rad(4),
 		s.FontSize(11),
 		s.FontWeight(s.Semibold),
 		s.Background(s.Hex("#DC2626")),
@@ -374,7 +399,7 @@ func GhostIcon(icon *ui.SVG, labelAndTip string, active bool, onClick func()) ui
 			s.Height(24),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Radius(4),
+			rad(4),
 			s.Background(bg),
 			s.TextColor(fg),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),

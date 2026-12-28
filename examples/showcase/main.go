@@ -18,6 +18,7 @@ import (
 
 	"github.com/scriptk1d/nothing"
 	"github.com/scriptk1d/nothing/button"
+	"github.com/scriptk1d/nothing/code"
 	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/explorer"
 	"github.com/scriptk1d/nothing/feedback"
@@ -41,6 +42,27 @@ import (
 	"github.com/scriptk1d/nothing/zoom"
 )
 
+func showcaseRadPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func showcaseRad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(showcaseRadPx(base))
+	})
+}
+
 type showcaseState struct {
 	themeMgr    *theme.Manager
 	themeEditor *theme.EditorState
@@ -53,6 +75,7 @@ type showcaseState struct {
 	toastMgr    *feedback.ToastManager
 	kanbanBoard *kanban.BoardState
 	mdStudio    *markdown.StudioState
+	codeEditor  *code.EditorState
 	expLeft     *explorer.State
 	expRight    *explorer.State
 	xferQueue   *transfer.Queue
@@ -128,7 +151,7 @@ var sidebarNav = []navSection{
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
 	{ID: "controls", Category: "UI ELEMENTS", Label: "Controls & Table", Icon: icons.Edit},
 	{ID: "loading", Category: "UI ELEMENTS", Label: "Loading & Motion", Badge: "12", Icon: icons.Refresh},
-	{ID: "enterprise", Category: "UI ELEMENTS", Label: "Date, Panels & Code", Icon: icons.Calendar},
+	{ID: "enterprise", Category: "UI ELEMENTS", Label: "Date, Panels & Code", Badge: "EDIT", Icon: icons.Calendar},
 	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "79", Icon: icons.Explorer},
 	{ID: "files", Category: "WORKSPACE", Label: "Files & Transfers", Badge: "VFS", Icon: icons.Folder},
 	{ID: "kanban", Category: "WORKSPACE", Label: "Kanban Board", Badge: "DND", Icon: icons.Container},
@@ -142,6 +165,11 @@ var sidebarNav = []navSection{
 
 func newShowcaseState() *showcaseState {
 	vfs := explorer.SampleMemoryProvider()
+	edOpts := code.DefaultEditorOptions("go")
+	edOpts.Title = "editor_demo.go"
+	edOpts.Height = 200
+	edOpts.ShowMinimap = true
+
 	st := &showcaseState{
 		themeMgr:    nothing.NewThemeManager("Catppuccin Mocha"),
 		themeEditor: nothing.NewThemeEditorState(),
@@ -153,11 +181,23 @@ func newShowcaseState() *showcaseState {
 		toastMgr:    nothing.NewToastManager(4),
 		kanbanBoard: newSampleKanbanBoard(),
 		mdStudio:    nothing.NewMarkdownStudioStateWithDocs(markdown.SampleDocuments(), "release-plan"),
-		expLeft:     explorer.NewState("left", vfs, "/workspace/src"),
-		expRight:    explorer.NewState("right", vfs, "/releases/v0.4.0"),
-		xferQueue:   transfer.SampleQueue(),
-		formWizard:  form.NewState(form.SampleEndpointSchema()),
-		hexState:    hexview.NewState(hexview.SampleBinaryPayload()),
+		codeEditor: nothing.NewCodeEditorState(`package main
+
+import (
+	"github.com/scriptk1d/nothing/code"
+	"github.com/scriptk1d/nothing/theme"
+)
+
+func configureEditor(tm *theme.Manager) *code.EditorState {
+	tm.SetRadius(theme.RadiusSharp) // 0px industrial mode
+	opts := code.DefaultEditorOptions("go")
+	return code.NewEditorState("// GPU text editor ready\n", opts)
+}`, edOpts),
+		expLeft:    explorer.NewState("left", vfs, "/workspace/src"),
+		expRight:   explorer.NewState("right", vfs, "/releases/v0.4.0"),
+		xferQueue:  transfer.SampleQueue(),
+		formWizard: form.NewState(form.SampleEndpointSchema()),
+		hexState:   hexview.NewState(hexview.SampleBinaryPayload()),
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
 			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
 			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
@@ -256,7 +296,7 @@ func main() {
 
 	app := newShowcaseState()
 
-	mygo.App.OnReady(func() {
+	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:             "nothing - Component Gallery",
 			Width:             1380,
@@ -281,7 +321,10 @@ func main() {
 	mygo.App.OnWindowAllClosed(func() {
 		mygo.App.Quit()
 	})
-	mygo.App.Run()
+	if err := mygo.App.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "showcase run error: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 func (a *showcaseState) findSection(id string) navSection {
@@ -293,41 +336,43 @@ func (a *showcaseState) findSection(id string) navSection {
 	return sidebarNav[0]
 }
 
+func (a *showcaseState) dispatchAction(actionID string) bool {
+	switch actionID {
+	case "command_palette":
+		a.cmdPalette.Toggle()
+	case "tab_overview":
+		a.activeSection.Set("overview")
+	case "tab_topology":
+		a.activeSection.Set("topology")
+	case "tab_windows":
+		a.activeSection.Set("windows")
+	case "tab_controls":
+		a.activeSection.Set("controls")
+	case "tab_files":
+		a.activeSection.Set("files")
+	case "tab_forms_hex":
+		a.activeSection.Set("forms_hex")
+	case "tab_theme":
+		a.activeSection.Set("theme")
+	case "tab_keymap":
+		a.activeSection.Set("keymap")
+	case "tab_markdown":
+		a.activeSection.Set("markdown")
+	default:
+		return false
+	}
+	return true
+}
+
 func (a *showcaseState) renderRootView() {
 	nothing.BindThemeAndZoom(a.themeMgr, a.zoomCtrl)
+	a.keys.BindShortcuts(func(actionID string) {
+		a.dispatchAction(actionID)
+	})
 	a.mountCommandPalette()
 	a.renderDemoModal()
 
 	ui.Column().
-		OnKey(func(ev ui.KeyEvent) bool {
-			return a.keys.Dispatch(ev.Mods, ev.Key, func(actionID string) bool {
-				switch actionID {
-				case "command_palette":
-					a.cmdPalette.Toggle()
-				case "tab_overview":
-					a.activeSection.Set("overview")
-				case "tab_topology":
-					a.activeSection.Set("topology")
-				case "tab_windows":
-					a.activeSection.Set("windows")
-				case "tab_controls":
-					a.activeSection.Set("controls")
-				case "tab_files":
-					a.activeSection.Set("files")
-				case "tab_forms_hex":
-					a.activeSection.Set("forms_hex")
-				case "tab_theme":
-					a.activeSection.Set("theme")
-				case "tab_keymap":
-					a.activeSection.Set("keymap")
-				case "tab_markdown":
-					a.activeSection.Set("markdown")
-				default:
-					return false
-				}
-				return true
-			})
-		}).
 		Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
@@ -339,7 +384,7 @@ func (a *showcaseState) renderRootView() {
 			window.RenderTitleBar(window.TitleBarConfig{
 				BrandIcon:     icons.Bolt,
 				BrandTitle:    "nothing",
-				VersionBadge:  "v0.5",
+				VersionBadge:  nothing.Version,
 				EnableOSDrag:  true,
 				ShowWinChrome: runtime.GOOS != "darwin",
 				CenterTitle: func() string {
@@ -355,6 +400,10 @@ func (a *showcaseState) renderRootView() {
 					}},
 					{Label: "View", Populate: func(m *ui.Menu) {
 						a.zoomCtrl.PopulateMenu(m)
+						m.Separator()
+						m.Item("Corners: 0px Sharp").OnClick(func() { a.themeMgr.SetRadius(theme.RadiusSharp) })
+						m.Item("Corners: 4px Compact").OnClick(func() { a.themeMgr.SetRadius(theme.RadiusCompact) })
+						m.Item("Corners: 8px Rounded").OnClick(func() { a.themeMgr.SetRadius(theme.RadiusRounded) })
 					}},
 					{Label: "Themes", Populate: func(m *ui.Menu) {
 						for _, name := range theme.Featured() {
@@ -471,7 +520,7 @@ func (a *showcaseState) renderSidebar() {
 							s.Width(s.Fill),
 							s.Height(28),
 							s.Padding(0, 8),
-							s.Radius(6),
+							showcaseRad(6),
 							s.Align(s.Center),
 							s.Justify(s.SpaceBetween),
 							s.Background(bg),
@@ -495,7 +544,7 @@ func (a *showcaseState) renderSidebar() {
 									s.TextColor(textCol),
 									s.Background(s.Palette.Background),
 									s.Padding(1, 5),
-									s.Radius(4),
+									showcaseRad(4),
 									s.SingleLine(true),
 								)
 							}
@@ -508,7 +557,7 @@ func (a *showcaseState) renderSidebar() {
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Padding(10),
-			s.Radius(8),
+			showcaseRad(8),
 			s.Gap(6),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1),
@@ -561,6 +610,23 @@ func (a *showcaseState) renderPageHeader() {
 			button.GhostIconTextPill(icons.Search, "Search components & themes (Ctrl+K)", "Open Command Palette", false, func() {
 				a.cmdPalette.Open()
 			})
+			ui.Dynamic(func() {
+				curRad := a.themeMgr.Radius.Get()
+				ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
+					button.Chip("0px", "Sharp industrial corners (0px)", curRad <= 0.1, func() {
+						a.themeMgr.SetRadius(theme.RadiusSharp)
+						a.statusToast.Set("Corner radius: 0px Sharp industrial mode")
+					})
+					button.Chip("4px", "Compact corners (4px)", curRad > 0.1 && curRad < 6, func() {
+						a.themeMgr.SetRadius(theme.RadiusCompact)
+						a.statusToast.Set("Corner radius: 4px Compact mode")
+					})
+					button.Chip("8px", "Rounded corners (8px)", curRad >= 6, func() {
+						a.themeMgr.SetRadius(theme.RadiusRounded)
+						a.statusToast.Set("Corner radius: 8px Rounded mode")
+					})
+				})
+			})
 			button.SecondarySM("-", func() { a.zoomCtrl.Step(-1) })
 			ui.Text(func() string {
 				return fmt.Sprintf("%d%%", a.zoomCtrl.Percent.Get())
@@ -573,7 +639,7 @@ func (a *showcaseState) renderPageHeader() {
 
 func (a *showcaseState) mountCommandPalette() {
 	palette.Mount(a.cmdPalette, func() []palette.Entry {
-		entries := make([]palette.Entry, 0, len(sidebarNav)+2)
+		entries := make([]palette.Entry, 0, len(sidebarNav)+5)
 		for i, item := range sidebarNav {
 			sec := item
 			var sc command.Shortcut
@@ -587,11 +653,28 @@ func (a *showcaseState) mountCommandPalette() {
 				OnSelect: func() { a.activeSection.Set(sec.ID) },
 			})
 		}
-		entries = append(entries, palette.Entry{
-			ID: "action.modal", Title: "Action: Open Compact Modal Dialog",
-			Keywords: "modal dialog overlay backdrop",
-			OnSelect: func() { a.modalOpen.Set(true) },
-		})
+		entries = append(entries,
+			palette.Entry{
+				ID: "action.modal", Title: "Action: Open Compact Modal Dialog (Esc to close)",
+				Keywords: "modal dialog overlay backdrop escape",
+				OnSelect: func() { a.modalOpen.Set(true) },
+			},
+			palette.Entry{
+				ID: "radius.sharp", Title: "Corners: 0px Sharp Industrial Mode",
+				Keywords: "radius corners sharp square 0px industrial",
+				OnSelect: func() { a.themeMgr.SetRadius(theme.RadiusSharp) },
+			},
+			palette.Entry{
+				ID: "radius.compact", Title: "Corners: 4px Compact Mode",
+				Keywords: "radius corners compact 4px default",
+				OnSelect: func() { a.themeMgr.SetRadius(theme.RadiusCompact) },
+			},
+			palette.Entry{
+				ID: "radius.rounded", Title: "Corners: 8px Rounded Mode",
+				Keywords: "radius corners rounded 8px pill",
+				OnSelect: func() { a.themeMgr.SetRadius(theme.RadiusRounded) },
+			},
+		)
 		entries = append(entries, palette.ThemeEntries(a.themeMgr, false)...)
 		return entries
 	}, func(id string) {
@@ -614,7 +697,8 @@ func (a *showcaseState) renderStatusBar() {
 		ui.Text(func() string { return a.statusToast.Get() }).
 			Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		ui.Text(func() string {
-			return fmt.Sprintf("Theme: %s · Zoom: %d%% · Ctrl+K Palette", a.themeMgr.Name.Get(), a.zoomCtrl.Percent.Get())
+			return fmt.Sprintf("Theme: %s · Radius: %.0fpx · Zoom: %d%% · Ctrl+K Palette",
+				a.themeMgr.Name.Get(), a.themeMgr.Radius.Get(), a.zoomCtrl.Percent.Get())
 		}).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	})
 }
@@ -623,10 +707,10 @@ func (a *showcaseState) renderDemoModal() {
 	dialog.Render(dialog.Config{
 		Open:     a.modalOpen,
 		Title:    "Atomic Modal Dialog",
-		Subtitle: "Zero-coupled dialog.Render + button.Primary / Secondary (28px tier)",
+		Subtitle: "Zero-coupled dialog.Render (DialogBase + Esc dismiss + focus trap)",
 		Width:    460,
 		Body: func() {
-			ui.Text("Built with github.com/scriptk1d/nothing/dialog and github.com/scriptk1d/nothing/button. Each atomic package compiles independently with zero sibling coupling.").
+			ui.Text("Built with github.com/scriptk1d/nothing/dialog and github.com/scriptk1d/nothing/button. Press Escape or click outside to dismiss, or Tab to cycle focus safely inside the modal.").
 				Style(s.FontSize(11.5), s.TextColor(s.Palette.Text), s.Width(s.Fill))
 		},
 		Footer: func() {

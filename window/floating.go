@@ -9,6 +9,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // ResizeDir identifies which edge or corner of a floating sub-window is being dragged.
 type ResizeDir int
 
@@ -71,6 +92,16 @@ func absF32(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+// ComputeDragRestoreRatio calculates the horizontal pointer anchor ratio [0.15, 0.85]
+// when dragging a maximized or snapped floating sub-window back to freeform mode,
+// using the window's actual rendered width rather than its pre-maximize width.
+func ComputeDragRestoreRatio(localClickX, renderedWidth float32) float32 {
+	if renderedWidth <= 0 {
+		return 0.5
+	}
+	return min(0.85, max(0.15, localClickX/renderedWidth))
 }
 
 // ComputeResizedRect calculates the new (x, y, w, h) geometry after dragging
@@ -300,6 +331,22 @@ func snapMagneticPosition(x, y, w, h, hostW, hostH float32, peers []peerRect) (f
 	return sx, sy
 }
 
+// DetachWindowOptions configures native OS windows created by Manager.Detach
+// or Manager.DetachWithOptions, including frameless chrome and custom corner radius.
+type DetachWindowOptions struct {
+	Frameless         bool
+	TitleBarStyle     mygo.TitleBarStyle
+	TitleBarHeight    int
+	HideWindowButtons bool
+	CornerRadius      int
+	AlwaysOnTop       bool
+	Transparent       bool
+	BackgroundColor   string
+	HideDockBar       bool
+	// Configure optionally mutates the underlying mygo.WindowOptions before NewWindow is called.
+	Configure func(opts *mygo.WindowOptions, sw *SubWindow)
+}
+
 // SubWindowSpec configures a newly opened floating sub-window.
 type SubWindowSpec struct {
 	ID        string
@@ -353,34 +400,128 @@ type Manager struct {
 	SnapPreview *ui.Signal[SnapZone]
 	Detached    *ui.Signal[[]*SubWindow]
 
+	// DetachOptions provides default native OS window options (such as Frameless,
+	// CornerRadius, or Configure) used whenever Manager.Detach spawns a native window.
+	DetachOptions DetachWindowOptions
+
 	// WrapDetachedView optionally wraps the ui.View mounted inside detached native OS
 	// windows (for example to bind theme and zoom signals in the new OS window).
 	WrapDetachedView func(inner func())
 
+	// OnDetachWindow is an optional factory invoked when Detach is called.
+	// When it returns a non-nil *mygo.Window, Manager automatically registers and
+	// manages that window's lifecycle across Open (focus), Close, CloseAll, and DockBack.
+	OnDetachWindow func(sw *SubWindow) *mygo.Window
+
 	// OnDetach is an optional custom hook invoked when Detach is called.
-	// If it returns true, Manager skips creating the default mygo.NewWindow.
+	// If it returns true, Manager skips creating the default mygo.NewWindow; callers
+	// may register their custom window or teardown callback via RegisterDetachedWindow
+	// or RegisterDetachedCloser so Close, CloseAll, and DockBack clean it up automatically.
 	OnDetach func(sw *SubWindow) bool
 
 	// OnDockBack is an optional notification callback invoked after a detached
 	// sub-window is docked back into the in-app floating layer.
 	OnDockBack func(sw *SubWindow)
 
-	hostOriginX float32
-	hostOriginY float32
-	hostW       float32
-	hostH       float32
-	detachedOS  map[string]*mygo.Window
+	hostOriginX     float32
+	hostOriginY     float32
+	hostW           float32
+	hostH           float32
+	detachedOS      map[string]*mygo.Window
+	detachedClosers map[string]func()
+	detachedFocus   map[string]func()
 }
 
 // NewManager creates a reactive floating sub-window manager.
 func NewManager() *Manager {
 	return &Manager{
-		Windows:     ui.NewSignalFunc([]*SubWindow{}, nil),
-		ZOrder:      ui.NewSignalFunc([]string{}, nil),
-		Active:      ui.NewSignal(""),
-		SnapPreview: ui.NewSignal(SnapNone),
-		Detached:    ui.NewSignalFunc([]*SubWindow{}, nil),
-		detachedOS:  make(map[string]*mygo.Window),
+		Windows:         ui.NewSignalFunc([]*SubWindow{}, nil),
+		ZOrder:          ui.NewSignalFunc([]string{}, nil),
+		Active:          ui.NewSignal(""),
+		SnapPreview:     ui.NewSignal(SnapNone),
+		Detached:        ui.NewSignalFunc([]*SubWindow{}, nil),
+		detachedOS:      make(map[string]*mygo.Window),
+		detachedClosers: make(map[string]func()),
+		detachedFocus:   make(map[string]func()),
+	}
+}
+
+func (m *Manager) ensureDetachedMaps() {
+	if m.detachedOS == nil {
+		m.detachedOS = make(map[string]*mygo.Window)
+	}
+	if m.detachedClosers == nil {
+		m.detachedClosers = make(map[string]func())
+	}
+	if m.detachedFocus == nil {
+		m.detachedFocus = make(map[string]func())
+	}
+}
+
+// RegisterDetachedWindow binds a caller-created native *mygo.Window to id so
+// Manager.Open focuses it and Manager.Close, CloseAll, and DockBack close it automatically.
+func (m *Manager) RegisterDetachedWindow(id string, osWin *mygo.Window) {
+	if m == nil || id == "" || osWin == nil {
+		return
+	}
+	m.ensureDetachedMaps()
+	m.detachedOS[id] = osWin
+	osWin.OnClosed(func() {
+		if m.detachedOS[id] == osWin {
+			delete(m.detachedOS, id)
+			delete(m.detachedClosers, id)
+			delete(m.detachedFocus, id)
+			m.removeFromDetached(id)
+		}
+	})
+}
+
+// RegisterDetachedCloser binds custom close and optional focus callbacks for an externally
+// managed detached window (for example, inside a custom OnDetach hook) so Close, CloseAll,
+// DockBack, and Open participate in Manager's lifecycle without external map duplication.
+func (m *Manager) RegisterDetachedCloser(id string, closeFn func(), focusFn ...func()) {
+	if m == nil || id == "" {
+		return
+	}
+	m.ensureDetachedMaps()
+	if closeFn != nil {
+		m.detachedClosers[id] = closeFn
+	}
+	if len(focusFn) > 0 && focusFn[0] != nil {
+		m.detachedFocus[id] = focusFn[0]
+	}
+}
+
+// DetachedWindow returns the registered native *mygo.Window for id, or nil if none is active.
+func (m *Manager) DetachedWindow(id string) *mygo.Window {
+	if m == nil || m.detachedOS == nil {
+		return nil
+	}
+	return m.detachedOS[id]
+}
+
+func (m *Manager) closeRegisteredDetached(id string) {
+	if m == nil {
+		return
+	}
+	if m.detachedClosers != nil {
+		if fn, ok := m.detachedClosers[id]; ok {
+			delete(m.detachedClosers, id)
+			if fn != nil {
+				fn()
+			}
+		}
+	}
+	if m.detachedFocus != nil {
+		delete(m.detachedFocus, id)
+	}
+	if m.detachedOS != nil {
+		if osWin, ok := m.detachedOS[id]; ok {
+			delete(m.detachedOS, id)
+			if osWin != nil {
+				osWin.Close()
+			}
+		}
 	}
 }
 
@@ -480,6 +621,7 @@ func (m *Manager) Open(spec SubWindowSpec) *SubWindow {
 	if m == nil || spec.ID == "" {
 		return nil
 	}
+	m.ensureDetachedMaps()
 	if existing := m.Find(spec.ID); existing != nil {
 		if spec.Title != "" {
 			existing.Title.Set(spec.Title)
@@ -495,6 +637,8 @@ func (m *Manager) Open(spec SubWindowSpec) *SubWindow {
 		}
 		if osWin := m.detachedOS[spec.ID]; osWin != nil {
 			osWin.Focus()
+		} else if focusFn := m.detachedFocus[spec.ID]; focusFn != nil {
+			focusFn()
 		}
 		return detached
 	}
@@ -681,19 +825,14 @@ func (m *Manager) removeFromDetached(id string) *SubWindow {
 	return found
 }
 
-// Close removes a sub-window from the manager (closing its native OS window if detached).
+// Close removes a sub-window from the manager (closing its native OS window or custom detached closer if detached).
 func (m *Manager) Close(id string) {
 	if m == nil || id == "" {
 		return
 	}
 	m.removeFromFloating(id)
 	m.removeFromDetached(id)
-	if osWin, ok := m.detachedOS[id]; ok {
-		delete(m.detachedOS, id)
-		if osWin != nil {
-			osWin.Close()
-		}
-	}
+	m.closeRegisteredDetached(id)
 }
 
 // CloseAll closes every floating and detached sub-window managed by m.
@@ -701,16 +840,22 @@ func (m *Manager) CloseAll() {
 	if m == nil {
 		return
 	}
+	det := append([]*SubWindow(nil), m.Detached.Peek()...)
 	m.Windows.Set([]*SubWindow{})
 	m.ZOrder.Set([]string{})
 	m.Active.Set("")
 	m.SnapPreview.Set(SnapNone)
 	m.Detached.Set([]*SubWindow{})
-	for id, osWin := range m.detachedOS {
-		delete(m.detachedOS, id)
-		if osWin != nil {
-			osWin.Close()
+	for _, sw := range det {
+		if sw != nil {
+			m.closeRegisteredDetached(sw.ID)
 		}
+	}
+	for id := range m.detachedClosers {
+		m.closeRegisteredDetached(id)
+	}
+	for id := range m.detachedOS {
+		m.closeRegisteredDetached(id)
 	}
 }
 
@@ -938,12 +1083,21 @@ func (m *Manager) Snap(id string, zone SnapZone) {
 }
 
 // Detach pops an in-app floating sub-window out into a real native OS window
-// (via mygo.NewWindow). The native window includes a "Dock Back" bar so the user
-// can re-dock it into the host container at any time.
+// (via mygo.NewWindow) using Manager.DetachOptions.
 func (m *Manager) Detach(id string, renderBody func(sw *SubWindow)) *mygo.Window {
+	if m == nil {
+		return nil
+	}
+	return m.DetachWithOptions(id, m.DetachOptions, renderBody)
+}
+
+// DetachWithOptions pops an in-app floating sub-window out into a native OS window
+// configured with explicit DetachWindowOptions (such as Frameless or CornerRadius).
+func (m *Manager) DetachWithOptions(id string, opts DetachWindowOptions, renderBody func(sw *SubWindow)) *mygo.Window {
 	if m == nil || id == "" {
 		return nil
 	}
+	m.ensureDetachedMaps()
 	sw := m.Find(id)
 	if sw == nil {
 		return m.detachedOS[id]
@@ -956,11 +1110,20 @@ func (m *Manager) Detach(id string, renderBody func(sw *SubWindow)) *mygo.Window
 	nextDet[len(curDet)] = sw
 	m.Detached.Set(nextDet)
 
+	if m.OnDetachWindow != nil {
+		if customWin := m.OnDetachWindow(sw); customWin != nil {
+			m.RegisterDetachedWindow(id, customWin)
+			return customWin
+		}
+	}
 	if m.OnDetach != nil && m.OnDetach(sw) {
-		return nil
+		return m.detachedOS[id]
 	}
 
-	const barH = 34
+	barH := 34
+	if opts.HideDockBar {
+		barH = 0
+	}
 	winW := int(sw.Width.Peek())
 	if winW < int(sw.MinWidth) {
 		winW = int(sw.MinWidth)
@@ -982,61 +1145,73 @@ func (m *Manager) Detach(id string, renderBody func(sw *SubWindow)) *mygo.Window
 			s.Height(s.Fill),
 			s.Background(s.Palette.Surface),
 		).Children(func() {
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Height(barH),
-				s.Padding(0, 10),
-				s.Gap(8),
-				s.Align(s.Center),
-				s.Background(s.Palette.Background),
-				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(s.Palette.Border),
-				s.Shrink(0),
-			).Children(func() {
-				if sw.Icon != nil {
-					ui.Icon(sw.Icon).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent))
+			if !opts.HideDockBar {
+				dockRow := ui.Row()
+				if opts.Frameless {
+					dockRow.DragWindow()
 				}
-				ui.Text(func() string { return sw.Title.Get() }).Style(
-					s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true),
-				)
-				if sw.Badge != "" {
-					ui.Text(sw.Badge).Style(
-						s.FontSize(9.5),
-						s.TextColor(s.Palette.Accent),
-						s.Background(s.Palette.Accent.Alpha(0.14)),
-						s.Padding(1, 5),
-						s.Radius(3),
-						s.SingleLine(true),
+				dockRow.Style(
+					s.Width(s.Fill),
+					s.Height(float32(barH)),
+					s.Padding(0, 10),
+					s.Gap(8),
+					s.Align(s.Center),
+					s.Background(s.Palette.Background),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(s.Palette.Border),
+					s.Shrink(0),
+				).Children(func() {
+					if sw.Icon != nil {
+						ui.Icon(sw.Icon).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent))
+					}
+					ui.Text(func() string { return sw.Title.Get() }).Style(
+						s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true),
 					)
-				}
-				ui.Spacer()
-				ui.ButtonBase().
-					Label("Dock Back").
-					Tooltip("Dock back into main window").
-					OnClick(func() {
-						m.DockBack(sw.ID)
-					}).
-					Style(
-						s.Height(24),
-						s.Padding(0, 8),
-						s.Gap(5),
-						s.Radius(5),
-						s.Align(s.Center),
-						s.Background(s.Palette.Accent.Alpha(0.14)),
-						s.BorderWidth(1),
-						s.BorderColor(s.Palette.Accent.Alpha(0.4)),
-						s.TextColor(s.Palette.Accent),
-						s.Hover(s.Background(s.Palette.Accent.Alpha(0.24))),
-						s.Cursor(s.CursorPointer),
-					).
-					Children(func() {
-						ui.Icon(svgDockIn).Style(s.Width(12), s.Height(12))
-						ui.Text("Dock Back").Style(s.FontSize(11), s.FontWeight(s.Medium))
-					})
-			})
+					if sw.Badge != "" {
+						ui.Text(sw.Badge).Style(
+							s.FontSize(9.5),
+							s.TextColor(s.Palette.Accent),
+							s.Background(s.Palette.Accent.Alpha(0.14)),
+							s.Padding(1, 5),
+							rad(3),
+							s.SingleLine(true),
+						)
+					}
+					ui.Spacer()
+					ui.ButtonBase().
+						Label("Dock Back").
+						Tooltip("Dock back into main window").
+						OnClick(func() {
+							m.DockBack(sw.ID)
+						}).
+						Style(
+							s.Height(24),
+							s.Padding(0, 8),
+							s.Gap(5),
+							rad(5),
+							s.Align(s.Center),
+							s.Background(s.Palette.Accent.Alpha(0.14)),
+							s.BorderWidth(1),
+							s.BorderColor(s.Palette.Accent.Alpha(0.4)),
+							s.TextColor(s.Palette.Accent),
+							s.Hover(s.Background(s.Palette.Accent.Alpha(0.24))),
+							s.Cursor(s.CursorPointer),
+						).
+						Children(func() {
+							ui.Icon(svgDockIn).Style(s.Width(12), s.Height(12))
+							ui.Text("Dock Back").Style(s.FontSize(11), s.FontWeight(s.Medium))
+						})
+					if opts.Frameless {
+						subWinHeaderBtn("Close", svgClose, func() {
+							m.Close(sw.ID)
+						})
+					}
+				})
+			}
 
 			ui.Box().Style(
 				s.Width(s.Fill),
+				s.Height(0),
 				s.Grow(1),
 				s.MinHeight(0),
 				s.Overflow(s.Clip),
@@ -1048,12 +1223,20 @@ func (m *Manager) Detach(id string, renderBody func(sw *SubWindow)) *mygo.Window
 		})
 	}
 
-	osWin := mygo.NewWindow(mygo.WindowOptions{
-		Title:     sw.Title.Peek(),
-		Width:     winW,
-		Height:    winH,
-		MinWidth:  int(sw.MinWidth),
-		MinHeight: int(sw.MinHeight) + barH,
+	winOpts := mygo.WindowOptions{
+		Title:             sw.Title.Peek(),
+		Width:             winW,
+		Height:            winH,
+		MinWidth:          int(sw.MinWidth),
+		MinHeight:         int(sw.MinHeight) + barH,
+		Frameless:         opts.Frameless,
+		TitleBarStyle:     opts.TitleBarStyle,
+		TitleBarHeight:    opts.TitleBarHeight,
+		HideWindowButtons: opts.HideWindowButtons,
+		CornerRadius:      opts.CornerRadius,
+		AlwaysOnTop:       opts.AlwaysOnTop,
+		Transparent:       opts.Transparent,
+		BackgroundColor:   opts.BackgroundColor,
 		Content: ui.View(func() {
 			if m.WrapDetachedView != nil {
 				m.WrapDetachedView(renderDetachedContent)
@@ -1061,16 +1244,14 @@ func (m *Manager) Detach(id string, renderBody func(sw *SubWindow)) *mygo.Window
 				renderDetachedContent()
 			}
 		}),
-	})
+	}
+	if opts.Configure != nil {
+		opts.Configure(&winOpts, sw)
+	}
 
+	osWin := mygo.NewWindow(winOpts)
 	if osWin != nil {
-		m.detachedOS[id] = osWin
-		osWin.OnClosed(func() {
-			if m.detachedOS[id] == osWin {
-				delete(m.detachedOS, id)
-				m.removeFromDetached(id)
-			}
-		})
+		m.RegisterDetachedWindow(id, osWin)
 	}
 	return osWin
 }
@@ -1082,12 +1263,7 @@ func (m *Manager) DockBack(id string) *SubWindow {
 		return nil
 	}
 	sw := m.removeFromDetached(id)
-	if osWin, ok := m.detachedOS[id]; ok {
-		delete(m.detachedOS, id)
-		if osWin != nil {
-			osWin.Close()
-		}
-	}
+	m.closeRegisteredDetached(id)
 	if sw == nil {
 		return m.Find(id)
 	}
@@ -1125,6 +1301,26 @@ func RenderLayer(mgr *Manager, renderBody func(sw *SubWindow)) {
 	if mgr == nil {
 		return
 	}
+	hostCtx := ui.Current()
+	var reflowScheduled bool
+	var pendingReflowW, pendingReflowH float32
+
+	// Pre-layout synchronous window resize listener (fires inside engine.setSize outside Draw!).
+	if hostCtx != nil {
+		sizeReader := hostCtx.Size()
+		ui.Watch(sizeReader.Get, func(sz, old ui.Size) {
+			if mgr.hostW > 0 && mgr.hostH > 0 {
+				dw := sz.Width - old.Width
+				dh := sz.Height - old.Height
+				if absF32(dw) > 0.5 || absF32(dh) > 0.5 {
+					estW := max(120, mgr.hostW+dw)
+					estH := max(100, mgr.hostH+dh)
+					mgr.ReflowForHostBounds(estW, estH)
+				}
+			}
+		})
+	}
+
 	layerBox := ui.Box().
 		PassThrough(true).
 		Style(
@@ -1141,7 +1337,8 @@ func RenderLayer(mgr *Manager, renderBody func(sw *SubWindow)) {
 	}
 
 	layerBox.Children(func() {
-		// Host bounds tracker + live translucent Aero Snap preview overlay
+		// Host bounds tracker + live translucent Aero Snap preview overlay.
+		// Internal container resizes (such as splitters) post via hostCtx.Post so signals are NEVER written inside Draw.
 		previewLayer := ui.Box().
 			PassThrough(true).
 			Style(
@@ -1155,7 +1352,15 @@ func RenderLayer(mgr *Manager, renderBody func(sw *SubWindow)) {
 				mgr.hostW = r.W
 				mgr.hostH = r.H
 				if prevW > 0 && prevH > 0 && (absF32(prevW-r.W) > 0.5 || absF32(prevH-r.H) > 0.5) {
-					mgr.ReflowForHostBounds(r.W, r.H)
+					pendingReflowW = r.W
+					pendingReflowH = r.H
+					if !reflowScheduled && hostCtx != nil {
+						reflowScheduled = true
+						hostCtx.Post(func() {
+							reflowScheduled = false
+							mgr.ReflowForHostBounds(pendingReflowW, pendingReflowH)
+						})
+					}
 				}
 
 				zone := mgr.SnapPreview.Peek()
@@ -1164,8 +1369,16 @@ func RenderLayer(mgr *Manager, renderBody func(sw *SubWindow)) {
 				}
 				sx, sy, sw, sh := SnapZoneRect(zone, r.W, r.H, 8)
 				rect := ui.Rect{X: r.X + sx, Y: r.Y + sy, W: sw, H: sh}
-				p.Fill(rect, s.RGBA(59, 130, 246, 0.16), 8)
-				p.Border(rect, s.RGBA(59, 130, 246, 0.82), 2, 8)
+				cr := float32(8)
+				if th := p.Theme(); th != nil {
+					if th.Radius <= 0 {
+						cr = 0
+					} else {
+						cr = 8 * (th.Radius / 4.0)
+					}
+				}
+				p.Fill(rect, s.RGBA(59, 130, 246, 0.16), cr)
+				p.Border(rect, s.RGBA(59, 130, 246, 0.82), 2, cr)
 			})
 		ui.Effect(func() {
 			_ = mgr.SnapPreview.Get()
@@ -1208,7 +1421,7 @@ func RenderLayer(mgr *Manager, renderBody func(sw *SubWindow)) {
 						Style(
 							s.Padding(4, 6),
 							s.Gap(6),
-							s.Radius(8),
+							rad(8),
 							s.Align(s.Center),
 							s.Background(s.Palette.Surface),
 							s.BorderWidth(1),
@@ -1222,7 +1435,7 @@ func RenderLayer(mgr *Manager, renderBody func(sw *SubWindow)) {
 									s.Height(24),
 									s.Padding(0, 6, 0, 8),
 									s.Gap(5),
-									s.Radius(5),
+									rad(5),
 									s.Align(s.Center),
 									s.Background(s.Palette.Background),
 									s.BorderWidth(1),
@@ -1263,14 +1476,15 @@ func renderSingleSubWindow(
 	var dragOrigX, dragOrigY float32
 	var dragRatioX float32
 
-	ui.Column().
+	var subWinCol ui.Element
+	subWinCol = ui.Column().
 		PassThrough(false).
 		OnPressInside(func() {
 			mgr.BringToFront(sw.ID)
 		}).
 		Style(
 			s.Position(s.Absolute),
-			s.Radius(8),
+			rad(8),
 			s.Background(s.Palette.Surface),
 			s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, 0.42)}),
 			s.Overflow(s.Clip),
@@ -1304,290 +1518,298 @@ func renderSingleSubWindow(
 					s.BorderWidth(1.5), s.BorderColor(borderCol),
 				)
 			}),
-		).
-		Children(func() {
-			// Draggable Titlebar with Aero Snap, Magnetic Snapping & Context Menu
-			ui.Row().
-				Label(sw.ID+" titlebar").
-				ContextMenu(func(m *ui.Menu) {
-					m.Item("Snap Left Half").OnClick(func() { mgr.Snap(sw.ID, SnapLeft) })
-					m.Item("Snap Right Half").OnClick(func() { mgr.Snap(sw.ID, SnapRight) })
-					m.Item("Snap Top Half").OnClick(func() { mgr.Snap(sw.ID, SnapTop) })
-					m.Item("Snap Bottom Half").OnClick(func() { mgr.Snap(sw.ID, SnapBottom) })
-					m.Separator()
-					m.Item("Snap Top-Left Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapTopLeft) })
-					m.Item("Snap Bottom-Left Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapBottomLeft) })
-					m.Item("Snap Top-Right Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapTopRight) })
-					m.Item("Snap Bottom-Right Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapBottomRight) })
-					m.Separator()
-					if sw.Maximized.Peek() || sw.Snap.Peek() != SnapNone {
-						m.Item("Restore Size").OnClick(func() { mgr.Snap(sw.ID, SnapNone) })
-					} else {
-						m.Item("Maximize").OnClick(func() { mgr.Snap(sw.ID, SnapMaximize) })
-					}
-					m.Item("Minimize to Dock").OnClick(func() { mgr.Minimize(sw.ID) })
-					m.Item("Pop Out to OS Window").OnClick(func() { mgr.Detach(sw.ID, renderBody) })
-					m.Separator()
-					m.Item("Close").OnClick(func() { mgr.Close(sw.ID) })
-				}).
-				OnPointer(func(ev ui.PointerEvent) {
-					switch ev.Kind {
-					case ui.PointerPress:
-						if ev.Button == 0 {
-							mgr.BringToFront(sw.ID)
-							if ev.Clicks >= 2 {
-								mgr.ToggleMaximize(sw.ID)
-								dragActive = false
-								dragMoved = false
-								dragPendingRestore = false
-								mgr.SnapPreview.Set(SnapNone)
-								return
-							}
-							dragActive = true
-							dragMoved = false
-							dragStartX = ev.Window.X
-							dragStartY = ev.Window.Y
-							dragOrigX = sw.X.Peek()
-							dragOrigY = sw.Y.Peek()
-							dragPendingRestore = sw.Maximized.Peek() || sw.Snap.Peek() != SnapNone
-							if curW := sw.Width.Peek(); curW > 0 {
-								dragRatioX = min(0.85, max(0.15, ev.X/curW))
-							} else {
-								dragRatioX = 0.5
-							}
-						}
-					case ui.PointerMove:
-						if !dragActive {
-							return
-						}
-						dx := ev.Window.X - dragStartX
-						dy := ev.Window.Y - dragStartY
-						if absF32(dx) > 2 || absF32(dy) > 2 {
-							dragMoved = true
-						}
-						if !dragMoved {
-							return
-						}
-						ox, oy, hostW, hostH := getHostBounds()
-						if dragPendingRestore {
-							if dx*dx+dy*dy < 16 {
-								return
-							}
-							rw := sw.Width.Peek()
-							if sw.hasRestore {
-								rw = sw.restoreW
-								sw.Width.Set(sw.restoreW)
-								sw.Height.Set(sw.restoreH)
-								sw.hasRestore = false
-							}
-							sw.Maximized.Set(false)
-							sw.Snap.Set(SnapNone)
-							localX := ev.Window.X - ox
-							localY := ev.Window.Y - oy
-							dragOrigX = max(float32(4), localX-rw*dragRatioX)
-							dragOrigY = max(float32(4), localY-16)
-							dragStartX = ev.Window.X
-							dragStartY = ev.Window.Y
-							dx, dy = 0, 0
-							dragPendingRestore = false
-						}
+		)
 
-						rawX := dragOrigX + dx
-						rawY := dragOrigY + dy
-						curH := sw.Height.Peek()
-						if sw.Shaded.Peek() {
-							curH = 32
-						}
-						nx, ny := snapMagneticPosition(rawX, rawY, sw.Width.Peek(), curH, hostW, hostH, mgr.otherPeerRects(sw.ID))
-						sw.X.Set(nx)
-						sw.Y.Set(ny)
-
-						localX := ev.Window.X - ox
-						localY := ev.Window.Y - oy
-						zone := SnapNone
-						if !sw.Shaded.Peek() {
-							zone = DetectSnapZone(localX, localY, hostW, hostH)
-						}
-						if mgr.SnapPreview.Peek() != zone {
-							mgr.SnapPreview.Set(zone)
-						}
-					case ui.PointerRelease, ui.PointerCancel:
-						if dragActive {
-							zone := mgr.SnapPreview.Peek()
-							mgr.SnapPreview.Set(SnapNone)
-							wasMoved := dragMoved
+	subWinCol.Children(func() {
+		// Draggable Titlebar with Aero Snap, Magnetic Snapping & Context Menu
+		ui.Row().
+			Label(sw.ID+" titlebar").
+			ContextMenu(func(m *ui.Menu) {
+				m.Item("Snap Left Half").OnClick(func() { mgr.Snap(sw.ID, SnapLeft) })
+				m.Item("Snap Right Half").OnClick(func() { mgr.Snap(sw.ID, SnapRight) })
+				m.Item("Snap Top Half").OnClick(func() { mgr.Snap(sw.ID, SnapTop) })
+				m.Item("Snap Bottom Half").OnClick(func() { mgr.Snap(sw.ID, SnapBottom) })
+				m.Separator()
+				m.Item("Snap Top-Left Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapTopLeft) })
+				m.Item("Snap Bottom-Left Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapBottomLeft) })
+				m.Item("Snap Top-Right Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapTopRight) })
+				m.Item("Snap Bottom-Right Quarter").OnClick(func() { mgr.Snap(sw.ID, SnapBottomRight) })
+				m.Separator()
+				if sw.Maximized.Peek() || sw.Snap.Peek() != SnapNone {
+					m.Item("Restore Size").OnClick(func() { mgr.Snap(sw.ID, SnapNone) })
+				} else {
+					m.Item("Maximize").OnClick(func() { mgr.Snap(sw.ID, SnapMaximize) })
+				}
+				m.Item("Minimize to Dock").OnClick(func() { mgr.Minimize(sw.ID) })
+				m.Item("Pop Out to OS Window").OnClick(func() { mgr.Detach(sw.ID, renderBody) })
+				m.Separator()
+				m.Item("Close").OnClick(func() { mgr.Close(sw.ID) })
+			}).
+			OnPointer(func(ev ui.PointerEvent) {
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button == 0 {
+						mgr.BringToFront(sw.ID)
+						if ev.Clicks >= 2 {
+							mgr.ToggleMaximize(sw.ID)
 							dragActive = false
 							dragMoved = false
 							dragPendingRestore = false
-							if ev.Kind == ui.PointerRelease && wasMoved && zone != SnapNone {
-								mgr.Snap(sw.ID, zone)
-							} else if ev.Kind == ui.PointerRelease && wasMoved {
-								_, _, hw, hh := getHostBounds()
-								sw.pinRight = hw > 0 && sw.X.Peek()+sw.Width.Peek() >= hw-14
-								sw.pinBottom = hh > 0 && sw.Y.Peek()+sw.Height.Peek() >= hh-14
+							mgr.SnapPreview.Set(SnapNone)
+							return
+						}
+						dragActive = true
+						dragMoved = false
+						dragStartX = ev.Window.X
+						dragStartY = ev.Window.Y
+						dragOrigX = sw.X.Peek()
+						dragOrigY = sw.Y.Peek()
+						dragPendingRestore = sw.Maximized.Peek() || sw.Snap.Peek() != SnapNone
+						renderedW := subWinCol.Bounds().W
+						if renderedW <= 0 {
+							if sw.Maximized.Peek() {
+								_, _, hw, _ := getHostBounds()
+								if hw > 16 {
+									renderedW = hw - 16
+								}
+							}
+							if renderedW <= 0 {
+								renderedW = sw.Width.Peek()
 							}
 						}
+						dragRatioX = ComputeDragRestoreRatio(ev.X, renderedW)
 					}
-				}).
-				Style(
-					s.Width(s.Fill),
-					s.Height(32),
-					s.Padding(0, 6, 0, 10),
-					s.Gap(6),
-					s.Align(s.Center),
-					s.Background(s.Palette.Background),
-					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(s.Palette.Border),
-					s.Cursor(s.CursorGrab),
-					s.Shrink(0),
-				).
-				Children(func() {
-					if sw.Icon != nil {
-						ui.Icon(sw.Icon).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent))
+				case ui.PointerMove:
+					if !dragActive {
+						return
 					}
-					ui.Text(func() string { return sw.Title.Get() }).Style(
-						s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true),
-					)
-					if sw.Badge != "" {
-						ui.Text(sw.Badge).Style(
-							s.FontSize(9.5),
-							s.TextColor(s.Palette.Accent),
-							s.Background(s.Palette.Accent.Alpha(0.14)),
-							s.Padding(1, 5),
-							s.Radius(3),
-							s.SingleLine(true),
-						)
+					dx := ev.Window.X - dragStartX
+					dy := ev.Window.Y - dragStartY
+					if absF32(dx) > 2 || absF32(dy) > 2 {
+						dragMoved = true
 					}
-					ui.Spacer()
-
-					renderSnapLayoutPicker(mgr, sw, renderBody)
-					subWinHeaderBtn("Pop Out to OS Window", svgPopOut, func() {
-						mgr.Detach(sw.ID, renderBody)
-					})
-					subWinHeaderBtn("Shade", svgChevronUp, func() {
-						mgr.ToggleShade(sw.ID)
-					})
-					subWinHeaderBtn("Minimize to Dock", svgWinMinimize, func() {
-						mgr.Minimize(sw.ID)
-					})
-					ui.Dynamic(func() {
-						ic := svgWinMaximize
-						if sw.Maximized.Get() {
-							ic = svgWinRestore
+					if !dragMoved {
+						return
+					}
+					ox, oy, hostW, hostH := getHostBounds()
+					if dragPendingRestore {
+						if dx*dx+dy*dy < 16 {
+							return
 						}
-						subWinHeaderBtn("Maximize", ic, func() {
-							mgr.ToggleMaximize(sw.ID)
-						})
-					})
-					subWinHeaderBtn("Close", svgClose, func() {
-						mgr.Close(sw.ID)
-					})
-				})
-
-			// Window Body
-			ui.Show(func() bool { return !sw.Shaded.Get() }, func() {
-				ui.Box().Style(
-					s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
-					s.Position(s.Relative), s.Overflow(s.Clip),
-				).Children(func() {
-					if renderBody != nil {
-						renderBody(sw)
+						rw := sw.Width.Peek()
+						if sw.hasRestore {
+							rw = sw.restoreW
+							sw.Width.Set(sw.restoreW)
+							sw.Height.Set(sw.restoreH)
+							sw.hasRestore = false
+						}
+						sw.Maximized.Set(false)
+						sw.Snap.Set(SnapNone)
+						localX := ev.Window.X - ox
+						localY := ev.Window.Y - oy
+						dragOrigX = max(float32(4), localX-rw*dragRatioX)
+						dragOrigY = max(float32(4), localY-16)
+						dragStartX = ev.Window.X
+						dragStartY = ev.Window.Y
+						dx, dy = 0, 0
+						dragPendingRestore = false
 					}
-				})
-			})
 
-			// 8-Directional Edge & Corner Resize Hit-Strips (with PassThrough(false) and Close-button clearance)
-			ui.Show(func() bool { return !sw.Maximized.Get() }, func() {
-				makeResizeHandle := func(dir ResizeDir, dirName string, cursor s.CursorShape, posAttr s.Attr, allowShaded bool, drawFn func(*ui.Painter, ui.Rect)) {
-					var active bool
-					var startX, startY float32
-					var origX, origY, origW, origH float32
+					rawX := dragOrigX + dx
+					rawY := dragOrigY + dy
+					curH := sw.Height.Peek()
+					if sw.Shaded.Peek() {
+						curH = 32
+					}
+					nx, ny := snapMagneticPosition(rawX, rawY, sw.Width.Peek(), curH, hostW, hostH, mgr.otherPeerRects(sw.ID))
+					sw.X.Set(nx)
+					sw.Y.Set(ny)
 
-					el := ui.Box().
-						PassThrough(false).
-						Label(sw.ID+" resize "+dirName).
-						OnPointer(func(ev ui.PointerEvent) {
-							if sw.Maximized.Peek() || (!allowShaded && sw.Shaded.Peek()) {
-								return
-							}
-							switch ev.Kind {
-							case ui.PointerPress:
-								if ev.Button == 0 {
-									mgr.BringToFront(sw.ID)
-									// Preserve Snap zone when resizing inner split edges so ReflowForHostBounds scales custom ratios!
-									if curZone := sw.Snap.Peek(); curZone != SnapNone {
-										keepSnap := (curZone == SnapLeft && dir == ResizeE) ||
-											(curZone == SnapRight && dir == ResizeW) ||
-											(curZone == SnapTop && dir == ResizeS) ||
-											(curZone == SnapBottom && dir == ResizeN)
-										if !keepSnap {
-											sw.Snap.Set(SnapNone)
-											sw.snapRatioW = 0
-											sw.snapRatioH = 0
-											sw.hasRestore = false
-										}
-									}
-									active = true
-									startX = ev.Window.X
-									startY = ev.Window.Y
-									origX = sw.X.Peek()
-									origY = sw.Y.Peek()
-									origW = sw.Width.Peek()
-									origH = sw.Height.Peek()
-								}
-							case ui.PointerMove:
-								if active {
-									dx := ev.Window.X - startX
-									dy := ev.Window.Y - startY
-									nx, ny, nw, nh := ComputeResizedRect(dir, origX, origY, origW, origH, dx, dy, sw.MinWidth, sw.MinHeight)
-									sw.X.Set(nx)
-									sw.Y.Set(ny)
-									sw.Width.Set(nw)
-									sw.Height.Set(nh)
-									_, _, hw, hh := getHostBounds()
-									if curZone := sw.Snap.Peek(); curZone != SnapNone && hw > 32 && hh > 32 {
-										if curZone == SnapLeft || curZone == SnapRight {
-											sw.snapRatioW = (nw + 4) / max(1, hw-16)
-										} else if curZone == SnapTop || curZone == SnapBottom {
-											sw.snapRatioH = (nh + 4) / max(1, hh-16)
-										}
-									}
-								}
-							case ui.PointerRelease, ui.PointerCancel:
-								active = false
-							}
-						}).
-						Style(
-							s.Position(s.Absolute),
-							s.Cursor(cursor),
-							posAttr,
-						)
-					if drawFn != nil {
-						el.Draw(drawFn)
+					localX := ev.Window.X - ox
+					localY := ev.Window.Y - oy
+					zone := SnapNone
+					if !sw.Shaded.Peek() {
+						zone = DetectSnapZone(localX, localY, hostW, hostH)
+					}
+					if mgr.SnapPreview.Peek() != zone {
+						mgr.SnapPreview.Set(zone)
+					}
+				case ui.PointerRelease, ui.PointerCancel:
+					if dragActive {
+						zone := mgr.SnapPreview.Peek()
+						mgr.SnapPreview.Set(SnapNone)
+						wasMoved := dragMoved
+						dragActive = false
+						dragMoved = false
+						dragPendingRestore = false
+						if ev.Kind == ui.PointerRelease && wasMoved && zone != SnapNone {
+							mgr.Snap(sw.ID, zone)
+						} else if ev.Kind == ui.PointerRelease && wasMoved {
+							_, _, hw, hh := getHostBounds()
+							sw.pinRight = hw > 0 && sw.X.Peek()+sw.Width.Peek() >= hw-14
+							sw.pinBottom = hh > 0 && sw.Y.Peek()+sw.Height.Peek() >= hh-14
+						}
 					}
 				}
+			}).
+			Style(
+				s.Width(s.Fill),
+				s.Height(32),
+				s.Padding(0, 6, 0, 10),
+				s.Gap(6),
+				s.Align(s.Center),
+				s.Background(s.Palette.Background),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(s.Palette.Border),
+				s.Cursor(s.CursorGrab),
+				s.Shrink(0),
+			).
+			Children(func() {
+				if sw.Icon != nil {
+					ui.Icon(sw.Icon).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent))
+				}
+				ui.Text(func() string { return sw.Title.Get() }).Style(
+					s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true),
+				)
+				if sw.Badge != "" {
+					ui.Text(sw.Badge).Style(
+						s.FontSize(9.5),
+						s.TextColor(s.Palette.Accent),
+						s.Background(s.Palette.Accent.Alpha(0.14)),
+						s.Padding(1, 5),
+						rad(3),
+						s.SingleLine(true),
+					)
+				}
+				ui.Spacer()
 
-				// 4 Edges (top rim kept at 4px and stops at Right(28) so Close [x] at top-right is completely clear)
-				makeResizeHandle(ResizeN, "n", s.CursorResizeNS, s.Of(s.Top(0), s.Left(10), s.Right(28), s.Height(4)), false, nil)
-				makeResizeHandle(ResizeS, "s", s.CursorResizeNS, s.Of(s.Bottom(0), s.Left(12), s.Right(15), s.Height(6)), false, nil)
-				makeResizeHandle(ResizeW, "w", s.CursorResizeEW, s.Of(s.Left(0), s.Top(8), s.Bottom(12), s.Width(6)), true, nil)
-				makeResizeHandle(ResizeE, "e", s.CursorResizeEW, s.Of(s.Right(0), s.Top(28), s.Bottom(15), s.Width(6)), true, nil)
-
-				// 4 Corners (ne stays strictly in outer 5x4px corner clear of Close button)
-				makeResizeHandle(ResizeNW, "nw", s.CursorResizeNWSE, s.Of(s.Top(0), s.Left(0), s.Width(10), s.Height(8)), false, nil)
-				makeResizeHandle(ResizeNE, "ne", s.CursorResizeNESW, s.Of(s.Top(0), s.Right(0), s.Width(5), s.Height(4)), false, nil)
-				makeResizeHandle(ResizeSW, "sw", s.CursorResizeNESW, s.Of(s.Bottom(0), s.Left(0), s.Width(12), s.Height(12)), false, nil)
-				makeResizeHandle(ResizeSE, "se", s.CursorResizeNWSE, s.Of(s.Bottom(0), s.Right(0), s.Width(15), s.Height(15)), false, func(p *ui.Painter, r ui.Rect) {
-					col := s.RGBA(148, 163, 184, 0.45)
-					var grip ui.Path
-					grip.MoveTo(r.X+r.W-3, r.Y+r.H-9)
-					grip.LineTo(r.X+r.W-9, r.Y+r.H-3)
-					grip.MoveTo(r.X+r.W-3, r.Y+r.H-5)
-					grip.LineTo(r.X+r.W-5, r.Y+r.H-3)
-					p.StrokePath(&grip, 1.2, col)
+				renderSnapLayoutPicker(mgr, sw, renderBody)
+				subWinHeaderBtn("Pop Out to OS Window", svgPopOut, func() {
+					mgr.Detach(sw.ID, renderBody)
+				})
+				subWinHeaderBtn("Shade", svgChevronUp, func() {
+					mgr.ToggleShade(sw.ID)
+				})
+				subWinHeaderBtn("Minimize to Dock", svgWinMinimize, func() {
+					mgr.Minimize(sw.ID)
+				})
+				ui.Dynamic(func() {
+					ic := svgWinMaximize
+					if sw.Maximized.Get() {
+						ic = svgWinRestore
+					}
+					subWinHeaderBtn("Maximize", ic, func() {
+						mgr.ToggleMaximize(sw.ID)
+					})
+				})
+				subWinHeaderBtn("Close", svgClose, func() {
+					mgr.Close(sw.ID)
 				})
 			})
+
+		// Window Body: strict s.Height(0), s.Grow(1), s.MinHeight(0) prevents tall children or ui.List from overflowing!
+		ui.Show(func() bool { return !sw.Shaded.Get() }, func() {
+			ui.Box().Style(
+				s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0),
+				s.Position(s.Relative), s.Overflow(s.Clip),
+			).Children(func() {
+				if renderBody != nil {
+					renderBody(sw)
+				}
+			})
 		})
+
+		// 8-Directional Edge & Corner Resize Hit-Strips (with PassThrough(false) and Close-button clearance)
+		ui.Show(func() bool { return !sw.Maximized.Get() }, func() {
+			makeResizeHandle := func(dir ResizeDir, dirName string, cursor s.CursorShape, posAttr s.Attr, allowShaded bool, drawFn func(*ui.Painter, ui.Rect)) {
+				var active bool
+				var startX, startY float32
+				var origX, origY, origW, origH float32
+
+				el := ui.Box().
+					PassThrough(false).
+					Label(sw.ID+" resize "+dirName).
+					OnPointer(func(ev ui.PointerEvent) {
+						if sw.Maximized.Peek() || (!allowShaded && sw.Shaded.Peek()) {
+							return
+						}
+						switch ev.Kind {
+						case ui.PointerPress:
+							if ev.Button == 0 {
+								mgr.BringToFront(sw.ID)
+								if curZone := sw.Snap.Peek(); curZone != SnapNone {
+									keepSnap := (curZone == SnapLeft && dir == ResizeE) ||
+										(curZone == SnapRight && dir == ResizeW) ||
+										(curZone == SnapTop && dir == ResizeS) ||
+										(curZone == SnapBottom && dir == ResizeN)
+									if !keepSnap {
+										sw.Snap.Set(SnapNone)
+										sw.snapRatioW = 0
+										sw.snapRatioH = 0
+										sw.hasRestore = false
+									}
+								}
+								active = true
+								startX = ev.Window.X
+								startY = ev.Window.Y
+								origX = sw.X.Peek()
+								origY = sw.Y.Peek()
+								origW = sw.Width.Peek()
+								origH = sw.Height.Peek()
+							}
+						case ui.PointerMove:
+							if active {
+								dx := ev.Window.X - startX
+								dy := ev.Window.Y - startY
+								nx, ny, nw, nh := ComputeResizedRect(dir, origX, origY, origW, origH, dx, dy, sw.MinWidth, sw.MinHeight)
+								sw.X.Set(nx)
+								sw.Y.Set(ny)
+								sw.Width.Set(nw)
+								sw.Height.Set(nh)
+								_, _, hw, hh := getHostBounds()
+								if curZone := sw.Snap.Peek(); curZone != SnapNone && hw > 32 && hh > 32 {
+									if curZone == SnapLeft || curZone == SnapRight {
+										sw.snapRatioW = (nw + 4) / max(1, hw-16)
+									} else if curZone == SnapTop || curZone == SnapBottom {
+										sw.snapRatioH = (nh + 4) / max(1, hh-16)
+									}
+								}
+							}
+						case ui.PointerRelease, ui.PointerCancel:
+							active = false
+						}
+					}).
+					Style(
+						s.Position(s.Absolute),
+						s.Cursor(cursor),
+						posAttr,
+					)
+				if drawFn != nil {
+					el.Draw(drawFn)
+				}
+			}
+
+			// 4 Edges (top rim kept at 4px and stops at Right(28) so Close [x] at top-right is completely clear)
+			makeResizeHandle(ResizeN, "n", s.CursorResizeNS, s.Of(s.Top(0), s.Left(10), s.Right(28), s.Height(4)), false, nil)
+			makeResizeHandle(ResizeS, "s", s.CursorResizeNS, s.Of(s.Bottom(0), s.Left(12), s.Right(15), s.Height(6)), false, nil)
+			makeResizeHandle(ResizeW, "w", s.CursorResizeEW, s.Of(s.Left(0), s.Top(8), s.Bottom(12), s.Width(6)), true, nil)
+			makeResizeHandle(ResizeE, "e", s.CursorResizeEW, s.Of(s.Right(0), s.Top(28), s.Bottom(15), s.Width(6)), true, nil)
+
+			// 4 Corners (ne stays strictly in outer 5x4px corner clear of Close button)
+			makeResizeHandle(ResizeNW, "nw", s.CursorResizeNWSE, s.Of(s.Top(0), s.Left(0), s.Width(10), s.Height(8)), false, nil)
+			makeResizeHandle(ResizeNE, "ne", s.CursorResizeNESW, s.Of(s.Top(0), s.Right(0), s.Width(5), s.Height(4)), false, nil)
+			makeResizeHandle(ResizeSW, "sw", s.CursorResizeNESW, s.Of(s.Bottom(0), s.Left(0), s.Width(12), s.Height(12)), false, nil)
+			makeResizeHandle(ResizeSE, "se", s.CursorResizeNWSE, s.Of(s.Bottom(0), s.Right(0), s.Width(15), s.Height(15)), false, func(p *ui.Painter, r ui.Rect) {
+				col := s.RGBA(148, 163, 184, 0.45)
+				var grip ui.Path
+				grip.MoveTo(r.X+r.W-3, r.Y+r.H-9)
+				grip.LineTo(r.X+r.W-9, r.Y+r.H-3)
+				grip.MoveTo(r.X+r.W-3, r.Y+r.H-5)
+				grip.LineTo(r.X+r.W-5, r.Y+r.H-3)
+				p.StrokePath(&grip, 1.2, col)
+			})
+		})
+	})
 }
 
 func subWinHeaderBtn(tip string, ic *ui.SVG, onClick func()) {
@@ -1596,7 +1818,7 @@ func subWinHeaderBtn(tip string, ic *ui.SVG, onClick func()) {
 		Tooltip(tip).
 		OnClick(onClick).
 		Style(
-			s.Width(22), s.Height(22), s.Radius(4),
+			s.Width(22), s.Height(22), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -1617,7 +1839,7 @@ func renderSnapLayoutPicker(mgr *Manager, sw *SubWindow, renderBody func(sw *Sub
 			openSig.Update(func(v bool) bool { return !v })
 		}).
 		Style(
-			s.Width(22), s.Height(22), s.Radius(4),
+			s.Width(22), s.Height(22), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -1632,7 +1854,7 @@ func renderSnapLayoutPicker(mgr *Manager, sw *SubWindow, renderBody func(sw *Sub
 		panel.Style(
 			s.Width(214),
 			s.Padding(10),
-			s.Radius(8),
+			rad(8),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.BorderStrong),
@@ -1655,7 +1877,7 @@ func renderSnapLayoutPicker(mgr *Manager, sw *SubWindow, renderBody func(sw *Sub
 					mgr.Snap(sw.ID, zone)
 				}).
 				Style(
-					s.Grow(1), s.Basis(0), s.Height(26), s.Padding(0, 6), s.Radius(4),
+					s.Grow(1), s.Basis(0), s.Height(26), s.Padding(0, 6), rad(4),
 					s.Align(s.Center), s.Justify(s.Center),
 					s.Background(bg), s.BorderWidth(1), s.BorderColor(borderCol),
 					s.TextColor(fg),
@@ -1696,7 +1918,7 @@ func renderSnapLayoutPicker(mgr *Manager, sw *SubWindow, renderBody func(sw *Sub
 					mgr.Detach(sw.ID, renderBody)
 				}).
 				Style(
-					s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Gap(6), s.Radius(4),
+					s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Gap(6), rad(4),
 					s.Align(s.Center), s.Justify(s.Center),
 					s.Background(s.Palette.Accent.Alpha(0.14)),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.45)),

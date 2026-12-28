@@ -14,6 +14,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // MinMax computes the minimum and maximum values across vals (ensuring max > min).
 func MinMax(vals []float64) (lo, hi float64) {
 	if len(vals) == 0 {
@@ -213,7 +234,7 @@ func LineChart(labels []string, series []Series, opts LineChartOptions) ui.Eleme
 							valStr = ": " + fmtFn(sr.Values[len(sr.Values)-1])
 						}
 						ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-							ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(sr.Color))
+							ui.Box().Style(s.Width(8), s.Height(8), rad(4), s.Background(sr.Color))
 							ui.Text(sr.Name).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 							ui.Text(valStr).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 						})
@@ -559,7 +580,7 @@ func DonutChart(slices []DonutSlice, opts DonutChartOptions) ui.Element {
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
-						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(sl.Color), s.Shrink(0))
+						ui.Box().Style(s.Width(8), s.Height(8), rad(4), s.Background(sl.Color), s.Shrink(0))
 						ui.Text(sl.Label).Style(s.FontSize(11), s.TextColor(s.Palette.Text), s.SingleLine(true))
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
@@ -716,7 +737,7 @@ func Heatmap(rowLabels, colLabels []string, matrix [][]float64, opts HeatmapOpti
 					ui.Box().
 						Tooltip(fmtFn(val)).
 						Style(
-							s.Grow(1), s.Basis(0), s.Height(cellH), s.Radius(4),
+							s.Grow(1), s.Basis(0), s.Height(cellH), rad(4),
 							s.Align(s.Center), s.Justify(s.Center),
 							s.Background(baseCol.Alpha(alpha)),
 						).
@@ -895,7 +916,7 @@ func RadarChart(axes []string, series []RadarSeries, opts RadarOptions) ui.Eleme
 						col = defaultCols[idx%len(defaultCols)]
 					}
 					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(col))
+						ui.Box().Style(s.Width(8), s.Height(8), rad(4), s.Background(col))
 						ui.Text(sr.Name).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
 				}
@@ -969,7 +990,7 @@ func StackedBarChart(categories []string, series []StackedSeries, opts StackedBa
 					ui.Column().Style(
 						s.Width(s.Percent(72)),
 						s.MaxWidth(44),
-						s.Radius(4),
+						rad(4),
 						s.Overflow(s.Clip),
 						s.Justify(s.End),
 					).Children(func() {
@@ -1012,7 +1033,7 @@ func StackedBarChart(categories []string, series []StackedSeries, opts StackedBa
 						col = defaultCols[sIdx%len(defaultCols)]
 					}
 					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(2), s.Background(col))
+						ui.Box().Style(s.Width(8), s.Height(8), rad(2), s.Background(col))
 						ui.Text(sr.Name).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
 				}

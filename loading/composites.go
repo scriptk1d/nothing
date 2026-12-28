@@ -12,6 +12,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // BarOptions configures a linear indeterminate or determinate shimmer loading bar.
 type BarOptions struct {
 	// Indeterminate renders an endless gliding shuttle animation when true (or when Percent < 0).
@@ -55,7 +76,7 @@ func Bar(opts ...BarOptions) ui.Element {
 	if h <= 0 {
 		h = 6
 	}
-	rad := h * 0.5
+	baseRad := h * 0.5
 	cycle := o.Duration
 	if cycle <= 0 {
 		cycle = 1400 * time.Millisecond
@@ -74,7 +95,7 @@ func Bar(opts ...BarOptions) ui.Element {
 			Style(
 				s.Width(s.Fill),
 				s.Height(h),
-				s.Radius(rad),
+				rad(baseRad),
 				s.Shrink(0),
 			)
 
@@ -116,8 +137,12 @@ func Bar(opts ...BarOptions) ui.Element {
 				cycles = float64(elapsed) / float64(cycle)
 			}
 
-			p.Clip(r, rad, func() {
-				p.Fill(r, s.Palette.Border, rad)
+			barRad := baseRad
+			if th := p.Theme(); th != nil && th.Radius <= 0 {
+				barRad = 0
+			}
+			p.Clip(r, barRad, func() {
+				p.Fill(r, s.Palette.Border, barRad)
 
 				if indeterminate {
 					u := math.Mod(cycles+0.26, 1.0)
@@ -137,7 +162,7 @@ func Bar(opts ...BarOptions) ui.Element {
 							{Color: accent, At: 0.55},
 							{Color: accent.Alpha(0.85), At: 1.0},
 						},
-					}, rad)
+					}, barRad)
 					return
 				}
 
@@ -146,13 +171,13 @@ func Bar(opts ...BarOptions) ui.Element {
 					return
 				}
 				fillRect := ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}
-				p.Fill(fillRect, accent, rad)
+				p.Fill(fillRect, accent, barRad)
 
 				if o.Shimmer && !still {
 					u := float32(math.Mod(cycles+0.32, 1.0))
 					bandW := max(28, fillW*0.38)
 					bandX := fillRect.X - bandW + u*(fillW+bandW*2)
-					p.Clip(fillRect, rad, func() {
+					p.Clip(fillRect, barRad, func() {
 						p.FillGradient(ui.Rect{X: bandX, Y: r.Y, W: bandW, H: r.H}, ui.LinearGradient{
 							Angle: 90,
 							Stops: []ui.GradientStop{
@@ -216,14 +241,14 @@ func Skeleton(opts ...SkeletonOptions) ui.Element {
 	if h <= 0 {
 		h = 14
 	}
-	rad := o.Radius
-	if rad <= 0 {
-		rad = 4
+	skelBaseRad := o.Radius
+	if skelBaseRad <= 0 {
+		skelBaseRad = 4
 	}
 	wAttr := s.Width(s.Fill)
 	if o.Circle {
 		wAttr = s.Width(h)
-		rad = h * 0.5
+		skelBaseRad = h * 0.5
 	} else if o.Width > 0 {
 		wAttr = s.Width(o.Width)
 	}
@@ -235,7 +260,15 @@ func Skeleton(opts ...SkeletonOptions) ui.Element {
 	el := ui.Box().Style(
 		wAttr,
 		s.Height(h),
-		s.Radius(rad),
+		s.Dynamic(func() s.Attr {
+			if radPx(4) <= 0 {
+				return s.Radius(0)
+			}
+			if o.Circle {
+				return s.Radius(skelBaseRad)
+			}
+			return s.Radius(radPx(skelBaseRad))
+		}),
 		s.Shrink(0),
 	)
 
@@ -276,8 +309,16 @@ func Skeleton(opts ...SkeletonOptions) ui.Element {
 			cycles = float64(elapsed) / float64(cycle)
 		}
 
-		p.Clip(r, rad, func() {
-			p.Fill(r, s.Palette.SurfaceHover, rad)
+		skelRad := skelBaseRad
+		if th := p.Theme(); th != nil {
+			if th.Radius <= 0 {
+				skelRad = 0
+			} else if !o.Circle {
+				skelRad = skelBaseRad * (th.Radius / 4.0)
+			}
+		}
+		p.Clip(r, skelRad, func() {
+			p.Fill(r, s.Palette.SurfaceHover, skelRad)
 			if !still {
 				u := float32(math.Mod(cycles+0.35, 1.0))
 				bandW := max(48, r.W*0.46)
@@ -312,7 +353,7 @@ func SkeletonCard(lines int, paused ...func() bool) ui.Element {
 		s.Width(s.Fill),
 		s.Padding(10, 12),
 		s.Gap(8),
-		s.Radius(6),
+		rad(6),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -434,7 +475,7 @@ func Overlay(active func() bool, title string, opts ...OverlayOptions) {
 				ui.Column().Style(
 					s.Padding(14, 20),
 					s.Gap(8),
-					s.Radius(8),
+					rad(8),
 					s.Align(s.Center),
 					s.Background(s.Palette.Surface),
 					s.BorderWidth(1),
@@ -467,7 +508,7 @@ func Overlay(active func() bool, title string, opts ...OverlayOptions) {
 							Style(
 								s.Height(22),
 								s.Padding(0, 10),
-								s.Radius(4),
+								rad(4),
 								s.Align(s.Center),
 								s.Justify(s.Center),
 								s.Background(s.Palette.SurfaceHover),

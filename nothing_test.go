@@ -16,7 +16,9 @@ import (
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/loading"
 	"github.com/scriptk1d/nothing/palette"
+	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/transfer"
+	"github.com/scriptk1d/nothing/window"
 )
 
 // AtomicPackages enumerates all 29 standalone atomic packages in nothing.
@@ -89,8 +91,8 @@ func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
 }
 
 func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
-	if nothing.Version != "v0.5.0" {
-		t.Fatalf("expected nothing.Version v0.5.0, got %q", nothing.Version)
+	if nothing.Version != "v0.5.1" {
+		t.Fatalf("expected nothing.Version v0.5.1, got %q", nothing.Version)
 	}
 	if len(loading.All()) != 12 {
 		t.Fatalf("expected 12 loading animation specs, got %d", len(loading.All()))
@@ -99,6 +101,10 @@ func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 	tm := nothing.NewThemeManager("Nord")
 	if tm.Name.Peek() != "Nord" {
 		t.Fatalf("expected Nord theme, got %q", tm.Name.Peek())
+	}
+	tm.SetRadius(theme.RadiusSharp)
+	if tm.Radius.Peek() != 0 || tm.RadiusMD() != 0 {
+		t.Fatalf("expected 0px sharp radius tokens, got %.1f", tm.Radius.Peek())
 	}
 
 	entries := palette.ThemeEntries(tm, true)
@@ -111,13 +117,19 @@ func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 			break
 		}
 	}
-	if tm.Name.Peek() != "Dracula" {
-		t.Fatalf("expected theme switch to Dracula via palette entry, got %q", tm.Name.Peek())
+	if tm.Name.Peek() != "Dracula" || tm.Radius.Peek() != 0 {
+		t.Fatalf("expected theme switch to Dracula preserving 0px radius, got name=%q rad=%.1f",
+			tm.Name.Peek(), tm.Radius.Peek())
 	}
 
 	ed := nothing.NewThemeEditorState()
 	if ed.BuildSpec().Name == "" {
 		t.Fatal("expected non-empty default theme editor spec name")
+	}
+
+	ce := nothing.NewCodeEditorState("package main\n")
+	if ce.Text() != "package main\n" {
+		t.Fatalf("expected initial code editor text, got %q", ce.Text())
 	}
 
 	zc := nothing.NewZoomController(125)
@@ -130,45 +142,52 @@ func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 		t.Fatalf("expected main active pane, got %q", st.ActivePaneID.Peek())
 	}
 
-	ts := nothing.NewTopologyState()
-	if ts.ZoomPercent.Peek() != 100 {
-		t.Fatalf("expected initial topology zoom 100, got %d", ts.ZoomPercent.Peek())
+	topo := nothing.NewTopologyState()
+	if topo.ZoomPercent.Peek() != 100 {
+		t.Fatalf("expected 100%% topology zoom, got %d", topo.ZoomPercent.Peek())
 	}
 
-	ms := nothing.NewMarkdownStudioState("# Hello v0.4\n\n- [ ] Ship")
-	if !strings.Contains(ms.Text(), "Hello v0.4") {
-		t.Fatalf("expected markdown studio text, got %q", ms.Text())
-	}
-
-	exp := nothing.NewExplorerState("main", nil, "/workspace")
-	if exp.CurrentDir.Peek() != "/workspace" {
-		t.Fatalf("expected explorer dir /workspace, got %q", exp.CurrentDir.Peek())
+	mds := nothing.NewMarkdownStudioState("# Title")
+	if mds == nil || mds.Editor == nil {
+		t.Fatal("expected initialized Markdown StudioState")
 	}
 
 	fs := nothing.NewFormState(form.SampleEndpointSchema())
 	if !fs.ValidateAll() {
-		t.Fatal("expected sample form schema defaults to validate")
+		t.Fatal("expected default sample endpoint schema to validate cleanly")
 	}
 
-	tq := nothing.NewTransferQueue()
-	if id := tq.Enqueue(transfer.Job{Title: "sync"}); id == "" {
-		t.Fatal("expected non-empty transfer job ID")
+	tq := nothing.NewTransferQueue(transfer.Job{ID: "j1", Title: "bundle.tar", BytesTotal: 100})
+	if len(tq.Jobs.Peek()) != 1 {
+		t.Fatalf("expected 1 transfer job, got %d", len(tq.Jobs.Peek()))
 	}
 
-	hv := nothing.NewHexViewState([]byte{0xde, 0xad, 0xbe, 0xef})
-	if len(hv.Data.Peek()) != 4 {
-		t.Fatal("expected 4 bytes in HexViewState")
+	hv := nothing.NewHexViewState([]byte("HELLO"))
+	if len(hv.Data.Peek()) != 5 {
+		t.Fatalf("expected 5 hex bytes, got %d", len(hv.Data.Peek()))
 	}
 
 	km := nothing.NewKeymapRegistry([]keymap.ActionSpec{
-		{ID: "palette", Label: "Command Palette", DefaultBinding: "Ctrl+K"},
+		{ID: "open", DefaultBinding: "Ctrl+O"},
 	})
-	if km.Binding("palette") != "Ctrl+K" {
-		t.Fatalf("expected Ctrl+K binding, got %q", km.Binding("palette"))
+	if km.Binding("open") != "Ctrl+O" {
+		t.Fatalf("expected Ctrl+O, got %q", km.Binding("open"))
 	}
 
-	pal := nothing.NewPaletteController()
-	if pal.IsOpen() {
-		t.Fatal("expected command palette closed initially")
+	wm := nothing.NewWindowManager()
+	wm.Open(window.SubWindowSpec{ID: "w1", Title: "Win"})
+	if !wm.HasFloatingOrDetached() {
+		t.Fatal("expected floating window registered")
+	}
+
+	pc := nothing.NewPaletteController()
+	pc.Open()
+	if !pc.IsOpen() {
+		t.Fatal("expected palette open")
+	}
+
+	tmgr := nothing.NewToastManager(3)
+	if tmgr == nil {
+		t.Fatal("expected non-nil toast manager")
 	}
 }

@@ -8,6 +8,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 var (
 	svgArrowUp = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M8 2.5 3.25 7.25l1.06 1.06 2.94-2.94V13.5h1.5V5.37l2.94 2.94 1.06-1.06z"/></svg>`))
@@ -76,7 +97,7 @@ func RenderBreadcrumbBarWithOptions(
 			s.Padding(3, 6),
 			s.Gap(4),
 			s.Align(s.Center),
-			s.Radius(4),
+			rad(4),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.Accent.Alpha(0.55)),
@@ -91,7 +112,7 @@ func RenderBreadcrumbBarWithOptions(
 					s.Padding(0, 5),
 					s.Gap(3),
 					s.Align(s.Center),
-					s.Radius(3),
+					rad(3),
 					s.Background(s.Palette.SurfaceHover),
 					s.Hover(s.Background(s.Palette.Accent.Alpha(0.22))),
 					s.Cursor(s.CursorPointer),
@@ -131,7 +152,7 @@ func RenderBreadcrumbBarWithOptions(
 						Style(
 							s.Height(20),
 							s.Padding(0, 4),
-							s.Radius(3),
+							rad(3),
 							s.Align(s.Center),
 							s.Hover(s.Background(s.Palette.SurfaceHover)),
 							s.Cursor(s.CursorPointer),

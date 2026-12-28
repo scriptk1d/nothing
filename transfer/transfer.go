@@ -14,6 +14,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // Direction classifies a transfer or background job direction.
 type Direction string
 
@@ -311,7 +332,7 @@ func Render(q *Queue, opts Options) ui.Element {
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.MinHeight(0),
-		s.Radius(8),
+		rad(8),
 		s.Overflow(s.Clip),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
@@ -334,7 +355,7 @@ func Render(q *Queue, opts Options) ui.Element {
 						ui.Text(fmt.Sprintf("%.0f%% · %s", sum.OverallPct, FormatRate(sum.TotalSpeed))).Style(
 							s.Font("monospace"), s.FontSize(10.5), s.FontWeight(s.Semibold),
 							s.TextColor(s.Palette.Accent),
-							s.Padding(2, 7), s.Radius(4),
+							s.Padding(2, 7), rad(4),
 							s.Background(s.Palette.Accent.Alpha(0.14)),
 						)
 					})
@@ -405,7 +426,7 @@ func renderJobRow(q *Queue, j Job, opts Options) {
 	dirTag := strings.ToUpper(string(j.Direction))
 
 	ui.Column().Style(
-		s.Width(s.Fill), s.Padding(8, 10), s.Gap(5), s.Radius(6),
+		s.Width(s.Fill), s.Padding(8, 10), s.Gap(5), rad(6),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 	).Children(func() {
@@ -413,7 +434,7 @@ func renderJobRow(q *Queue, j Job, opts Options) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0), s.Grow(1)).Children(func() {
 				ui.Text(dirTag).Style(
 					s.Font("monospace"), s.FontSize(9), s.FontWeight(s.Bold),
-					s.TextColor(accent), s.Padding(1, 5), s.Radius(3),
+					s.TextColor(accent), s.Padding(1, 5), rad(3),
 					s.Background(accent.Alpha(0.14)), s.Shrink(0),
 				)
 				ui.Text(j.Title).Style(
@@ -463,11 +484,11 @@ func renderJobRow(q *Queue, j Job, opts Options) {
 
 		// Progress track
 		ui.Box().Style(
-			s.Width(s.Fill), s.Height(5), s.Radius(3),
+			s.Width(s.Fill), s.Height(5), rad(3),
 			s.Background(s.Palette.Surface), s.Overflow(s.Clip),
 		).Children(func() {
 			ui.Box().Style(
-				s.Width(s.Percent(pct)), s.Height(s.Fill), s.Radius(3),
+				s.Width(s.Percent(pct)), s.Height(s.Fill), rad(3),
 				s.Background(accent),
 			)
 		})
@@ -523,7 +544,7 @@ func xferBtn(text, label string, active bool, onClick func()) {
 		Label(label).
 		OnClick(onClick).
 		Style(
-			s.Height(21), s.Padding(0, 7), s.Radius(4),
+			s.Height(21), s.Padding(0, 7), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
 			s.Hover(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text)),

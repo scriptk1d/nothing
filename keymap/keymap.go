@@ -2,8 +2,8 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package keymap provides cross-platform keyboard shortcut parsing, canonicalization,
-// duplicate-conflict detection, reactive override registries, and an interactive
-// keybinding studio UI for MyGo desktop applications.
+// duplicate-conflict detection, reactive override registries, window shortcut binding,
+// and an interactive keybinding studio UI for MyGo desktop applications.
 package keymap
 
 import (
@@ -232,6 +232,42 @@ func (r *Registry) Dispatch(mods ui.Modifiers, key ui.Key, handler func(actionID
 	return false
 }
 
+// BindShortcuts reactively registers all active shortcuts in r into the current MyGo
+// view scope via ui.Shortcut, automatically re-binding whenever user overrides change
+// and pausing shortcut execution while live key recording is active.
+func (r *Registry) BindShortcuts(handler func(actionID string)) {
+	if r == nil || handler == nil {
+		return
+	}
+	ui.Dynamic(func() {
+		_ = r.Overrides.Get()
+		if r.RecordingID.Get() != "" {
+			return
+		}
+		all := r.AllBindings()
+		for _, specItem := range r.Specs {
+			actID := specItem.ID
+			mods, key, ok := Parse(all[actID])
+			if !ok {
+				continue
+			}
+			ui.Shortcut(mods, key, func() {
+				if r.RecordingID.Peek() == "" {
+					handler(actID)
+				}
+			})
+			if mods&ui.Ctrl != 0 {
+				cmdMods := (mods &^ ui.Ctrl) | ui.Cmd
+				ui.Shortcut(cmdMods, key, func() {
+					if r.RecordingID.Peek() == "" {
+						handler(actID)
+					}
+				})
+			}
+		}
+	})
+}
+
 // HandleRecordingKey intercepts a key event while RecordingID is active.
 // Pressing Escape cancels recording; any valid chord updates the target action.
 func (r *Registry) HandleRecordingKey(ev ui.KeyEvent) bool {
@@ -393,15 +429,51 @@ var supportedKeys = []keyEntry{
 	{"f5", "F5", ui.KeyF5}, {"f6", "F6", ui.KeyF6}, {"f7", "F7", ui.KeyF7}, {"f8", "F8", ui.KeyF8},
 	{"f9", "F9", ui.KeyF9}, {"f10", "F10", ui.KeyF10}, {"f11", "F11", ui.KeyF11}, {"f12", "F12", ui.KeyF12},
 	{",", ",", ui.KeyComma},
+	{".", ".", ui.KeyPeriod},
+	{"/", "/", ui.KeySlash},
+	{"\\", "\\", ui.KeyBackslash},
+	{"-", "-", ui.KeyMinus},
+	{"=", "=", ui.KeyEqual},
+	{"[", "[", ui.KeyBracketLeft},
+	{"]", "]", ui.KeyBracketRight},
+	{";", ";", ui.KeySemicolon},
+	{"'", "'", ui.KeyQuote},
+	{"`", "`", ui.KeyBackquote},
+	{"space", "Space", ui.KeySpace},
+	{"tab", "Tab", ui.KeyTab},
 	{"enter", "Enter", ui.KeyEnter},
+	{"backspace", "Backspace", ui.KeyBackspace},
+	{"delete", "Delete", ui.KeyDelete},
+	{"up", "Up", ui.KeyUp},
+	{"down", "Down", ui.KeyDown},
+	{"left", "Left", ui.KeyLeft},
+	{"right", "Right", ui.KeyRight},
+	{"home", "Home", ui.KeyHome},
+	{"end", "End", ui.KeyEnd},
+	{"pageup", "PageUp", ui.KeyPageUp},
+	{"pagedown", "PageDown", ui.KeyPageDown},
 }
 
 func lookupKeyByName(tok string) (ui.Key, bool) {
 	switch tok {
 	case "comma":
 		return ui.KeyComma, true
+	case "period", "dot":
+		return ui.KeyPeriod, true
+	case "slash":
+		return ui.KeySlash, true
+	case "minus":
+		return ui.KeyMinus, true
+	case "equal", "equals", "plus":
+		return ui.KeyEqual, true
 	case "return":
 		return ui.KeyEnter, true
+	case "del":
+		return ui.KeyDelete, true
+	case "pgup":
+		return ui.KeyPageUp, true
+	case "pgdn":
+		return ui.KeyPageDown, true
 	}
 	for _, e := range supportedKeys {
 		if e.token == tok {

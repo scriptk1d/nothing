@@ -2,18 +2,43 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package code provides atomic, zero-sibling-dependency multi-line Textarea editors,
-// multi-language syntax-highlighted CodeBlock viewers, and O(visible) VirtualList
-// log/record streams for MyGo applications.
+// encapsulated GPU code/text editors (Editor / TextEditor backed by MyGo ui/editor),
+// virtualized multi-language syntax-highlighted CodeBlock viewers, and O(visible)
+// VirtualList log/record streams for MyGo applications.
 package code
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
 
 var (
 	svgCopy = ui.MustParseSVG([]byte(
@@ -22,12 +47,42 @@ var (
 		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg>`))
 )
 
+// copyWithFeedback writes text to the OS clipboard (via ui.Current().WriteClipboard),
+// invokes optional onCopy, marks copied = true, and automatically resets copied back
+// to false after 1.5 seconds on the UI clock.
+func copyWithFeedback(text string, copied *ui.Signal[bool], seq *uint64, onCopy func(string)) {
+	if c := ui.Current(); c != nil {
+		c.WriteClipboard(text)
+	}
+	if onCopy != nil {
+		onCopy(text)
+	}
+	if copied == nil {
+		return
+	}
+	*seq++
+	ticket := *seq
+	copied.Set(true)
+	if c := ui.Current(); c != nil {
+		c.After(1500*time.Millisecond, func() {
+			if *seq == ticket {
+				copied.Set(false)
+			}
+		})
+	}
+}
+
 // TextareaOptions configures a multi-line Textarea editor.
 type TextareaOptions struct {
 	Placeholder string
+	Label       string
 	Height      float32
+	FillHeight  bool
 	Monospace   bool
 	NoWrap      bool
+	TabIndents  bool
+	ReadOnly    bool
+	Disabled    bool
 	ShowMetrics bool
 	OnChange    func()
 	OnCopy      func(text string)
@@ -41,8 +96,9 @@ func CountLinesAndRunes(text string) (lines, chars int) {
 	return strings.Count(text, "\n") + 1, len([]rune(text))
 }
 
-// Textarea renders a styled multi-line text editor backed by ui.TextArea with optional
-// monospace mode, horizontal scroll (NoWrap), and a live line/character status footer.
+// Textarea renders an encapsulated multi-line text editor backed by ui.TextAreaBase with
+// outer click-to-focus, optional Tab indentation, FillHeight elastic sizing, real clipboard
+// Copy with auto-reset feedback, and a KeepFocus status footer.
 func Textarea(value *ui.Signal[string], opts TextareaOptions) ui.Element {
 	if value == nil {
 		value = ui.NewSignal("")
@@ -51,30 +107,83 @@ func Textarea(value *ui.Signal[string], opts TextareaOptions) ui.Element {
 	if h <= 0 {
 		h = 110
 	}
-	return ui.Column().Style(
+	copied := ui.NewSignal(false)
+	var copySeq uint64
+	var ta *ui.TextAreaElement
+
+	outerAttrs := []s.Attr{
 		s.Width(s.Fill),
-		s.Radius(6),
+		rad(6),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
+		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
 		s.FocusWithin(s.BorderColor(s.Palette.Accent)),
 		s.Overflow(s.Clip),
-	).Children(func() {
-		ta := ui.TextArea(value)
+	}
+	if opts.FillHeight {
+		outerAttrs = append(outerAttrs, s.Height(0), s.Grow(1), s.MinHeight(0))
+	}
+
+	col := ui.Column().
+		OnClick(func() {
+			if ta != nil && !opts.Disabled {
+				ta.Focus()
+			}
+		}).
+		Style(outerAttrs...)
+	if opts.Disabled {
+		col.Disabled(true).Style(s.Opacity(0.5))
+	}
+
+	return col.Children(func() {
+		ta = ui.TextAreaBase(value)
+		if opts.Label != "" {
+			ta.Label(opts.Label)
+		}
 		if opts.Placeholder != "" {
 			ta.Placeholder(opts.Placeholder)
+		}
+		if opts.TabIndents {
+			ta.OnTextKey(func(tk ui.TextKey) bool {
+				if tk.Key == ui.KeyTab && tk.Mods == 0 && !opts.ReadOnly {
+					a, b := ta.TextSelection()
+					if a > b {
+						a, b = b, a
+					}
+					ta.ReplaceText(a, b, "\t")
+					ta.SetTextSelection(a+1, a+1)
+					if opts.OnChange != nil {
+						opts.OnChange()
+					}
+					return true
+				}
+				return false
+			})
+		}
+		if opts.ReadOnly {
+			ta.ReadOnly(true)
+		}
+		if opts.Disabled {
+			ta.Disabled(true)
 		}
 		if opts.OnChange != nil {
 			ta.OnChange(opts.OnChange)
 		}
+
 		attrs := []s.Attr{
 			s.Width(s.Fill),
-			s.Height(h),
+			s.MinWidth(0),
+			s.MinHeight(0),
 			s.Padding(8, 10),
 			s.FontSize(11.5),
 			s.LineHeight(1.45),
-			s.BorderWidth(0),
-			s.Background(s.Transparent),
+			s.TextColor(s.Palette.Text),
+		}
+		if opts.FillHeight {
+			attrs = append(attrs, s.Height(0), s.Grow(1))
+		} else {
+			attrs = append(attrs, s.Height(h))
 		}
 		if opts.Monospace {
 			attrs = append(attrs, s.Font("monospace"))
@@ -95,6 +204,7 @@ func Textarea(value *ui.Signal[string], opts TextareaOptions) ui.Element {
 				s.Background(s.Palette.Surface),
 				s.BorderWidth(1, 0, 0, 0),
 				s.BorderColor(s.Palette.Border),
+				s.Shrink(0),
 			).Children(func() {
 				ui.Text(func() string {
 					ln, ch := CountLinesAndRunes(value.Get())
@@ -102,40 +212,55 @@ func Textarea(value *ui.Signal[string], opts TextareaOptions) ui.Element {
 				}).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					if opts.OnCopy != nil {
+					ui.ButtonBase().
+						KeepFocus().
+						Label("Copy").
+						OnClick(func() {
+							copyWithFeedback(value.Peek(), copied, &copySeq, opts.OnCopy)
+						}).
+						Style(
+							s.Height(18), s.Padding(0, 6), rad(3),
+							s.Align(s.Center), s.Gap(4),
+							s.Hover(s.Background(s.Palette.SurfaceHover)),
+							s.Cursor(s.CursorPointer),
+						).
+						Children(func() {
+							ui.Dynamic(func() {
+								if copied.Get() {
+									ui.Icon(svgCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Hex("#34d399")))
+									ui.Text("Copied").Style(s.FontSize(10), s.TextColor(s.Hex("#34d399")))
+								} else {
+									ui.Icon(svgCopy).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
+									ui.Text("Copy").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+								}
+							})
+						})
+
+					if !opts.ReadOnly && !opts.Disabled {
 						ui.ButtonBase().
-							Label("Copy").
-							OnClick(func() { opts.OnCopy(value.Peek()) }).
+							KeepFocus().
+							Label("Clear").
+							OnClick(func() {
+								if ta != nil {
+									ta.ReplaceText(0, math.MaxInt, "")
+								} else {
+									value.Set("")
+								}
+								if opts.OnChange != nil {
+									opts.OnChange()
+								}
+							}).
 							Style(
-								s.Height(18), s.Padding(0, 6), s.Radius(3),
-								s.Align(s.Center), s.Gap(4),
+								s.Height(18), s.Padding(0, 6), rad(3),
+								s.Align(s.Center),
 								s.TextColor(s.Palette.TextMuted),
 								s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
 								s.Cursor(s.CursorPointer),
 							).
 							Children(func() {
-								ui.Icon(svgCopy).Style(s.Width(10), s.Height(10))
-								ui.Text("Copy").Style(s.FontSize(10))
+								ui.Text("Clear").Style(s.FontSize(10))
 							})
 					}
-					ui.ButtonBase().
-						Label("Clear").
-						OnClick(func() {
-							value.Set("")
-							if opts.OnChange != nil {
-								opts.OnChange()
-							}
-						}).
-						Style(
-							s.Height(18), s.Padding(0, 6), s.Radius(3),
-							s.Align(s.Center),
-							s.TextColor(s.Palette.TextMuted),
-							s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-							s.Cursor(s.CursorPointer),
-						).
-						Children(func() {
-							ui.Text("Clear").Style(s.FontSize(10))
-						})
 				})
 			})
 		}
@@ -203,7 +328,6 @@ func TokenizeLine(line, lang string) []Token {
 	i := 0
 	n := len(line)
 	for i < n {
-		// Line comments: //, #, --
 		if i+1 < n && line[i] == '/' && line[i+1] == '/' {
 			emit(line[i:], TokenComment)
 			break
@@ -217,7 +341,6 @@ func TokenizeLine(line, lang string) []Token {
 			break
 		}
 
-		// Quoted strings: "...", '...', `...`
 		if line[i] == '"' || line[i] == '\'' || line[i] == '`' {
 			quote := line[i]
 			j := i + 1
@@ -233,7 +356,6 @@ func TokenizeLine(line, lang string) []Token {
 				j++
 			}
 			tokText := line[i:j]
-			// In JSON/YAML, a quoted string followed by ':' is an object key
 			k := j
 			for k < n && (line[k] == ' ' || line[k] == '\t') {
 				k++
@@ -247,7 +369,6 @@ func TokenizeLine(line, lang string) []Token {
 			continue
 		}
 
-		// Numbers
 		if line[i] >= '0' && line[i] <= '9' {
 			j := i + 1
 			for j < n && ((line[j] >= '0' && line[j] <= '9') || line[j] == '.' || line[j] == 'x' || line[j] == '_') {
@@ -258,7 +379,6 @@ func TokenizeLine(line, lang string) []Token {
 			continue
 		}
 
-		// Identifiers / Keywords
 		r := rune(line[i])
 		if unicode.IsLetter(r) || r == '_' {
 			j := i + 1
@@ -290,6 +410,30 @@ func TokenizeLine(line, lang string) []Token {
 }
 
 func tokenColor(kind TokenKind) s.Color {
+	isDark := true
+	if c := ui.Current(); c != nil {
+		if th := c.Theme(); th != nil {
+			isDark = th.Dark
+		}
+	}
+	if !isDark {
+		switch kind {
+		case TokenKeyword:
+			return s.Hex("#7c3aed")
+		case TokenTypeOrConst:
+			return s.Hex("#0284c7")
+		case TokenString:
+			return s.Hex("#059669")
+		case TokenNumber:
+			return s.Hex("#d97706")
+		case TokenComment:
+			return s.Palette.TextMuted
+		case TokenKey:
+			return s.Hex("#2563eb")
+		default:
+			return s.Palette.Text
+		}
+	}
 	switch kind {
 	case TokenKeyword:
 		return s.Hex("#c084fc")
@@ -308,37 +452,68 @@ func tokenColor(kind TokenKind) s.Color {
 	}
 }
 
-// CodeBlockOptions configures a syntax-highlighted CodeBlock viewer.
+// CodeBlockOptions configures a virtualized syntax-highlighted CodeBlock viewer.
 type CodeBlockOptions struct {
 	Language    string
 	Title       string
 	LineNumbers bool
 	MaxHeight   float32
+	FillHeight  bool
+	HideCopy    bool
 	OnCopy      func(code string)
 }
 
-// CodeBlock renders a syntax-highlighted monospace code block with optional titlebar,
-// language pill, gutter line numbers, and 1-click Copy feedback.
+type virtualCodeLine struct {
+	Index int
+	Raw   string
+}
+
+// LineNumberGutterWidth computes the dynamic gutter width (in DIPs) required to fit
+// totalLines without overflowing or misaligning on 1,000+ or 100,000+ line files.
+func LineNumberGutterWidth(totalLines int) float32 {
+	if totalLines < 10 {
+		totalLines = 10
+	}
+	digits := len(strconv.Itoa(totalLines))
+	return float32(digits)*7.6 + 8
+}
+
+// CodeBlock renders a virtualized, syntax-highlighted monospace code viewer with optional
+// titlebar, language pill, auto-sizing line-number gutter, FillHeight flex support, and
+// real OS clipboard Copy with 1.5s auto-reset feedback.
+// Backed by ui.List so 10,000+ line files materialize only visible rows at 60+ FPS.
 func CodeBlock(src string, opts CodeBlockOptions) ui.Element {
 	copied := ui.NewSignal(false)
+	var copySeq uint64
 	lang := opts.Language
 	if lang == "" {
 		lang = "go"
 	}
-	lines := strings.Split(strings.TrimRight(src, "\n"), "\n")
-	maxH := opts.MaxHeight
-	if maxH <= 0 {
-		maxH = 240
+	rawLines := strings.Split(strings.TrimRight(src, "\n"), "\n")
+	if len(rawLines) == 0 {
+		rawLines = []string{""}
+	}
+	vLines := make([]virtualCodeLine, len(rawLines))
+	for i, l := range rawLines {
+		vLines[i] = virtualCodeLine{Index: i, Raw: strings.ReplaceAll(l, "\t", "    ")}
 	}
 
-	return ui.Column().Style(
+	const rowH float32 = 19
+	gutterW := LineNumberGutterWidth(len(vLines))
+
+	outerAttrs := []s.Attr{
 		s.Width(s.Fill),
-		s.Radius(7),
+		rad(7),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 		s.Overflow(s.Clip),
-	).Children(func() {
+	}
+	if opts.FillHeight || opts.MaxHeight < 0 {
+		outerAttrs = append(outerAttrs, s.Height(0), s.Grow(1), s.MinHeight(0))
+	}
+
+	return ui.Column().Style(outerAttrs...).Children(func() {
 		// Top bar: filename/title + language pill + Copy button
 		ui.Row().Style(
 			s.Width(s.Fill),
@@ -349,10 +524,11 @@ func CodeBlock(src string, opts CodeBlockOptions) ui.Element {
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(s.Palette.Border),
+			s.Shrink(0),
 		).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
 				if opts.Title != "" {
-					ui.Text(opts.Title).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+					ui.Text(opts.Title).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
 				}
 				ui.Text(strings.ToUpper(lang)).Style(
 					s.Font("monospace"),
@@ -361,77 +537,95 @@ func CodeBlock(src string, opts CodeBlockOptions) ui.Element {
 					s.TextColor(s.Palette.Accent),
 					s.Background(s.Palette.Accent.Alpha(0.14)),
 					s.Padding(1, 5),
-					s.Radius(3),
+					rad(3),
+					s.Shrink(0),
 				)
 			})
 
-			ui.Dynamic(func() {
-				isCopied := copied.Get()
-				ic := svgCopy
-				lbl := "Copy"
-				fg := s.Palette.TextMuted
-				if isCopied {
-					ic = svgCheck
-					lbl = "Copied"
-					fg = s.Hex("#34d399")
-				}
+			if !opts.HideCopy {
 				ui.ButtonBase().
 					Label("Copy code").
 					OnClick(func() {
-						copied.Set(true)
-						if opts.OnCopy != nil {
-							opts.OnCopy(src)
-						}
+						copyWithFeedback(src, copied, &copySeq, opts.OnCopy)
 					}).
 					Style(
-						s.Height(20), s.Padding(0, 7), s.Gap(4), s.Radius(4),
+						s.Height(20), s.Padding(0, 7), s.Gap(4), rad(4),
 						s.Align(s.Center),
-						s.TextColor(fg),
-						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+						s.Hover(s.Background(s.Palette.SurfaceHover)),
 						s.Cursor(s.CursorPointer),
+						s.Shrink(0),
 					).
 					Children(func() {
-						ui.Icon(ic).Style(s.Width(10), s.Height(10))
-						ui.Text(lbl).Style(s.FontSize(10), s.FontWeight(s.Medium))
+						ui.Dynamic(func() {
+							isCopied := copied.Get()
+							ic := svgCopy
+							lbl := "Copy"
+							fg := s.Palette.TextMuted
+							if isCopied {
+								ic = svgCheck
+								lbl = "Copied"
+								fg = s.Hex("#34d399")
+							}
+							ui.Icon(ic).Style(s.Width(10), s.Height(10), s.TextColor(fg))
+							ui.Text(lbl).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(fg))
+						})
 					})
-			})
-		})
-
-		// Highlighted lines container
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.MaxHeight(maxH),
-			s.Padding(8, 10),
-			s.Gap(2),
-			s.Overflow(s.Scroll),
-		).Children(func() {
-			for idx, rawLine := range lines {
-				lineNo := idx + 1
-				lnText := strings.ReplaceAll(rawLine, "\t", "    ")
-				toks := TokenizeLine(lnText, lang)
-
-				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Start)).Children(func() {
-					if opts.LineNumbers {
-						ui.Text(fmt.Sprintf("%2d", lineNo)).Style(
-							s.Width(22),
-							s.Font("monospace"),
-							s.FontSize(11),
-							s.TextColor(s.Palette.TextMuted.Alpha(0.55)),
-							s.Shrink(0),
-						)
-					}
-					if len(toks) == 0 {
-						ui.Text(" ").Style(s.Font("monospace"), s.FontSize(11))
-						return
-					}
-					ui.RichText(func() {
-						for _, tk := range toks {
-							ui.Text(tk.Text).Style(s.TextColor(tokenColor(tk.Kind)))
-						}
-					}).Style(s.Font("monospace"), s.FontSize(11), s.NoWrap(true))
-				})
 			}
 		})
+
+		renderLine := func(vl virtualCodeLine) {
+			lineNo := vl.Index + 1
+			toks := TokenizeLine(vl.Raw, lang)
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Height(rowH),
+				s.Padding(0, 10),
+				s.Gap(10),
+				s.Align(s.Center),
+			).Children(func() {
+				if opts.LineNumbers {
+					ui.Text(strconv.Itoa(lineNo)).Style(
+						s.Width(gutterW),
+						s.TextAlign(s.End),
+						s.Font("monospace"),
+						s.FontSize(11),
+						s.TextColor(s.Palette.TextMuted.Alpha(0.6)),
+						s.SingleLine(true),
+						s.Shrink(0),
+					)
+				}
+				if len(toks) == 0 {
+					ui.Text(" ").Style(s.Font("monospace"), s.FontSize(11))
+					return
+				}
+				ui.RichText(func() {
+					for _, tk := range toks {
+						ui.Text(tk.Text).Style(s.TextColor(tokenColor(tk.Kind)))
+					}
+				}).Style(s.Font("monospace"), s.FontSize(11), s.NoWrap(true))
+			})
+		}
+
+		if opts.FillHeight || opts.MaxHeight < 0 {
+			ui.List(vLines, func(l virtualCodeLine) int { return l.Index }, func(l virtualCodeLine, _ ui.ListRow) {
+				renderLine(l)
+			}).
+				RowHeight(rowH).
+				Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0), s.Padding(4, 0))
+			return
+		}
+
+		maxH := opts.MaxHeight
+		if maxH <= 0 {
+			maxH = 240
+		}
+		naturalH := float32(len(vLines))*rowH + 10
+		bodyH := min(maxH, max(rowH+10, naturalH))
+		ui.List(vLines, func(l virtualCodeLine) int { return l.Index }, func(l virtualCodeLine, _ ui.ListRow) {
+			renderLine(l)
+		}).
+			RowHeight(rowH).
+			Style(s.Width(s.Fill), s.Height(bodyH), s.Padding(4, 0))
 	})
 }
 
@@ -439,6 +633,7 @@ func CodeBlock(src string, opts CodeBlockOptions) ui.Element {
 type VirtualListOptions[T any, K comparable] struct {
 	Title      string
 	Height     float32
+	FillHeight bool
 	RowHeight  float32
 	FollowEnd  bool
 	Selected   *ui.Signal[K]
@@ -448,25 +643,31 @@ type VirtualListOptions[T any, K comparable] struct {
 
 // VirtualList mounts a high-throughput virtualized scroll viewer backed by MyGo's ui.List,
 // materializing only visible rows so 10,000+ log lines or records render at 60+ FPS.
+// Set FillHeight: true (or Height < 0) to stretch elastically inside flex/split containers.
 func VirtualList[T any, K comparable](items []T, key func(T) K, opts VirtualListOptions[T, K]) ui.Element {
-	h := opts.Height
-	if h <= 0 {
-		h = 200
-	}
 	rowH := opts.RowHeight
 	if rowH <= 0 {
 		rowH = 24
 	}
-
-	return ui.Column().Style(
+	outerAttrs := []s.Attr{
 		s.Width(s.Fill),
-		s.Height(h),
-		s.Radius(7),
+		rad(7),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 		s.Overflow(s.Clip),
-	).Children(func() {
+	}
+	if opts.FillHeight || opts.Height < 0 {
+		outerAttrs = append(outerAttrs, s.Height(0), s.Grow(1), s.MinHeight(0))
+	} else {
+		h := opts.Height
+		if h <= 0 {
+			h = 200
+		}
+		outerAttrs = append(outerAttrs, s.Height(h))
+	}
+
+	return ui.Column().Style(outerAttrs...).Children(func() {
 		if opts.Title != "" {
 			ui.Row().Style(
 				s.Width(s.Fill),
@@ -479,9 +680,9 @@ func VirtualList[T any, K comparable](items []T, key func(T) K, opts VirtualList
 				s.BorderColor(s.Palette.Border),
 				s.Shrink(0),
 			).Children(func() {
-				ui.Text(opts.Title).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+				ui.Text(opts.Title).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
 				ui.Text(fmt.Sprintf("%d rows (virtualized)", len(items))).Style(
-					s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Accent),
+					s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Accent), s.Shrink(0),
 				)
 			})
 		}
@@ -493,7 +694,7 @@ func VirtualList[T any, K comparable](items []T, key func(T) K, opts VirtualList
 		}).
 			RowHeight(rowH).
 			SelectionColor(s.Palette.Accent.Alpha(0.18)).
-			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+			Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0))
 
 		if opts.FollowEnd {
 			list.FollowEnd()

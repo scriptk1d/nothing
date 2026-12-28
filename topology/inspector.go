@@ -24,7 +24,7 @@ func renderMultiSelectionInspector(st *State, cfg Config, nodes []*LayoutNode) {
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Box().Style(
-					s.Height(18), s.Padding(0, 6), s.Radius(4),
+					s.Height(18), s.Padding(0, 6), rad(4),
 					s.Background(s.Palette.Accent.Alpha(0.18)),
 					s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
@@ -106,12 +106,12 @@ func renderMultiSelectionInspector(st *State, cfg Config, nodes []*LayoutNode) {
 						ui.Row().OnClick(func() {
 							st.SelectNode(item.ID)
 						}).Style(
-							s.Width(s.Fill), s.Padding(6, 8), s.Radius(6),
+							s.Width(s.Fill), s.Padding(6, 8), rad(6),
 							s.Background(s.Palette.Background),
 							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 							s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer),
 						).Children(func() {
-							ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(col), s.Shrink(0))
+							ui.Box().Style(s.Width(7), s.Height(7), rad(4), s.Background(col), s.Shrink(0))
 							ui.Text(item.Title).Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.NoWrap(true), s.Overflow(s.Clip))
 						})
 					}
@@ -141,7 +141,7 @@ func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
 				ui.Box().Style(
-					s.Height(18), s.Padding(0, 6), s.Radius(4), s.Shrink(0),
+					s.Height(18), s.Padding(0, 6), rad(4), s.Shrink(0),
 					s.Background(accent.Alpha(0.18)),
 					s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
@@ -174,7 +174,7 @@ func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 					}
 				}
 				ui.Column().Style(
-					s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(6),
+					s.Width(s.Fill), s.Padding(10, 12), rad(8), s.Gap(6),
 					s.Background(s.Palette.Background),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				).Children(func() {
@@ -197,7 +197,7 @@ func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 						ui.Text(title).Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
 						ui.Box().Style(
-							s.Width(s.Fill), s.Padding(8, 10), s.Radius(6),
+							s.Width(s.Fill), s.Padding(8, 10), rad(6),
 							s.Background(s.Palette.Background),
 							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 						).Children(func() {
@@ -216,7 +216,7 @@ func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 						for _, item := range node.Related {
 							bCol := ToneColor(item.Tone)
 							ui.Row().Style(
-								s.Width(s.Fill), s.Padding(6, 8), s.Radius(6),
+								s.Width(s.Fill), s.Padding(6, 8), rad(6),
 								s.Background(s.Palette.Background),
 								s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 								s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6),
@@ -232,7 +232,7 @@ func renderNodeInspector(st *State, cfg Config, node *LayoutNode) {
 								})
 								if item.Badge != "" {
 									ui.Box().Style(
-										s.Height(18), s.Padding(0, 6), s.Radius(4), s.Shrink(0),
+										s.Height(18), s.Padding(0, 6), rad(4), s.Shrink(0),
 										s.Background(bCol.Alpha(0.16)),
 										s.Align(s.Center), s.Justify(s.Center),
 									).Children(func() {
@@ -393,7 +393,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
 				ui.Box().Style(
-					s.Height(18), s.Padding(0, 6), s.Radius(4), s.Shrink(0),
+					s.Height(18), s.Padding(0, 6), rad(4), s.Shrink(0),
 					s.Background(accent.Alpha(0.18)),
 					s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
@@ -413,7 +413,7 @@ func renderEdgeInspector(st *State, cfg Config, edge Edge, nodeByID map[string]*
 			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(12)).Children(func() {
 				// Endpoint summary card
 				ui.Column().Style(
-					s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(6),
+					s.Width(s.Fill), s.Padding(10, 12), rad(8), s.Gap(6),
 					s.Background(s.Palette.Background),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				).Children(func() {
@@ -560,12 +560,12 @@ func renderInspectorInput(label string, sig *ui.Signal[string], placeholder stri
 	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 		ui.Text(label).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 		ui.Row().Style(
-			s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Radius(5),
+			s.Width(s.Fill), s.Height(26), s.Padding(0, 8), rad(5),
 			s.Align(s.Center), s.Gap(4),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		).Children(func() {
-			ui.TextInput(sig).
+			ui.TextInputBase(sig).
 				Placeholder(placeholder).
 				OnSubmit(onCommit).
 				Style(
@@ -592,7 +592,7 @@ func renderToneSwatches(current AccentTone, onPick func(AccentTone)) {
 			ui.Box().OnClick(func() {
 				onPick(tone)
 			}).Style(
-				s.Width(20), s.Height(20), s.Radius(10),
+				s.Width(20), s.Height(20), rad(10),
 				s.Background(col),
 				s.BorderWidth(borderW), s.BorderColor(borderCol),
 				s.Cursor(s.CursorPointer),

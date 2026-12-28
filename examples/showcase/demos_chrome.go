@@ -67,7 +67,7 @@ func (a *showcaseState) renderOverviewDemo() {
 							Style(
 								s.Width(s.Fill),
 								s.Padding(8, 10),
-								s.Radius(6),
+								showcaseRad(6),
 								s.Align(s.Center),
 								s.Justify(s.SpaceBetween),
 								s.Gap(10),
@@ -80,7 +80,7 @@ func (a *showcaseState) renderOverviewDemo() {
 							Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(10), s.MinWidth(0)).Children(func() {
 									ui.Box().Style(
-										s.Width(26), s.Height(26), s.Radius(6),
+										s.Width(26), s.Height(26), showcaseRad(6),
 										s.Background(s.Palette.Accent.Alpha(0.14)),
 										s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
 									).Children(func() {
@@ -149,7 +149,7 @@ func (a *showcaseState) renderOverviewDemo() {
 					)
 					bullet := func(title, detail string, col s.Color) {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col), s.Shrink(0))
+							ui.Box().Style(s.Width(6), s.Height(6), showcaseRad(3), s.Background(col), s.Shrink(0))
 							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
 								ui.Text(title).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 								ui.Text(detail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
@@ -177,7 +177,7 @@ func renderKPICard(label, value, sub string, icon *ui.SVG, accent s.Color, onCli
 			s.MinWidth(0),
 			s.Padding(14),
 			s.Gap(6),
-			s.Radius(8),
+			showcaseRad(8),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border),
@@ -188,7 +188,7 @@ func renderKPICard(label, value, sub string, icon *ui.SVG, accent s.Color, onCli
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 				ui.Box().Style(
-					s.Width(26), s.Height(26), s.Radius(6),
+					s.Width(26), s.Height(26), showcaseRad(6),
 					s.Background(accent.Alpha(0.15)),
 					s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
@@ -258,7 +258,7 @@ func (a *showcaseState) renderWindowsDemo() {
 			s.Width(s.Fill),
 			s.Grow(1),
 			s.MinHeight(0),
-			s.Radius(8),
+			showcaseRad(8),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.BorderStrong),
@@ -465,7 +465,7 @@ func (a *showcaseState) renderWindowsDemo() {
 								badge.Status("REACHABLE", badge.ToneSuccess)
 							})
 							ui.Box().Style(
-								s.Width(s.Fill), s.Padding(8, 10), s.Radius(6),
+								s.Width(s.Fill), s.Padding(8, 10), showcaseRad(6),
 								s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 							).Children(func() {
 								ui.Text("default via 203.0.113.1 dev eth0 metric 100").Style(
@@ -479,7 +479,7 @@ func (a *showcaseState) renderWindowsDemo() {
 							})
 						default:
 							ui.Box().Style(
-								s.Width(s.Fill), s.Grow(1), s.Padding(8, 10), s.Radius(6),
+								s.Width(s.Fill), s.Grow(1), s.Padding(8, 10), showcaseRad(6),
 								s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 							).Children(func() {
 								ui.Column().Style(s.Gap(4)).Children(func() {

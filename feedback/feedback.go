@@ -17,6 +17,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // Tone selects semantic accent coloring for alerts, toasts, spinners, and progress indicators.
 type Tone string
 
@@ -57,7 +78,7 @@ func closeIconButton(tip string, onClick func()) ui.Element {
 		Tooltip(tip).
 		OnClick(onClick).
 		Style(
-			s.Width(22), s.Height(22), s.Radius(4),
+			s.Width(22), s.Height(22), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -75,7 +96,7 @@ func Alert(title, message string, tone Tone, onDismiss func()) ui.Element {
 		s.Width(s.Fill),
 		s.Padding(10, 12),
 		s.Gap(10),
-		s.Radius(6),
+		rad(6),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Background(accent.Alpha(0.10)),
@@ -205,7 +226,7 @@ func RenderToastViewport(mgr *ToastManager) {
 							s.Width(s.Fill),
 							s.Padding(10, 12),
 							s.Gap(10),
-							s.Radius(7),
+							rad(7),
 							s.Align(s.Center),
 							s.Justify(s.SpaceBetween),
 							s.Background(s.Palette.Surface),
@@ -230,7 +251,7 @@ func RenderToastViewport(mgr *ToastManager) {
 										mgr.Dismiss(t.ID)
 									}).
 									Style(
-										s.Height(22), s.Padding(0, 8), s.Radius(4),
+										s.Height(22), s.Padding(0, 8), rad(4),
 										s.Align(s.Center), s.Justify(s.Center),
 										s.Background(accent.Alpha(0.16)),
 										s.TextColor(accent),
@@ -269,14 +290,14 @@ func Progress(percent float32, tone Tone, label string) ui.Element {
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(6),
-			s.Radius(3),
+			rad(3),
 			s.Background(s.Palette.Border),
 			s.Overflow(s.Clip),
 		).Children(func() {
 			ui.Box().Style(
 				s.Width(s.Percent(percent)),
 				s.Height(s.Fill),
-				s.Radius(3),
+				rad(3),
 				s.Background(accent),
 			)
 		})
@@ -300,7 +321,7 @@ func ProgressIndeterminate(tone Tone, label string) ui.Element {
 				}
 				return "Loading"
 			}()).
-			Style(s.Width(s.Fill), s.Height(6), s.Radius(3)).
+			Style(s.Width(s.Fill), s.Height(6), rad(3)).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				if r.W < 4 || r.H < 1 {
 					return
@@ -315,8 +336,12 @@ func ProgressIndeterminate(tone Tone, label string) ui.Element {
 					cycles = float64(now.Sub(start)) / float64(cycle)
 					p.AnimationFrame()
 				}
-				p.Clip(r, 3, func() {
-					p.Fill(r, s.Palette.Border, 3)
+				cr := float32(3)
+				if p.Theme().Radius <= 0 {
+					cr = 0
+				}
+				p.Clip(r, cr, func() {
+					p.Fill(r, s.Palette.Border, cr)
 					u := math.Mod(cycles+0.26, 1.0)
 					eased := float32(0.5 - 0.5*math.Cos(u*math.Pi))
 					segW := r.W * float32(0.24+0.20*math.Sin(u*math.Pi))
@@ -329,7 +354,7 @@ func ProgressIndeterminate(tone Tone, label string) ui.Element {
 							{Color: accent, At: 0.55},
 							{Color: accent.Alpha(0.85), At: 1.0},
 						},
-					}, 3)
+					}, cr)
 				})
 			})
 	}
@@ -375,15 +400,15 @@ func Spinner(size float32, tone Tone) ui.Element {
 			dim := min(r.W, r.H)
 			sw := max(1.5, dim*0.12)
 			cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
-			rad := max(2.0, (dim-sw)*0.5-0.5)
+			radius := max(2.0, (dim-sw)*0.5-0.5)
 
-			path.Reset().Circle(cx, cy, rad)
+			path.Reset().Circle(cx, cy, radius)
 			p.StrokePath(&path, sw, accent.Alpha(0.18))
 
 			sweep := float32(0.28 + 0.44*(0.5-0.5*math.Cos(cycles*2*math.Pi)))
 			rotDeg := float32(math.Mod(cycles*360.0*1.35+295.0, 360.0))
 			p.Transform(ui.Rotation(rotDeg).Around(cx, cy), func() {
-				path.Reset().Circle(cx, cy, rad).Trim(0, sweep).Cap(ui.RoundCap)
+				path.Reset().Circle(cx, cy, radius).Trim(0, sweep).Cap(ui.RoundCap)
 				p.StrokePath(&path, sw, accent)
 			})
 		})
@@ -412,7 +437,7 @@ func InfoPopover(title string, helpTextFn func() string) ui.Element {
 			s.Height(18),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Radius(9),
+			rad(9),
 			s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent)),
 			s.Cursor(s.CursorPointer),
@@ -426,7 +451,7 @@ func InfoPopover(title string, helpTextFn func() string) ui.Element {
 		panel.Style(
 			s.MaxWidth(320),
 			s.Padding(10, 12),
-			s.Radius(6),
+			rad(6),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.BorderStrong),
@@ -450,7 +475,8 @@ func InfoPopover(title string, helpTextFn func() string) ui.Element {
 	return btn
 }
 
-// EmptyState renders a centered empty-state placeholder with optional icon, title, hint, and CTA slot.
+// EmptyState renders a centered empty-state placeholder with optional icon, centered title and hint,
+// and a wrapping centered CTA action row that adapts cleanly inside narrow containers.
 func EmptyState(icon *ui.SVG, title, hint string, action func()) {
 	ui.Column().Style(
 		s.Width(s.Fill),
@@ -458,12 +484,15 @@ func EmptyState(icon *ui.SVG, title, hint string, action func()) {
 		s.Gap(6),
 		s.Align(s.Center),
 		s.Justify(s.Center),
+		s.MinWidth(0),
 	).Children(func() {
 		if icon != nil {
 			ui.Icon(icon).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted), s.Opacity(0.7))
 		}
 		if title != "" {
 			ui.Text(title).Style(
+				s.Width(s.Fill),
+				s.TextAlign(s.Center),
 				s.FontSize(12),
 				s.FontWeight(s.Semibold),
 				s.TextColor(s.Palette.Text),
@@ -471,18 +500,27 @@ func EmptyState(icon *ui.SVG, title, hint string, action func()) {
 		}
 		if hint != "" {
 			ui.Text(hint).Style(
+				s.Width(s.Fill),
+				s.TextAlign(s.Center),
 				s.FontSize(11),
 				s.TextColor(s.Palette.TextMuted),
 			)
 		}
 		if action != nil {
-			ui.Row().Style(s.Padding(4, 0, 0, 0)).Children(action)
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Padding(4, 0, 0, 0),
+				s.Gap(6),
+				s.Wrap(true),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+			).Children(action)
 		}
 	})
 }
 
 // Skeleton renders a rounded placeholder block with a smooth animated GPU shimmer wave
-// (resting automatically when desktop ReduceMotion is active).
+// (resting automatically when desktop ReduceMotion is active and sharpening to 0px when Theme.Radius <= 0).
 func Skeleton(width, height, radius float32) ui.Element {
 	if height <= 0 {
 		height = 14
@@ -500,7 +538,7 @@ func Skeleton(width, height, radius float32) ui.Element {
 	)
 	const cycle = 1500 * time.Millisecond
 	return ui.Box().
-		Style(wAttr, s.Height(height), s.Radius(radius)).
+		Style(wAttr, s.Height(height), rad(radius)).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			if r.W < 2 || r.H < 2 {
 				return
@@ -516,8 +554,16 @@ func Skeleton(width, height, radius float32) ui.Element {
 				cycles = float64(now.Sub(start)) / float64(cycle)
 				p.AnimationFrame()
 			}
-			p.Clip(r, radius, func() {
-				p.Fill(r, s.Palette.SurfaceHover, radius)
+			cr := radius
+			if t := p.Theme(); t != nil {
+				if t.Radius <= 0 {
+					cr = 0
+				} else {
+					cr = radius * (t.Radius / 4.0)
+				}
+			}
+			p.Clip(r, cr, func() {
+				p.Fill(r, s.Palette.SurfaceHover, cr)
 				if !still {
 					u := float32(math.Mod(cycles+0.35, 1.0))
 					bandW := max(48, r.W*0.46)

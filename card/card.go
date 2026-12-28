@@ -10,20 +10,43 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Card renders a standardized surface container with subtle border, 8px radius, and 12px padding.
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
+// Card renders a standardized surface container with subtle border, theme-scaled radius, and 12px padding.
 func Card(children func(), extraStyle ...s.Attr) ui.Element {
-	attrs := []s.Attr{
+	el := ui.Column().Style(
 		s.Width(s.Fill),
 		s.Padding(12),
 		s.Gap(8),
-		s.Radius(8),
+		rad(8),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 		s.Overflow(s.Clip),
+	)
+	if len(extraStyle) > 0 {
+		el.Style(extraStyle...)
 	}
-	attrs = append(attrs, extraStyle...)
-	return ui.Column().Style(attrs...).Children(children)
+	return el.Children(children)
 }
 
 // Header renders an aligned section header row with an optional icon, title, subtitle, and trailing actions.

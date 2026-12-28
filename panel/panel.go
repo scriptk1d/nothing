@@ -13,6 +13,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // Tone selects semantic accent coloring for timeline dots and step markers.
 type Tone string
 
@@ -114,7 +135,7 @@ func Accordion(items []AccordionItem, openKeys *ui.Signal[map[string]bool], opts
 	}
 	return ui.Column().Style(
 		s.Width(s.Fill),
-		s.Radius(7),
+		rad(7),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -176,7 +197,7 @@ func Accordion(items []AccordionItem, openKeys *ui.Signal[map[string]bool], opts
 								s.TextColor(s.Palette.Accent),
 								s.Background(s.Palette.Accent.Alpha(0.14)),
 								s.Padding(1, 6),
-								s.Radius(4),
+								rad(4),
 								s.Shrink(0),
 							)
 						}
@@ -221,7 +242,8 @@ type DrawerConfig struct {
 	Footer   func()
 }
 
-// Drawer mounts a reactive slide-over panel overlay with a backdrop scrim inside a Relative container.
+// Drawer mounts a reactive slide-over panel overlay with a backdrop scrim and Escape key
+// dismiss binding inside a Relative container.
 func Drawer(cfg DrawerConfig) {
 	if cfg.Open == nil {
 		return
@@ -240,6 +262,9 @@ func Drawer(cfg DrawerConfig) {
 	}
 
 	ui.Show(func() bool { return cfg.Open.Get() }, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			cfg.Open.Set(false)
+		})
 		ui.Box().
 			OnClick(func() { cfg.Open.Set(false) }).
 			Style(
@@ -271,6 +296,7 @@ func Drawer(cfg DrawerConfig) {
 				}
 
 				sheet := ui.Column().
+					Role(ui.RoleDialog).
 					OnClick(func() {}).
 					Style(posAttrs...).
 					Style(
@@ -301,9 +327,10 @@ func Drawer(cfg DrawerConfig) {
 						})
 						ui.ButtonBase().
 							Label("Close drawer").
+							Tooltip("Close (Esc)").
 							OnClick(func() { cfg.Open.Set(false) }).
 							Style(
-								s.Width(24), s.Height(24), s.Radius(4),
+								s.Width(24), s.Height(24), rad(4),
 								s.Align(s.Center), s.Justify(s.Center),
 								s.TextColor(s.Palette.TextMuted),
 								s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -314,9 +341,10 @@ func Drawer(cfg DrawerConfig) {
 							})
 					})
 
-					// Scrollable body
+					// Scrollable body constrained via s.Height(0), s.Grow(1), s.MinHeight(0)
 					ui.Column().Style(
 						s.Width(s.Fill),
+						s.Height(0),
 						s.Grow(1),
 						s.MinHeight(0),
 						s.Padding(14, 16),
@@ -401,7 +429,13 @@ func Stepper(steps []StepItem, activeIdx *ui.Signal[int], opts StepperOptions) u
 				}
 				stepNode.Children(func() {
 					ui.Box().Style(
-						s.Width(24), s.Height(24), s.Radius(12),
+						s.Width(24), s.Height(24),
+						s.Dynamic(func() s.Attr {
+							if radPx(4) <= 0 {
+								return s.Radius(0)
+							}
+							return s.Radius(12)
+						}),
 						s.Align(s.Center), s.Justify(s.Center),
 						s.Background(circleBg),
 						s.BorderWidth(1.5), s.BorderColor(circleBorder),
@@ -428,7 +462,7 @@ func Stepper(steps []StepItem, activeIdx *ui.Signal[int], opts StepperOptions) u
 					if i < cur {
 						railCol = s.Hex("#34d399").Alpha(0.65)
 					}
-					ui.Box().Style(s.Grow(1), s.MinWidth(14), s.Height(2), s.Radius(1), s.Background(railCol))
+					ui.Box().Style(s.Grow(1), s.MinWidth(14), s.Height(2), rad(1), s.Background(railCol))
 				}
 			}
 		})
@@ -455,7 +489,13 @@ func Timeline(events []TimelineEvent) ui.Element {
 				// Left rail column (dot + vertical stem)
 				ui.Column().Style(s.Width(16), s.Align(s.Center), s.Shrink(0)).Children(func() {
 					ui.Box().Style(
-						s.Width(10), s.Height(10), s.Radius(5),
+						s.Width(10), s.Height(10),
+						s.Dynamic(func() s.Attr {
+							if radPx(4) <= 0 {
+								return s.Radius(0)
+							}
+							return s.Radius(5)
+						}),
 						s.Background(dotCol),
 						s.BorderWidth(2), s.BorderColor(s.Palette.Surface),
 						s.Shrink(0),

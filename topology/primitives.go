@@ -8,6 +8,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // Self-contained vector icons and toolbar primitives so package topology can be
 // imported atomically with zero sibling dependencies on any other nothing/* package.
 var (
@@ -29,7 +50,7 @@ var (
 
 func topoPrimaryBtnSM(label string, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
-		s.Height(24), s.Padding(0, 9), s.Radius(4),
+		s.Height(24), s.Padding(0, 9), rad(4),
 		s.FontSize(11), s.FontWeight(s.Semibold),
 		s.Background(s.Palette.Accent),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
@@ -45,7 +66,7 @@ func topoPrimaryBtnSM(label string, onClick func()) ui.Element {
 
 func topoSecondaryBtnSM(label string, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
-		s.Height(24), s.Padding(0, 9), s.Radius(4),
+		s.Height(24), s.Padding(0, 9), rad(4),
 		s.FontSize(11), s.FontWeight(s.Medium),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -61,7 +82,7 @@ func topoSecondaryBtnSM(label string, onClick func()) ui.Element {
 
 func topoDangerBtnSM(label string, onClick func()) ui.Element {
 	btn := ui.Button(label).Style(
-		s.Height(24), s.Padding(0, 9), s.Radius(4),
+		s.Height(24), s.Padding(0, 9), rad(4),
 		s.FontSize(11), s.FontWeight(s.Semibold),
 		s.Background(s.Hex("#DC2626")),
 		s.BorderWidth(1), s.BorderColor(s.Hex("#DC2626")),
@@ -90,7 +111,7 @@ func topoChipBtn(text, tip string, active bool, onClick func()) ui.Element {
 		Label(text).
 		Tooltip(tip).
 		Style(
-			s.Height(24), s.Padding(0, 8), s.Radius(4),
+			s.Height(24), s.Padding(0, 8), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)),
@@ -115,7 +136,7 @@ func topoGhostIconBtn(icon *ui.SVG, labelAndTip string, active bool, onClick fun
 		Label(labelAndTip).
 		Tooltip(labelAndTip).
 		Style(
-			s.Width(24), s.Height(24), s.Radius(4),
+			s.Width(24), s.Height(24), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(bg), s.TextColor(fg),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -134,13 +155,13 @@ func topoGhostIconBtn(icon *ui.SVG, labelAndTip string, active bool, onClick fun
 func topoSearchInput(querySig *ui.Signal[string], placeholder string) ui.Element {
 	return ui.Row().Style(
 		s.Width(s.Fill), s.MinWidth(0), s.Height(26),
-		s.Padding(0, 4, 0, 7), s.Gap(5), s.Align(s.Center), s.Radius(5),
+		s.Padding(0, 4, 0, 7), s.Gap(5), s.Align(s.Center), rad(5),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.FocusWithin(s.BorderColor(s.Palette.Accent)),
 	).Children(func() {
 		ui.Icon(svgSearch).Style(s.Width(11.5), s.Height(11.5), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
-		inp := ui.TextInput(querySig).
+		inp := ui.TextInputBase(querySig).
 			Placeholder(placeholder).
 			OnTextKey(func(tk ui.TextKey) bool {
 				if tk.Key == ui.KeyEscape && querySig != nil && querySig.Peek() != "" {

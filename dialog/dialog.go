@@ -2,13 +2,35 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package dialog provides atomic, zero-sibling-dependency modal dialog styling and
-// declarative modal overlays for MyGo applications.
+// declarative modal overlays built on MyGo's native ui.DialogBase (providing Escape
+// dismiss, backdrop dismiss, modal focus trapping, and focus restoration).
 package dialog
 
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
 
 // BackdropAlpha is the standardized backdrop scrim opacity for modal dialogs.
 const BackdropAlpha = 0.60
@@ -33,7 +55,7 @@ func ApplyPanelStyle(panel ui.Element, preferredW float32) {
 		s.MaxWidth(s.Percent(95)),
 		s.MaxHeight(s.Percent(92)),
 		s.Padding(16, 20),
-		s.Radius(8),
+		rad(8),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.BorderStrong),
@@ -42,7 +64,7 @@ func ApplyPanelStyle(panel ui.Element, preferredW float32) {
 	)
 }
 
-// Config configures a declarative Modal dialog mounted via Render inside a Relative root view.
+// Config configures a declarative Modal dialog mounted via Render.
 type Config struct {
 	Open     *ui.Signal[bool]
 	Title    string
@@ -52,58 +74,54 @@ type Config struct {
 	Footer   func()
 }
 
-// Render mounts a reactive modal overlay bound to cfg.Open inside a Relative container.
+// Render mounts a reactive modal overlay bound to cfg.Open using ui.DialogBase,
+// handling Escape key dismiss, backdrop click dismiss, Tab focus trapping, and
+// automatic trigger focus restoration.
 func Render(cfg Config) {
 	if cfg.Open == nil {
 		return
 	}
-	ui.Show(func() bool { return cfg.Open.Get() }, func() {
-		ui.Box().
-			OnClick(func() { cfg.Open.Set(false) }).
-			Style(
-				s.Position(s.Absolute),
-				s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
-				s.Background(BackdropColor()),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).
-			Children(func() {
-				panel := ui.Column().OnClick(func() {}).Style(s.Gap(12))
-				ApplyPanelStyle(panel, cfg.Width)
-				panel.Children(func() {
-					if cfg.Title != "" || cfg.Subtitle != "" {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-							ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-								if cfg.Title != "" {
-									ui.Text(cfg.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-								}
-								if cfg.Subtitle != "" {
-									ui.Text(cfg.Subtitle).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-								}
-							})
-							ui.ButtonBase().
-								Label("Close dialog").
-								Tooltip("Close (Esc)").
-								OnClick(func() { cfg.Open.Set(false) }).
-								Style(
-									s.Width(24), s.Height(24), s.Radius(4),
-									s.Align(s.Center), s.Justify(s.Center),
-									s.TextColor(s.Palette.TextMuted),
-									s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-									s.Cursor(s.CursorPointer), s.Shrink(0),
-								).
-								Children(func() {
-									ui.Icon(svgClose).Style(s.Width(12), s.Height(12))
-								})
-						})
+	ui.DialogBase(cfg.Open, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			s.Padding(16),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Background(BackdropColor()),
+		)
+		panel.Style(s.Gap(12))
+		ApplyPanelStyle(panel, cfg.Width)
+
+		if cfg.Title != "" || cfg.Subtitle != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+					if cfg.Title != "" {
+						ui.Text(cfg.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 					}
-					if cfg.Body != nil {
-						cfg.Body()
-					}
-					if cfg.Footer != nil {
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(cfg.Footer)
+					if cfg.Subtitle != "" {
+						ui.Text(cfg.Subtitle).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 					}
 				})
+				ui.ButtonBase().
+					Label("Close dialog").
+					Tooltip("Close (Esc)").
+					OnClick(func() { cfg.Open.Set(false) }).
+					Style(
+						s.Width(24), s.Height(24), rad(4),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.TextColor(s.Palette.TextMuted),
+						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+						s.Cursor(s.CursorPointer), s.Shrink(0),
+					).
+					Children(func() {
+						ui.Icon(svgClose).Style(s.Width(12), s.Height(12))
+					})
 			})
+		}
+		if cfg.Body != nil {
+			cfg.Body()
+		}
+		if cfg.Footer != nil {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(cfg.Footer)
+		}
 	})
 }

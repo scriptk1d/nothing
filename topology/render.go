@@ -214,12 +214,12 @@ func renderToolbar(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID m
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
 			if g.Title != "" {
 				ui.Row().Style(
-					s.Height(24), s.Padding(0, 8), s.Radius(5),
+					s.Height(24), s.Padding(0, 8), rad(5),
 					s.Background(s.Palette.Background),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 					s.Align(s.Center), s.Gap(6), s.Shrink(0),
 				).Children(func() {
-					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Hex("#34d399")))
+					ui.Box().Style(s.Width(7), s.Height(7), rad(4), s.Background(s.Hex("#34d399")))
 					ui.Text(g.Title).Style(
 						s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.NoWrap(true),
 					)
@@ -758,7 +758,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			).Children(func() {
 				if showPill {
 					ui.Box().Style(
-						s.Padding(0, 6), s.Radius(4),
+						s.Padding(0, 6), rad(4),
 						s.Align(s.Center), s.Justify(s.Center),
 						s.Dynamic(func() s.Attr {
 							scale := float32(st.ZoomPercent.Get()) / 100.0
@@ -807,7 +807,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				} else {
 					// Unlabeled edges reveal their selection dot only when hovered or selected.
 					ui.Box().Style(
-						s.Width(9), s.Height(9), s.Radius(5),
+						s.Width(9), s.Height(9), rad(5),
 						s.Dynamic(func() s.Attr {
 							if st.SelectedEdgeID.Get() == e.ID {
 								return s.Of(s.Background(col), s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface))
@@ -1160,7 +1160,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 		buildNodeContextMenu(m, st, cfg, n)
 	}).Style(
 		s.Position(s.Absolute),
-		s.Radius(cardRadius),
+		rad(cardRadius),
 		s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.24)}),
 		s.Cursor(s.CursorGrab),
 		s.Dynamic(func() s.Attr {
@@ -1215,7 +1215,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 		if isStripe {
 			ui.Box().Style(
 				s.Position(s.Absolute), s.Left(0), s.Top(6), s.Bottom(6),
-				s.Width(3.5), s.Radius(2), s.Background(accent),
+				s.Width(3.5), rad(2), s.Background(accent),
 			)
 		}
 
@@ -1346,14 +1346,14 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 							cy := innerH + bw*0.5
 							return s.Of(
 								s.Left(cx-btnW*0.5), s.Top(cy-btnH*0.5),
-								s.Width(btnW), s.Height(btnH), s.Radius(btnH*0.5),
+								s.Width(btnW), s.Height(btnH), rad(btnH*0.5),
 							)
 						}
 						cx := innerW + bw*0.5
 						cy := innerH * 0.5
 						return s.Of(
 							s.Left(cx-btnW*0.5), s.Top(cy-btnH*0.5),
-							s.Width(btnW), s.Height(btnH), s.Radius(btnH*0.5),
+							s.Width(btnW), s.Height(btnH), rad(btnH*0.5),
 						)
 					}),
 				).Children(func() {
@@ -1397,7 +1397,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 								cy := innerH + bw*0.5
 								return s.Of(
 									s.Left(cx-d*0.5), s.Top(cy-d*0.5),
-									s.Width(d), s.Height(d), s.Radius(d*0.5),
+									s.Width(d), s.Height(d), rad(d*0.5),
 									s.Background(bg), s.BorderWidth(1.4), s.BorderColor(bCol),
 								)
 							}
@@ -1405,7 +1405,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 							cy := innerH * 0.5
 							return s.Of(
 								s.Left(cx-d*0.5), s.Top(cy-d*0.5),
-								s.Width(d), s.Height(d), s.Radius(d*0.5),
+								s.Width(d), s.Height(d), rad(d*0.5),
 								s.Background(bg), s.BorderWidth(1.4), s.BorderColor(bCol),
 							)
 						}),
@@ -1455,14 +1455,14 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 						active := cardHovered.Get() || st.ConnectMode.Get() || draft != nil
 						if draft != nil && draft.FromNodeID != n.ID {
 							return s.Of(
-								s.Width(9), s.Height(9), s.Radius(5),
+								s.Width(9), s.Height(9), rad(5),
 								s.Background(s.Hex("#34d399")),
 								s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface),
 							)
 						}
 						if active {
 							return s.Of(
-								s.Width(8), s.Height(8), s.Radius(4),
+								s.Width(8), s.Height(8), rad(4),
 								s.Background(s.Palette.Surface),
 								s.BorderWidth(1.6), s.BorderColor(accent),
 							)
@@ -1558,7 +1558,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 						active := cardHovered.Get() || st.ConnectMode.Get() || st.ConnectDraft.Get() != nil
 						if active {
 							return s.Of(
-								s.Width(9), s.Height(9), s.Radius(5),
+								s.Width(9), s.Height(9), rad(5),
 								s.Background(accent),
 								s.BorderWidth(1.6), s.BorderColor(s.Palette.Surface),
 							)
@@ -1742,7 +1742,7 @@ func renderFloatingStats(cfg Config, g *Graph, tree LayoutGraph) {
 	}
 	ui.Row().Style(
 		s.Position(s.Absolute), s.Left(10), s.Top(8), s.MaxWidth(s.Percent(96)),
-		s.Height(24), s.Padding(0, 8), s.Radius(6),
+		s.Height(24), s.Padding(0, 8), rad(6),
 		s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -1764,7 +1764,7 @@ func renderFloatingStats(cfg Config, g *Graph, tree LayoutGraph) {
 				dotCol = s.Hex("#34d399")
 			}
 			ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol))
+				ui.Box().Style(s.Width(6), s.Height(6), rad(3), s.Background(dotCol))
 				ui.Text(statusText).Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(dotCol), s.NoWrap(true))
 			})
 		}
@@ -1778,7 +1778,7 @@ func renderFloatingNodePalette(st *State, cfg Config) {
 	}
 	ui.Row().Style(
 		s.Position(s.Absolute), s.Left(10), s.Top(36),
-		s.Height(24), s.Padding(0, 8), s.Radius(6),
+		s.Height(24), s.Padding(0, 8), rad(6),
 		s.Align(s.Center), s.Gap(6),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -1791,13 +1791,13 @@ func renderFloatingNodePalette(st *State, cfg Config) {
 			ui.Row().OnClick(func() {
 				spawnTemplateAtCenter(st, cfg, t)
 			}).Style(
-				s.Height(18), s.Padding(0, 6), s.Radius(4),
+				s.Height(18), s.Padding(0, 6), rad(4),
 				s.Align(s.Center), s.Gap(4),
 				s.Background(col.Alpha(0.12)),
 				s.BorderWidth(1), s.BorderColor(col.Alpha(0.45)),
 				s.Cursor(s.CursorPointer),
 			).Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col))
+				ui.Box().Style(s.Width(6), s.Height(6), rad(3), s.Background(col))
 				ui.Text(t.Label).Style(s.FontSize(9.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.NoWrap(true))
 			})
 		}
@@ -1807,7 +1807,7 @@ func renderFloatingNodePalette(st *State, cfg Config) {
 func renderFloatingLegend(st *State, legend []LegendItem) {
 	ui.Row().Style(
 		s.Position(s.Absolute),
-		s.Height(24), s.Padding(0, 10), s.Radius(6),
+		s.Height(24), s.Padding(0, 10), rad(6),
 		s.Align(s.Center), s.Gap(10),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -1822,7 +1822,7 @@ func renderFloatingLegend(st *State, legend []LegendItem) {
 		for _, item := range legend {
 			col := ToneColor(item.Tone)
 			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				ui.Box().Style(s.Width(10), s.Height(2), s.Radius(1), s.Background(col))
+				ui.Box().Style(s.Width(10), s.Height(2), rad(1), s.Background(col))
 				ui.Text(item.Label).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
 			})
 		}
@@ -1832,7 +1832,7 @@ func renderFloatingLegend(st *State, legend []LegendItem) {
 func renderFloatingZoom(st *State, cfg Config, tree LayoutGraph) {
 	ui.Row().Style(
 		s.Position(s.Absolute), s.Left(10), s.Bottom(10),
-		s.Height(28), s.Padding(0, 8), s.Radius(6),
+		s.Height(28), s.Padding(0, 8), rad(6),
 		s.Align(s.Center), s.Gap(6),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -2128,7 +2128,7 @@ func renderJSONModal(st *State, cfg Config) {
 		s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
 		ui.Column().OnClick(func() {}).Style(
-			s.Width(540), s.Height(420), s.Radius(12), s.Padding(16), s.Gap(10),
+			s.Width(540), s.Height(420), rad(12), s.Padding(16), s.Gap(10),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
 			s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(0, 0, 0, 0.42)}),
@@ -2144,7 +2144,7 @@ func renderJSONModal(st *State, cfg Config) {
 			})
 
 			ui.TextInput(st.JSONDraft).Placeholder("Paste topology JSON here...").Style(
-				s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(10), s.Radius(8),
+				s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(10), rad(8),
 				s.FontSize(11), s.Background(s.Palette.Background), s.TextColor(s.Palette.Text),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			)

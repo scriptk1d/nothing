@@ -15,6 +15,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 var (
 	svgCalendar = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16"><path d="M4.5 1.5h1.2v1.5h4.6V1.5h1.2V3h1.75A1.75 1.75 0 0 1 15 4.75v8.5A1.75 1.75 0 0 1 13.25 15h-10.5A1.75 1.75 0 0 1 1 13.25v-8.5A1.75 1.75 0 0 1 2.75 3H4.5zm-1.75 3a.25.25 0 0 0-.25.25V6h11V4.75a.25.25 0 0 0-.25-.25zm-.25 2.75v6c0 .14.11.25.25.25h10.5a.25.25 0 0 0 .25-.25v-6z"/></svg>`))
@@ -205,7 +226,7 @@ func Calendar(selected *ui.Signal[string], opts CalendarOptions) ui.Element {
 			Tooltip(tip).
 			OnClick(onClick).
 			Style(
-				s.Width(24), s.Height(24), s.Radius(4),
+				s.Width(24), s.Height(24), rad(4),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -220,7 +241,7 @@ func Calendar(selected *ui.Signal[string], opts CalendarOptions) ui.Element {
 		s.Width(236),
 		s.Padding(10),
 		s.Gap(6),
-		s.Radius(8),
+		rad(8),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -266,7 +287,7 @@ func Calendar(selected *ui.Signal[string], opts CalendarOptions) ui.Element {
 							}
 						}).
 						Style(
-							s.Height(20), s.Padding(0, 6), s.Radius(4),
+							s.Height(20), s.Padding(0, 6), rad(4),
 							s.Align(s.Center), s.Justify(s.Center),
 							s.Background(s.Palette.Background),
 							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
@@ -341,7 +362,7 @@ func Calendar(selected *ui.Signal[string], opts CalendarOptions) ui.Element {
 							Style(
 								s.Grow(1), s.Basis(0),
 								s.Height(26),
-								s.Radius(5),
+								rad(5),
 								s.Align(s.Center), s.Justify(s.Center),
 								s.Background(bg),
 								s.BorderWidth(1), s.BorderColor(borderCol),
@@ -391,7 +412,7 @@ func DatePicker(selected *ui.Signal[string], opts DatePickerOptions) ui.Element 
 			s.Height(28),
 			s.Padding(0, 8),
 			s.Gap(6),
-			s.Radius(5),
+			rad(5),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Background(s.Palette.Background),
@@ -422,7 +443,7 @@ func DatePicker(selected *ui.Signal[string], opts DatePickerOptions) ui.Element 
 	ui.Popover(anchor, openSig, func(panel ui.Element) {
 		panel.Style(
 			s.Padding(0),
-			s.Radius(8),
+			rad(8),
 			s.Background(s.Transparent),
 			s.Shadow(s.BoxShadow{Y: 10, Blur: 26, Color: s.RGBA(0, 0, 0, 0.42)}),
 		)
@@ -468,7 +489,7 @@ func TimePicker(selected *ui.Signal[string], opts TimePickerOptions) ui.Element 
 			s.Height(28),
 			s.Padding(0, 8),
 			s.Gap(6),
-			s.Radius(5),
+			rad(5),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Background(s.Palette.Background),
@@ -494,7 +515,7 @@ func TimePicker(selected *ui.Signal[string], opts TimePickerOptions) ui.Element 
 		panel.Style(
 			s.Width(172),
 			s.Padding(8),
-			s.Radius(8),
+			rad(8),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.BorderStrong),
@@ -536,7 +557,7 @@ func TimePicker(selected *ui.Signal[string], opts TimePickerOptions) ui.Element 
 							Label(fmt.Sprintf("%02d", hh)).
 							OnClick(func() { setHM(hh, curM) }).
 							Style(
-								s.Width(s.Fill), s.Height(22), s.Radius(4),
+								s.Width(s.Fill), s.Height(22), rad(4),
 								s.Align(s.Center), s.Justify(s.Center),
 								s.Background(bg), s.TextColor(fg),
 								s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -569,7 +590,7 @@ func TimePicker(selected *ui.Signal[string], opts TimePickerOptions) ui.Element 
 								openSig.Set(false)
 							}).
 							Style(
-								s.Width(s.Fill), s.Height(22), s.Radius(4),
+								s.Width(s.Fill), s.Height(22), rad(4),
 								s.Align(s.Center), s.Justify(s.Center),
 								s.Background(bg), s.TextColor(fg),
 								s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -618,7 +639,7 @@ func DateRangePicker(startSig, endSig *ui.Signal[string], opts DateRangeOptions)
 			s.Height(28),
 			s.Padding(0, 8),
 			s.Gap(6),
-			s.Radius(5),
+			rad(5),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Background(s.Palette.Background),
@@ -652,7 +673,7 @@ func DateRangePicker(startSig, endSig *ui.Signal[string], opts DateRangeOptions)
 	ui.Popover(anchor, openSig, func(panel ui.Element) {
 		panel.Style(
 			s.Padding(10),
-			s.Radius(8),
+			rad(8),
 			s.Background(s.Palette.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.BorderStrong),
@@ -679,7 +700,7 @@ func DateRangePicker(startSig, endSig *ui.Signal[string], opts DateRangeOptions)
 							}
 						}).
 						Style(
-							s.Width(s.Fill), s.Height(24), s.Padding(0, 8), s.Radius(4),
+							s.Width(s.Fill), s.Height(24), s.Padding(0, 8), rad(4),
 							s.Align(s.Center), s.Justify(s.Start),
 							s.Background(s.Palette.Background),
 							s.BorderWidth(1), s.BorderColor(s.Palette.Border),

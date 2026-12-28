@@ -13,6 +13,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/DefaultRadius))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
 // CustomSpec is a JSON/TOML-serializable 16-color ANSI palette theme definition.
 type CustomSpec struct {
 	Name       string     `json:"name"`
@@ -325,7 +346,47 @@ type EditorOptions struct {
 	OnApply func(spec CustomSpec)
 }
 
+func editorTextField(sig *ui.Signal[string], mono bool) {
+	var inp *ui.TextInputElement
+	ui.Row().
+		OnClick(func() {
+			if inp != nil {
+				inp.Focus()
+			}
+		}).
+		Style(
+			s.Grow(1),
+			s.MinWidth(0),
+			s.Height(26),
+			s.Padding(0, 8),
+			s.Align(s.Center),
+			rad(4),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+			s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+			s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+			s.Cursor(s.CursorText),
+		).
+		Children(func() {
+			inp = ui.TextInputBase(sig)
+			attrs := []s.Attr{
+				s.Width(s.Fill),
+				s.MinWidth(0),
+				s.MinHeight(0),
+				s.FontSize(11),
+				s.TextColor(s.Palette.Text),
+			}
+			if mono {
+				attrs = append(attrs, s.Font("monospace"))
+			}
+			inp.Style(attrs...)
+			inp.FocusRing(false)
+		})
+}
+
 // RenderEditor mounts a visual 16-color ANSI theme editor with preset cloning,
+// global corner-radius token selector (0px Sharp / 4px Compact / 8px Rounded),
 // interactive 2x8 swatch grid, curated quick-pick colors, live preview, and JSON/TOML importer.
 func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 	if st == nil {
@@ -342,11 +403,12 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 			bc = s.Palette.Accent
 		}
 		ui.ButtonBase().
+			Label(label).
 			OnClick(onClick).
 			Style(
 				s.Height(24),
 				s.Padding(0, 8),
-				s.Radius(4),
+				rad(4),
 				s.Align(s.Center),
 				s.Justify(s.Center),
 				s.Background(bg),
@@ -362,33 +424,46 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 		ui.Column().Style(s.Gap(3), s.Width(width)).Children(func() {
 			ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-				ui.Dynamic(func() {
-					hexV := NormalizeHex(sig.Get(), fallback)
-					ui.Box().Style(
-						s.Width(20),
-						s.Height(20),
-						s.Radius(4),
-						s.Background(s.Hex(hexV)),
-						s.BorderWidth(1),
-						s.BorderColor(s.Palette.BorderStrong),
-						s.Shrink(0),
-					)
-				})
-				ui.TextInput(sig).Style(s.Font("monospace"), s.Grow(1), s.MinWidth(0))
+				ui.Box().Style(
+					s.Width(20),
+					s.Height(20),
+					rad(4),
+					s.Dynamic(func() s.Attr {
+						hexV := NormalizeHex(sig.Get(), fallback)
+						return s.Background(s.Hex(hexV))
+					}),
+					s.BorderWidth(1),
+					s.BorderColor(s.Palette.BorderStrong),
+					s.Shrink(0),
+				)
+				editorTextField(sig, true)
 			})
 		})
 	}
 
 	ui.Column().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
-		// 1-Click Clone from Presets
-		ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Wrap(true), s.Width(s.Fill)).Children(func() {
-			ui.Text("Clone Preset:").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-			for _, item := range presetCloneSpecs {
-				tpl := item
-				chipBtn(tpl.Name, false, func() {
-					cloned := tpl
-					cloned.Name = tpl.Name + " Custom"
-					st.LoadSpec(cloned)
+		// Row 1: 1-Click Clone from Presets + Global Corner Radius Token Switcher
+		ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center), s.Wrap(true), s.Gap(8), s.Width(s.Fill)).Children(func() {
+			ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				ui.Text("Clone Preset:").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				for _, item := range presetCloneSpecs {
+					tpl := item
+					chipBtn(tpl.Name, false, func() {
+						cloned := tpl
+						cloned.Name = tpl.Name + " Custom"
+						st.LoadSpec(cloned)
+					})
+				}
+			})
+			if mgr != nil {
+				ui.Dynamic(func() {
+					curR := mgr.Radius.Get()
+					ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+						ui.Text("Corner Radius:").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+						chipBtn("0px Sharp", curR == 0, func() { mgr.SetRadius(RadiusSharp) })
+						chipBtn("4px Compact", curR > 0 && curR <= 5, func() { mgr.SetRadius(RadiusCompact) })
+						chipBtn("8px Rounded", curR > 5, func() { mgr.SetRadius(RadiusRounded) })
+					})
 				})
 			}
 		})
@@ -397,7 +472,7 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 		ui.Row().Style(s.Gap(8), s.Align(s.End), s.Wrap(true), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(140)).Children(func() {
 				ui.Text("Theme Name").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-				ui.TextInput(st.NameDraft).Style(s.Width(s.Fill))
+				editorTextField(st.NameDraft, false)
 			})
 			renderColorField("Background", st.BgDraft, "#1e1e2e", 125)
 			renderColorField("Foreground", st.FgDraft, "#cdd6f4", 125)
@@ -411,7 +486,7 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 				s.Grow(1),
 				s.Padding(8, 10),
 				s.Gap(6),
-				s.Radius(5),
+				rad(5),
 				s.Background(s.Palette.Background),
 				s.BorderWidth(1),
 				s.BorderColor(s.Palette.Border),
@@ -450,7 +525,7 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 										s.Grow(1),
 										s.Basis(0),
 										s.Height(26),
-										s.Radius(4),
+										rad(4),
 										s.Background(s.Hex(colHex)),
 										s.BorderWidth(bw),
 										s.BorderColor(bc),
@@ -470,7 +545,7 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 								Style(
 									s.Width(16),
 									s.Height(16),
-									s.Radius(3),
+									rad(3),
 									s.Background(s.Hex(sw)),
 									s.BorderWidth(1),
 									s.BorderColor(s.Palette.BorderStrong),
@@ -481,7 +556,7 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 				})
 
 				ui.Show(func() bool { return st.ShowRaw.Get() }, func() {
-					ui.TextInput(st.AnsiCSV).Style(s.Font("monospace"), s.FontSize(11), s.Width(s.Fill))
+					editorTextField(st.AnsiCSV, true)
 				})
 			})
 
@@ -497,7 +572,7 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 					s.Shrink(0),
 					s.Padding(10, 12),
 					s.Gap(4),
-					s.Radius(5),
+					rad(5),
 					s.Background(s.Hex(bg)),
 					s.BorderWidth(1),
 					s.BorderColor(s.Palette.BorderStrong),
@@ -521,10 +596,38 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 		// Optional Raw JSON/TOML Paste Importer
 		ui.Show(func() bool { return st.ShowRaw.Get() }, func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.End), s.Width(s.Fill)).Children(func() {
-				ui.TextArea(st.ImportRawText).
-					Placeholder("Paste JSON or TOML/Ghostty color scheme...").
-					Style(s.Font("monospace"), s.Height(60), s.Grow(1))
-				ui.Button("Import").OnClick(func() {
+				var ta *ui.TextAreaElement
+				ui.Box().
+					OnClick(func() {
+						if ta != nil {
+							ta.Focus()
+						}
+					}).
+					Style(
+						s.Grow(1),
+						s.Height(64),
+						s.Padding(6, 8),
+						rad(4),
+						s.Background(s.Palette.Background),
+						s.BorderWidth(1),
+						s.BorderColor(s.Palette.Border),
+						s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+					).
+					Children(func() {
+						ta = ui.TextAreaBase(st.ImportRawText).
+							Placeholder("Paste JSON or TOML/Ghostty color scheme...")
+						ta.Style(
+							s.Width(s.Fill),
+							s.Height(s.Fill),
+							s.MinWidth(0),
+							s.MinHeight(0),
+							s.Font("monospace"),
+							s.FontSize(11),
+							s.TextColor(s.Palette.Text),
+						)
+						ta.FocusRing(false)
+					})
+				ui.Button("Import").Style(rad(4)).OnClick(func() {
 					spec, err := ParseFlexible(st.ImportRawText.Peek())
 					if err != nil {
 						st.Status.Set(err.Error())
@@ -552,7 +655,7 @@ func RenderEditor(mgr *Manager, st *EditorState, opts EditorOptions) {
 					ui.Box()
 				}
 			})
-			ui.PrimaryButton("Apply Custom Theme").OnClick(func() {
+			ui.PrimaryButton("Apply Custom Theme").Style(rad(5)).OnClick(func() {
 				spec := st.BuildSpec()
 				if mgr != nil {
 					mgr.SetPalette(spec.ToPaletteTheme())

@@ -9,12 +9,96 @@ package form
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func radPx(base float32) float32 {
+	c := ui.Current()
+	if c == nil {
+		return base
+	}
+	th := c.Theme()
+	if th == nil {
+		return base
+	}
+	if th.Radius <= 0 {
+		return 0
+	}
+	return max(0, base*(th.Radius/4.0))
+}
+
+func rad(base float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		return s.Radius(radPx(base))
+	})
+}
+
+var (
+	svgChevronDown = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>`))
+	svgCheck = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg>`))
+	svgMinus = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M3.25 7.25h9.5v1.5h-9.5z"/></svg>`))
+	svgPlus = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M7.25 2.5h1.5v4.75h4.75v1.5H8.75v4.75h-1.5V8.75H2.5v-1.5h4.75z"/></svg>`))
+	svgEye = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M8 3C4.36 3 1.58 5.46.6 8c.98 2.54 3.76 5 7.4 5s6.42-2.46 7.4-5c-.98-2.54-3.76-5-7.4-5zm0 8.2A3.2 3.2 0 1 1 8 4.8a3.2 3.2 0 0 1 0 6.4zm0-5A1.8 1.8 0 1 0 8 9.8 1.8 1.8 0 0 0 8 6.2z"/></svg>`))
+	svgEyeOff = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16"><path d="M2.22 1.72a.75.75 0 0 0-1.06 1.06l2.03 2.03C1.96 5.72 1.05 6.84.6 8c.98 2.54 3.76 5 7.4 5 1.48 0 2.83-.41 3.99-1.08l1.79 1.79a.75.75 0 1 0 1.06-1.06zM8 11.2A3.2 3.2 0 0 1 4.8 8c0-.53.13-1.03.36-1.47l1.15 1.15a1.8 1.8 0 0 0 2.01 2.01l1.15 1.15c-.44.23-.94.36-1.47.36zM8 3c-1.15 0-2.22.25-3.18.68l1.23 1.23A3.2 3.2 0 0 1 11.2 8c0 .69-.22 1.33-.59 1.85l1.88 1.88C13.79 10.74 14.82 9.45 15.4 8c-.98-2.54-3.76-5-7.4-5z"/></svg>`))
+)
+
+type smoothTween struct {
+	from, to, shown float32
+	start           time.Time
+	turned          bool
+}
+
+func newSmoothTween(initial bool) *smoothTween {
+	v := float32(0)
+	if initial {
+		v = 1
+	}
+	return &smoothTween{from: v, to: v, shown: v}
+}
+
+func (k *smoothTween) set(on bool) {
+	to := float32(0)
+	if on {
+		to = 1
+	}
+	if to == k.to {
+		return
+	}
+	k.from, k.to, k.turned = k.shown, to, true
+}
+
+func (k *smoothTween) at(p *ui.Painter, d time.Duration) float32 {
+	if k.turned {
+		k.turned, k.start = false, p.Now()
+	}
+	elapsed := p.Now().Sub(k.start)
+	if k.from == k.to || elapsed >= d || p.ReduceMotion() {
+		k.from, k.shown = k.to, k.to
+		return k.to
+	}
+	f := float32(elapsed) / float32(d)
+	if f < 0 {
+		f = 0
+	} else if f > 1 {
+		f = 1
+	}
+	f = 1 - (1-f)*(1-f)*(1-f)
+	p.AnimationFrame()
+	k.shown = k.from + (k.to-k.from)*f
+	return k.shown
+}
 
 // FieldKind selects the UI control rendered for a FieldSpec.
 type FieldKind string
@@ -174,7 +258,7 @@ func (st *State) Int(key string, fallback int) int {
 	return n
 }
 
-// Values returns a snapshot map of all field keys to their current string values (tracking signal reads when reactive is true).
+// Values returns a non-reactive snapshot map of all field keys to their current string values.
 func (st *State) Values() map[string]string {
 	out := make(map[string]string, len(st.values))
 	for k, sig := range st.values {
@@ -234,7 +318,7 @@ func (st *State) ValidateField(key string) bool {
 		st.ErrorSignal(key).Set(f.Label + " is required")
 		return false
 	}
-	if f.Kind == FieldNumber && val != "" {
+	if (f.Kind == FieldNumber || f.Kind == FieldSlider) && val != "" {
 		num, err := strconv.ParseFloat(val, 64)
 		if err != nil {
 			st.ErrorSignal(key).Set(f.Label + " must be a number")
@@ -402,7 +486,7 @@ func RenderWizard(st *State, opts WizardOptions) ui.Element {
 		ui.Dynamic(func() {
 			curStep := st.ActiveStep.Get()
 			ui.Row().Style(
-				s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.Radius(6),
+				s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), rad(6),
 				s.Align(s.Center), s.Background(s.Palette.Surface),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			).Children(func() {
@@ -434,7 +518,7 @@ func RenderWizard(st *State, opts WizardOptions) ui.Element {
 						Style(s.Align(s.Center), s.Gap(6), s.Cursor(s.CursorPointer)).
 						Children(func() {
 							ui.Box().Style(
-								s.Width(20), s.Height(20), s.Radius(10),
+								s.Width(20), s.Height(20), rad(10),
 								s.Align(s.Center), s.Justify(s.Center),
 								s.Background(badgeBg), s.BorderWidth(1), s.BorderColor(badgeBd),
 							).Children(func() {
@@ -520,7 +604,7 @@ func renderSectionCard(st *State, sec Section) {
 		s.Width(s.Fill),
 		s.Padding(12, 14),
 		s.Gap(10),
-		s.Radius(8),
+		rad(8),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
@@ -534,17 +618,98 @@ func renderSectionCard(st *State, sec Section) {
 			})
 		}
 
-		ui.Dynamic(func() {
-			vals := st.valuesReactive()
-			ui.Column().Style(s.Width(s.Fill), s.Gap(9)).Children(func() {
-				for _, fieldItem := range sec.Fields {
-					f := fieldItem
-					if f.VisibleWhen != nil && !f.VisibleWhen(vals) {
-						continue
-					}
+		// Stably mount unconditional fields and wrap ONLY conditional fields in ui.Show
+		// so typing in any text/number/textarea field never remounts sibling or focused inputs!
+		ui.Column().Style(s.Width(s.Fill), s.Gap(9)).Children(func() {
+			for _, fieldItem := range sec.Fields {
+				f := fieldItem
+				if f.VisibleWhen != nil {
+					ui.Show(func() bool {
+						return f.VisibleWhen(st.valuesReactive())
+					}, func() {
+						renderFieldControl(st, f)
+					})
+				} else {
 					renderFieldControl(st, f)
 				}
+			}
+		})
+	})
+}
+
+func renderFormSwitch(st *State, f FieldSpec, sig *ui.Signal[string]) {
+	boolSig := ui.NewSignal(strings.EqualFold(sig.Peek(), "true"))
+	ui.Watch(sig.Get, func(v, _ string) {
+		want := strings.EqualFold(v, "true")
+		if boolSig.Peek() != want {
+			boolSig.Set(want)
+		}
+	})
+
+	el := ui.SwitchBase(boolSig).
+		Label("form-field:"+f.Key).
+		FocusRing(false).
+		OnChange(func() {
+			if boolSig.Peek() {
+				st.Set(f.Key, "true")
+			} else {
+				st.Set(f.Key, "false")
+			}
+		}).
+		Style(
+			s.Direction(s.Horizontal),
+			s.Align(s.Center),
+			s.Cursor(s.CursorPointer),
+			s.Shrink(0),
+		)
+
+	tw := newSmoothTween(boolSig.Peek())
+	el.Children(func() {
+		track := ui.Box().
+			Style(
+				s.Width(36),
+				s.Height(20),
+				s.Shrink(0),
+			).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				t := p.Theme()
+				pos := tw.at(p, 140*time.Millisecond)
+				offCol := t.Resolve(t.BorderStrong)
+				if offCol.A == 0 {
+					offCol = t.Resolve(t.Border).Mix(t.Resolve(t.Text), 0.18)
+				}
+				onCol := t.Resolve(t.Accent)
+				trackCol := offCol.Mix(onCol, pos)
+
+				const inset = float32(2)
+				d := r.H - inset*2
+				radius := r.H * 0.5
+				knobRad := d * 0.5
+				ringRad := radius + 2
+				if t.Radius <= 0 {
+					radius, knobRad, ringRad = 0, 0, 0
+				}
+				p.Fill(r, trackCol, radius)
+				if pos < 0.99 {
+					p.Border(r, t.Resolve(t.BorderStrong).Alpha((1-pos)*0.55), 1, radius)
+				}
+				if el.FocusVisible() {
+					p.Border(ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}, onCol.Alpha(0.75), 1.8, ringRad)
+				}
+				travel := max(0, r.W-r.H)
+				kx := r.X + inset + pos*travel
+				ky := r.Y + inset
+				knob := ui.Rect{X: kx, Y: ky, W: d, H: d}
+				p.Shadow(knob, knobRad, 0, 1, 2.5, 0, s.RGBA(0, 0, 0, 0.28))
+				p.Fill(knob, s.RGB(255, 255, 255), knobRad)
 			})
+		ui.Effect(func() {
+			tw.set(boolSig.Get())
+			_ = el.FocusVisible()
+			if c := ui.Current(); c != nil {
+				_ = c.Theme()
+			}
+			track.Repaint()
 		})
 	})
 }
@@ -563,39 +728,7 @@ func renderFieldControl(st *State, f FieldSpec) {
 					ui.Text(f.Description).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 				}
 			})
-			ui.Dynamic(func() {
-				on := strings.EqualFold(sig.Get(), "true")
-				bg := s.Palette.Background
-				bd := s.Palette.BorderStrong
-				knobX := float32(2)
-				if on {
-					bg = s.Palette.Accent
-					bd = s.Palette.Accent
-					knobX = 16
-				}
-				ui.ButtonBase().
-					Label("form-field:"+f.Key).
-					OnClick(func() {
-						if strings.EqualFold(sig.Peek(), "true") {
-							st.Set(f.Key, "false")
-						} else {
-							st.Set(f.Key, "true")
-						}
-					}).
-					Style(
-						s.Width(32), s.Height(18), s.Radius(9),
-						s.Position(s.Relative),
-						s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
-						s.Cursor(s.CursorPointer), s.Shrink(0),
-					).
-					Children(func() {
-						ui.Box().Style(
-							s.Position(s.Absolute), s.Left(knobX), s.Top(2),
-							s.Width(12), s.Height(12), s.Radius(6),
-							s.Background(s.Hex("#ffffff")),
-						)
-					})
-			})
+			renderFormSwitch(st, f, sig)
 		})
 		return
 	}
@@ -613,51 +746,345 @@ func renderFieldControl(st *State, f FieldSpec) {
 		})
 
 		switch f.Kind {
-		case FieldSegmented, FieldSelect:
-			ui.Dynamic(func() {
-				cur := sig.Get()
-				ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Wrap(true)).Children(func() {
+		case FieldSegmented:
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Wrap(true)).Children(func() {
+				for _, choiceItem := range f.Choices {
+					ch := choiceItem
+					ui.ButtonBase().
+						Label("form-choice:"+f.Key+":"+ch.Key).
+						OnClick(func() {
+							st.Set(f.Key, ch.Key)
+						}).
+						Style(
+							s.Height(26), s.Padding(0, 10), rad(5),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.BorderWidth(1),
+							s.Hover(s.BorderColor(s.Palette.Accent)),
+							s.Cursor(s.CursorPointer),
+							s.Dynamic(func() s.Attr {
+								if sig.Get() == ch.Key {
+									return s.Of(
+										s.Background(s.Palette.Accent.Alpha(0.16)),
+										s.BorderColor(s.Palette.Accent),
+										s.TextColor(s.Palette.Accent),
+									)
+								}
+								return s.Of(
+									s.Background(s.Palette.Background),
+									s.BorderColor(s.Palette.Border),
+									s.TextColor(s.Palette.TextMuted),
+								)
+							}),
+						).
+						Children(func() {
+							ui.Text(ch.Label).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.SingleLine(true))
+						})
+				}
+			})
+
+		case FieldSelect:
+			parts := ui.SelectBase(sig)
+			parts.Trigger.
+				Label("form-field:"+f.Key).
+				OnChange(func() {
+					_ = st.ValidateField(f.Key)
+					st.bump()
+				}).
+				Style(
+					s.Width(s.Fill), s.Height(28), s.Padding(0, 9), s.Gap(6), rad(5),
+					s.Align(s.Center), s.Justify(s.SpaceBetween),
+					s.Background(s.Palette.Background),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+					s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+					s.Focused(s.BorderColor(s.Palette.Accent)),
+					s.Cursor(s.CursorPointer),
+				).
+				Children(func() {
+					ui.Dynamic(func() {
+						cur := sig.Get()
+						display := cur
+						for _, ch := range f.Choices {
+							if ch.Key == cur {
+								display = ch.Label
+								break
+							}
+						}
+						if display == "" {
+							display = "Select..."
+						}
+						ui.Text(display).Style(
+							s.Grow(1), s.MinWidth(0), s.FontSize(11.5),
+							s.TextColor(s.Palette.Text), s.SingleLine(true),
+						)
+						ui.Icon(svgChevronDown).Style(
+							s.Width(11), s.Height(11), s.TextColor(s.Palette.TextMuted), s.Shrink(0),
+						)
+					})
+				})
+			parts.Popup(func(panel ui.Element) {
+				panel.Style(
+					s.MinWidth(216), s.MaxHeight(240), s.Padding(4), rad(6),
+					s.Background(s.Palette.Surface),
+					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+					s.Shadow(s.BoxShadow{Y: 8, Blur: 22, Color: s.RGBA(0, 0, 0, 0.36)}),
+					s.Overflow(s.Scroll),
+				)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					for _, choiceItem := range f.Choices {
 						ch := choiceItem
-						active := cur == ch.Key
-						formChoiceChip(ch.Label, "form-choice:"+f.Key+":"+ch.Key, active, func() {
-							st.Set(f.Key, ch.Key)
-						})
+						parts.Item(ch.Key).
+							Label("form-choice:"+f.Key+":"+ch.Key).
+							Style(
+								s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Gap(6),
+								rad(4), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.Dynamic(func() s.Attr {
+									if sig.Get() == ch.Key {
+										return s.Background(s.Palette.Accent.Alpha(0.14))
+									}
+									return s.Background(s.Transparent)
+								}),
+								s.Hover(s.Background(s.Palette.SurfaceHover)),
+								s.Focused(s.Background(s.Palette.SurfaceHover)),
+								s.Cursor(s.CursorPointer),
+							).
+							Children(func() {
+								ui.Dynamic(func() {
+									isSel := sig.Get() == ch.Key
+									fg := s.Palette.Text
+									if isSel {
+										fg = s.Palette.Accent
+									}
+									ui.Text(ch.Label).Style(s.Grow(1), s.FontSize(11.5), s.TextColor(fg), s.SingleLine(true))
+									if isSel {
+										ui.Icon(svgCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Accent))
+									}
+								})
+							})
 					}
 				})
 			})
 
+		case FieldSlider:
+			minV, maxV := f.Min, f.Max
+			if maxV <= minV {
+				minV, maxV = 0, 100
+			}
+			stepV := f.Step
+			valSig := ui.NewSignal(func() float64 {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(sig.Peek()), 64); err == nil {
+					return max(minV, min(maxV, v))
+				}
+				return minV
+			}())
+			ui.Watch(sig.Get, func(raw, _ string) {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
+					clamped := max(minV, min(maxV, v))
+					if math.Abs(valSig.Peek()-clamped) > 1e-6 {
+						valSig.Set(clamped)
+					}
+				}
+			})
+			formatVal := func(v float64) string {
+				if stepV >= 1 || (stepV == 0 && math.Floor(v) == v) {
+					return strconv.FormatInt(int64(math.Round(v)), 10)
+				}
+				return strconv.FormatFloat(v, 'f', 2, 64)
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				var sl ui.Element
+				if stepV > 0 {
+					sl = ui.StepSlider(valSig, minV, maxV, stepV)
+				} else {
+					sl = ui.Slider(valSig, minV, maxV)
+				}
+				sl.Label("form-field:"+f.Key).
+					OnChange(func() {
+						st.Set(f.Key, formatVal(valSig.Peek()))
+					}).
+					Style(s.Grow(1), s.MinWidth(80))
+				ui.Text(func() string {
+					return formatVal(valSig.Get())
+				}).Style(
+					s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Accent),
+					s.Background(s.Palette.Background), s.Padding(2, 6), rad(4),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shrink(0),
+				)
+			})
+
+		case FieldNumber:
+			step := f.Step
+			if step <= 0 {
+				step = 1
+			}
+			nudge := func(delta float64) {
+				cur, err := strconv.ParseFloat(strings.TrimSpace(sig.Peek()), 64)
+				if err != nil {
+					cur = f.Min
+				}
+				next := cur + delta
+				if f.Min != 0 || f.Max != 0 {
+					next = max(f.Min, min(f.Max, next))
+				}
+				var formatted string
+				if math.Floor(step) == step && math.Floor(next) == next {
+					formatted = strconv.FormatInt(int64(math.Round(next)), 10)
+				} else {
+					formatted = strconv.FormatFloat(next, 'f', -1, 64)
+				}
+				st.Set(f.Key, formatted)
+			}
+			var inp *ui.TextInputElement
+			ui.Row().
+				OnClick(func() {
+					if inp != nil {
+						inp.Focus()
+					}
+				}).
+				Style(
+					s.Width(s.Fill), s.Height(28), s.Padding(0, 4, 0, 9), s.Gap(4),
+					s.Align(s.Center), rad(5), s.Background(s.Palette.Background),
+					s.BorderWidth(1),
+					s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+					s.Dynamic(func() s.Attr {
+						if errSig.Get() != "" {
+							return s.BorderColor(s.Hex("#f43f5e"))
+						}
+						return s.BorderColor(s.Palette.Border)
+					}),
+				).Children(func() {
+				inp = ui.TextInputBase(sig).
+					OnChange(func() {
+						_ = st.ValidateField(f.Key)
+						st.bump()
+					})
+				if f.Placeholder != "" {
+					inp.Placeholder(f.Placeholder)
+				}
+				inp.Label("form-field:" + f.Key)
+				inp.Style(
+					s.Grow(1), s.Basis(0), s.MinWidth(0),
+					s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.Text),
+					s.BorderWidth(0), s.Background(s.Transparent), s.Padding(2, 0),
+				)
+				inp.FocusRing(false)
+
+				stepBtn := func(lbl string, ic *ui.SVG, delta float64) {
+					ui.ButtonBase().
+						KeepFocus().
+						Label(lbl).
+						OnClick(func() { nudge(delta) }).
+						Style(
+							s.Width(20), s.Height(20), rad(4),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Background(s.Palette.Surface),
+							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							s.TextColor(s.Palette.TextMuted),
+							s.Hover(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text)),
+							s.Cursor(s.CursorPointer), s.Shrink(0),
+						).
+						Children(func() {
+							ui.Icon(ic).Style(s.Width(10), s.Height(10))
+						})
+				}
+				stepBtn("Decrease "+f.Label, svgMinus, -step)
+				stepBtn("Increase "+f.Label, svgPlus, step)
+			})
+
+		case FieldPassword:
+			revealSig := ui.NewSignal(false)
+			var inp *ui.TextInputElement
+			ui.Row().
+				OnClick(func() {
+					if inp != nil {
+						inp.Focus()
+					}
+				}).
+				Style(
+					s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 9), s.Gap(6),
+					s.Align(s.Center), rad(5), s.Background(s.Palette.Background),
+					s.BorderWidth(1),
+					s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+					s.Dynamic(func() s.Attr {
+						if errSig.Get() != "" {
+							return s.BorderColor(s.Hex("#f43f5e"))
+						}
+						return s.BorderColor(s.Palette.Border)
+					}),
+				).Children(func() {
+				inp = ui.TextInputBase(sig).
+					Password(func() bool { return !revealSig.Get() }).
+					OnChange(func() {
+						_ = st.ValidateField(f.Key)
+						st.bump()
+					})
+				if f.Placeholder != "" {
+					inp.Placeholder(f.Placeholder)
+				}
+				inp.Label("form-field:" + f.Key)
+				inp.Style(
+					s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(11.5), s.TextColor(s.Palette.Text),
+					s.BorderWidth(0), s.Background(s.Transparent), s.Padding(2, 0),
+				)
+				inp.FocusRing(false)
+
+				ui.ButtonBase().
+					KeepFocus().
+					Label("Toggle password visibility").
+					OnClick(func() { revealSig.Update(func(v bool) bool { return !v }) }).
+					Style(
+						s.Width(20), s.Height(20), rad(4),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.TextColor(s.Palette.TextMuted),
+						s.Hover(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover)),
+						s.Cursor(s.CursorPointer), s.Shrink(0),
+					).
+					Children(func() {
+						ui.Dynamic(func() {
+							ic := svgEyeOff
+							if revealSig.Get() {
+								ic = svgEye
+							}
+							ui.Icon(ic).Style(s.Width(11.5), s.Height(11.5))
+						})
+					})
+			})
+
 		case FieldTextarea:
-			ta := ui.TextArea(sig)
+			ta := ui.TextAreaBase(sig).
+				OnChange(func() {
+					_ = st.ValidateField(f.Key)
+					st.bump()
+				})
 			if f.Placeholder != "" {
 				ta.Placeholder(f.Placeholder)
 			}
-			ta.OnChange(func() {
-				_ = st.ValidateField(f.Key)
-			})
 			ta.Label("form-field:" + f.Key)
 			ta.Style(
-				s.Width(s.Fill), s.Height(68), s.Padding(7, 9), s.Radius(5),
-				s.Font("monospace"), s.FontSize(11),
+				s.Width(s.Fill), s.Height(68), s.Padding(7, 9), rad(5),
+				s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text),
 				s.Background(s.Palette.Background),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.BorderWidth(1),
+				s.Dynamic(func() s.Attr {
+					if errSig.Get() != "" {
+						return s.BorderColor(s.Hex("#f43f5e"))
+					}
+					return s.BorderColor(s.Palette.Border)
+				}),
 			)
 
 		default:
-			inp := ui.TextInput(sig)
+			inp := ui.TextInputBase(sig).
+				OnChange(func() {
+					_ = st.ValidateField(f.Key)
+					st.bump()
+				})
 			if f.Placeholder != "" {
 				inp.Placeholder(f.Placeholder)
 			}
-			if f.Kind == FieldPassword {
-				inp.Password(true)
-			}
-			inp.OnChange(func() {
-				_ = st.ValidateField(f.Key)
-			})
 			inp.Label("form-field:" + f.Key)
 			inp.Style(
-				s.Width(s.Fill), s.Height(28), s.Padding(0, 9), s.Radius(5),
-				s.FontSize(11.5),
+				s.Width(s.Fill), s.Height(28), s.Padding(0, 9), rad(5),
+				s.FontSize(11.5), s.TextColor(s.Palette.Text),
 				s.Background(s.Palette.Background),
 				s.BorderWidth(1),
 				s.Dynamic(func() s.Attr {
@@ -677,30 +1104,6 @@ func renderFieldControl(st *State, f FieldSpec) {
 	})
 }
 
-func formChoiceChip(text, label string, active bool, onClick func()) {
-	bg := s.Palette.Background
-	bd := s.Palette.Border
-	fg := s.Palette.TextMuted
-	if active {
-		bg = s.Palette.Accent.Alpha(0.16)
-		bd = s.Palette.Accent
-		fg = s.Palette.Accent
-	}
-	ui.ButtonBase().
-		Label(label).
-		OnClick(onClick).
-		Style(
-			s.Height(26), s.Padding(0, 10), s.Radius(5),
-			s.Align(s.Center), s.Justify(s.Center),
-			s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
-			s.Hover(s.BorderColor(s.Palette.Accent)),
-			s.Cursor(s.CursorPointer),
-		).
-		Children(func() {
-			ui.Text(text).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg), s.SingleLine(true))
-		})
-}
-
 func formBtn(text, label string, primary bool, onClick func()) {
 	bg := s.Palette.Background
 	bd := s.Palette.Border
@@ -714,7 +1117,7 @@ func formBtn(text, label string, primary bool, onClick func()) {
 		Label(label).
 		OnClick(onClick).
 		Style(
-			s.Height(28), s.Padding(0, 12), s.Radius(5),
+			s.Height(28), s.Padding(0, 12), rad(5),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
 			s.Cursor(s.CursorPointer),
