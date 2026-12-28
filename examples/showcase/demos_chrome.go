@@ -269,7 +269,7 @@ func (a *showcaseState) renderWindowsDemo() {
 			window.RenderTitleBar(window.TitleBarConfig{
 				BrandIcon:     icons.Terminal,
 				BrandTitle:    "workspace",
-				VersionBadge:  "v0.4",
+				VersionBadge:  "v0.5",
 				ShowWinChrome: true,
 				CenterTitle: func() string {
 					return "Embedded Frameless TitleBar & Window Chrome"

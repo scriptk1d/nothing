@@ -339,7 +339,7 @@ func (a *showcaseState) renderRootView() {
 			window.RenderTitleBar(window.TitleBarConfig{
 				BrandIcon:     icons.Bolt,
 				BrandTitle:    "nothing",
-				VersionBadge:  "v0.4",
+				VersionBadge:  "v0.5",
 				EnableOSDrag:  true,
 				ShowWinChrome: runtime.GOOS != "darwin",
 				CenterTitle: func() string {

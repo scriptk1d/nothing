@@ -54,7 +54,7 @@ import (
 )
 
 // Version is the semantic release version of the nothing UI component library.
-const Version = "v0.4.1"
+const Version = "v0.5.0"
 
 // NewThemeManager creates a reactive theme manager initialized with initialThemeName
 // (defaults to "Catppuccin Mocha" when empty or unknown).

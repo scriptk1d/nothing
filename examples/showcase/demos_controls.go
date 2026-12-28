@@ -79,7 +79,7 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 					button.GhostIcon(icons.Pin, "Pinned", true, nil)
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
-					button.GhostPill("v0.2", "Release tag", false, nil)
+					button.GhostPill("v0.5", "Release tag", false, nil)
 					button.GhostIconTextPill(icons.Lock, "TLS", "Security status", true, nil)
 					badge.Status("Neutral", badge.ToneNeutral)
 					badge.Status("Accent", badge.ToneAccent)
