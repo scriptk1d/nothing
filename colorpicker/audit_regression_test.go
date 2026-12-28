@@ -4,6 +4,7 @@
 package colorpicker
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -17,6 +18,11 @@ func TestColorPickerPreservesMidTyping3DigitPrefixAndWatchesExternalSignal(t *te
 	}, 320, 320)
 	defer tester.Close()
 
+	selectAllMod := ui.Ctrl
+	if runtime.GOOS == "darwin" {
+		selectAllMod = ui.Super
+	}
+
 	// 1. External signal mutation updates picker display reactively.
 	hexSig.Set("#10b981")
 	tester.Frame()
@@ -29,14 +35,14 @@ func TestColorPickerPreservesMidTyping3DigitPrefixAndWatchesExternalSignal(t *te
 	if err := tester.Focus("colorpicker-hex"); err != nil {
 		t.Fatalf("focus hex input failed: %v", err)
 	}
-	tester.Key(ui.Ctrl, ui.KeyA)
+	tester.Key(selectAllMod, ui.KeyA)
 	tester.Type("#3b82f6")
 	if got := hexSig.Peek(); got != "#3b82f6" {
 		t.Fatalf("expected typing '#3b82f6' not hijacked at 3rd hex digit '#3b8', got %q", got)
 	}
 
 	// 3. Typing a 3-digit shorthand '#f0a' and pressing Enter normalizes cleanly to '#ff00aa'!
-	tester.Key(ui.Ctrl, ui.KeyA)
+	tester.Key(selectAllMod, ui.KeyA)
 	tester.Type("#f0a")
 	tester.Key(0, ui.KeyEnter)
 	if got := hexSig.Peek(); got != "#ff00aa" {
