@@ -4,9 +4,11 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -216,5 +218,48 @@ func TestShowcaseEndToEndInteractiveOperations(t *testing.T) {
 	tester.Release(ui.Point{X: svRect.X + svRect.W*0.8, Y: svRect.Y + svRect.H*0.3})
 	if strings.EqualFold(app.pickedColor.Peek(), colorBefore) {
 		t.Fatalf("expected dragging 2D SV canvas to update pickedColor from %s", colorBefore)
+	}
+
+	// 11. Switch to Loading & Motion: verify live animation frames, Pause/Resume, variant selection & Overlay Cancel
+	app.activeSection.Set("loading")
+	tester.Frame()
+	pix0 := append([]byte(nil), tester.Image().Pix...)
+	tester.Advance(140 * time.Millisecond)
+	pix1 := append([]byte(nil), tester.Image().Pix...)
+	if bytes.Equal(pix0, pix1) {
+		t.Fatal("expected Loading & Motion showcase gallery to animate across frames")
+	}
+	if err := tester.Click("Variant Radar Sweep"); err != nil {
+		t.Fatalf("click Variant Radar Sweep in Loading & Motion showcase: %v", err)
+	}
+	if app.loaderSelected.Peek() != "radar" {
+		t.Fatalf("expected loaderSelected='radar', got %q", app.loaderSelected.Peek())
+	}
+	if err := tester.Click("Set Idle"); err != nil {
+		t.Fatalf("click Set Idle in Loading & Motion showcase: %v", err)
+	}
+	if app.loaderBtnBusy.Peek() {
+		t.Fatal("expected loaderBtnBusy=false after clicking Set Idle")
+	}
+	if err := tester.Click("Pause Motion"); err != nil {
+		t.Fatalf("click Pause Motion in Loading & Motion showcase: %v", err)
+	}
+	if !app.loaderPaused.Peek() {
+		t.Fatal("expected loaderPaused=true after clicking Pause Motion")
+	}
+	pausedPix0 := append([]byte(nil), tester.Image().Pix...)
+	tester.Advance(180 * time.Millisecond)
+	pausedPix1 := append([]byte(nil), tester.Image().Pix...)
+	if !bytes.Equal(pausedPix0, pausedPix1) {
+		t.Fatal("expected all Loading & Motion animations to freeze while Pause Motion is active")
+	}
+	if err := tester.Click("Resume Motion"); err != nil {
+		t.Fatalf("click Resume Motion in Loading & Motion showcase: %v", err)
+	}
+	if err := tester.Click("Cancel Task"); err != nil {
+		t.Fatalf("click Cancel Task on container loading overlay: %v", err)
+	}
+	if app.loaderOverlay.Peek() {
+		t.Fatal("expected container loading overlay to dismiss on Cancel Task")
 	}
 }

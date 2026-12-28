@@ -8,6 +8,7 @@
 //   - github.com/scriptk1d/nothing/card
 //   - github.com/scriptk1d/nothing/input
 //   - github.com/scriptk1d/nothing/feedback
+//   - github.com/scriptk1d/nothing/loading
 //   - github.com/scriptk1d/nothing/dialog
 //   - github.com/scriptk1d/nothing/table
 //   - github.com/scriptk1d/nothing/zoom
@@ -27,6 +28,7 @@ import (
 	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/input"
+	"github.com/scriptk1d/nothing/loading"
 	"github.com/scriptk1d/nothing/table"
 	"github.com/scriptk1d/nothing/zoom"
 )
@@ -93,6 +95,10 @@ func GhostIconTextPillButton(icon *ui.SVG, text, tip string, active bool, onClic
 	return button.GhostIconTextPill(icon, text, tip, active, onClick)
 }
 
+func LoadingButton(label string, variant button.Variant, size button.Size) ui.Element {
+	return button.Loading(label, variant, size)
+}
+
 // --- Cards & Surfaces (re-exported from package card) ---
 
 func Card(children func(), extraStyle ...s.Attr) ui.Element {
@@ -135,7 +141,14 @@ func SegmentedControl(options []SegmentOption, active *ui.Signal[string], onChan
 	return input.Segmented(options, active, onChange)
 }
 
-// --- Feedback, Popovers & Empty States (re-exported from package feedback) ---
+// --- Feedback, Loading, Popovers & Empty States (re-exported from feedback & loading) ---
+
+type (
+	LoadingVariant        = loading.Variant
+	LoadingOptions        = loading.Options
+	LoadingBarOptions     = loading.BarOptions
+	LoadingOverlayOptions = loading.OverlayOptions
+)
 
 func Alert(title, message string, tone BadgeTone, onDismiss func()) ui.Element {
 	return feedback.Alert(title, message, feedback.Tone(tone), onDismiss)
@@ -143,6 +156,26 @@ func Alert(title, message string, tone BadgeTone, onDismiss func()) ui.Element {
 
 func ProgressBar(percent float32, tone BadgeTone, label string) ui.Element {
 	return feedback.Progress(percent, feedback.Tone(tone), label)
+}
+
+func IndeterminateProgressBar(tone BadgeTone, label string) ui.Element {
+	return feedback.ProgressIndeterminate(feedback.Tone(tone), label)
+}
+
+func LoadingSpinner(opts ...LoadingOptions) ui.Element {
+	return loading.Spinner(opts...)
+}
+
+func LoadingIndicator(variant LoadingVariant, opts ...LoadingOptions) ui.Element {
+	return loading.Render(variant, opts...)
+}
+
+func LoadingBar(opts ...LoadingBarOptions) ui.Element {
+	return loading.Bar(opts...)
+}
+
+func LoadingOverlay(active func() bool, title string, opts ...LoadingOverlayOptions) {
+	loading.Overlay(active, title, opts...)
 }
 
 func InfoHelpPopover(title string, helpTextFn func() string) ui.Element {

@@ -28,6 +28,7 @@ import (
 	"github.com/scriptk1d/nothing/kanban"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
+	"github.com/scriptk1d/nothing/loading"
 	"github.com/scriptk1d/nothing/markdown"
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/panel"
@@ -102,6 +103,14 @@ type showcaseState struct {
 	treeFocus  *ui.Signal[string]
 	treeSelect *ui.Signal[string]
 	dblClick   *tree.DoubleClickTracker
+
+	// Loading animations demo state
+	loaderTone     *ui.Signal[string]
+	loaderSize     *ui.Signal[string]
+	loaderPaused   *ui.Signal[bool]
+	loaderSelected *ui.Signal[string]
+	loaderBtnBusy  *ui.Signal[bool]
+	loaderOverlay  *ui.Signal[bool]
 }
 
 type navSection struct {
@@ -113,11 +122,12 @@ type navSection struct {
 }
 
 var sidebarNav = []navSection{
-	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "28", Icon: icons.Home},
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "29", Icon: icons.Home},
 	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "SVG", Icon: icons.Globe},
 	{ID: "charts", Category: "VISUALIZATION", Label: "Charts & Metrics", Badge: "GPU", Icon: icons.Cpu},
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
 	{ID: "controls", Category: "UI ELEMENTS", Label: "Controls & Table", Icon: icons.Edit},
+	{ID: "loading", Category: "UI ELEMENTS", Label: "Loading & Motion", Badge: "12", Icon: icons.Refresh},
 	{ID: "enterprise", Category: "UI ELEMENTS", Label: "Date, Panels & Code", Icon: icons.Calendar},
 	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "79", Icon: icons.Explorer},
 	{ID: "files", Category: "WORKSPACE", Label: "Files & Transfers", Badge: "VFS", Icon: icons.Folder},
@@ -199,6 +209,12 @@ func newShowcaseState() *showcaseState {
 		treeFocus:      ui.NewSignal("root"),
 		treeSelect:     ui.NewSignal("gateway-01"),
 		dblClick:       &tree.DoubleClickTracker{},
+		loaderTone:     ui.NewSignal(string(loading.ToneAccent)),
+		loaderSize:     ui.NewSignal("30"),
+		loaderPaused:   ui.NewSignal(false),
+		loaderSelected: ui.NewSignal(string(loading.VariantConic)),
+		loaderBtnBusy:  ui.NewSignal(true),
+		loaderOverlay:  ui.NewSignal(true),
 	}
 
 	graph := topology.BuildSampleGraph()
@@ -373,6 +389,8 @@ func (a *showcaseState) renderRootView() {
 								a.renderWindowsDemo()
 							case "controls":
 								a.renderControlsAndTableDemo()
+							case "loading":
+								a.renderLoadingDemo()
 							case "enterprise":
 								a.renderEnterpriseDemo()
 							case "tree_icons":

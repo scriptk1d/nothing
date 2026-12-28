@@ -14,11 +14,12 @@ import (
 	"github.com/scriptk1d/nothing"
 	"github.com/scriptk1d/nothing/form"
 	"github.com/scriptk1d/nothing/keymap"
+	"github.com/scriptk1d/nothing/loading"
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/transfer"
 )
 
-// AtomicPackages enumerates all 28 standalone atomic packages in nothing.
+// AtomicPackages enumerates all 29 standalone atomic packages in nothing.
 // None of these packages may import any other github.com/scriptk1d/nothing/* package.
 var AtomicPackages = []string{
 	"badge",
@@ -39,6 +40,7 @@ var AtomicPackages = []string{
 	"kanban",
 	"keymap",
 	"layout",
+	"loading",
 	"markdown",
 	"palette",
 	"panel",
@@ -52,8 +54,8 @@ var AtomicPackages = []string{
 }
 
 func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
-	if len(AtomicPackages) != 28 {
-		t.Fatalf("expected 28 atomic packages, got %d", len(AtomicPackages))
+	if len(AtomicPackages) != 29 {
+		t.Fatalf("expected 29 atomic packages, got %d", len(AtomicPackages))
 	}
 	fset := token.NewFileSet()
 	for _, pkgDir := range AtomicPackages {
@@ -89,6 +91,9 @@ func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
 func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 	if nothing.Version != "v0.4.1" {
 		t.Fatalf("expected nothing.Version v0.4.1, got %q", nothing.Version)
+	}
+	if len(loading.All()) != 12 {
+		t.Fatalf("expected 12 loading animation specs, got %d", len(loading.All()))
 	}
 
 	tm := nothing.NewThemeManager("Nord")

@@ -4,8 +4,11 @@
 package feedback
 
 import (
+	"bytes"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,17 +24,24 @@ func TestFeedbackPrimitivesRenderHeadlessly(t *testing.T) {
 		t.Fatalf("expected bounded toast queue of 3 items, got %+v", items)
 	}
 
-	img := ui.Render(func() {
-		ui.Box().Children(func() {
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(420), s.Height(300), s.Padding(12), s.Gap(8), s.Background(s.Hex("#0f172a"))).Children(func() {
 			Alert("Ready", "Zero sibling dependencies", ToneSuccess, func() {})
 			Progress(64, ToneAccent, "Pipeline")
-			Skeleton(120, 14, 4)
+			ProgressIndeterminate(ToneAccent, "Syncing")
+			Spinner(20, ToneSuccess)
+			Skeleton(160, 14, 4)
 			EmptyState(nil, "Empty", "Nothing to display", nil)
 			RenderToastViewport(tm)
 		})
-	}, 420, 300, 1.0)
-	if img == nil || img.Bounds().Dx() != 420 {
-		t.Fatal("ui.Render failed")
+	}, 420, 300)
+	defer tester.Close()
+
+	pix0 := append([]byte(nil), tester.Image().Pix...)
+	tester.Advance(140 * time.Millisecond)
+	pix1 := append([]byte(nil), tester.Image().Pix...)
+	if bytes.Equal(pix0, pix1) {
+		t.Fatal("expected feedback Spinner, ProgressIndeterminate, and shimmer Skeleton to animate")
 	}
 
 	tm.Dismiss(id4)

@@ -31,7 +31,7 @@ func (a *showcaseState) renderOverviewDemo() {
 	).Children(func() {
 		// Row 1: 4 TailwindAdmin-style KPI Summary Cards
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			renderKPICard("Atomic Packages", "28", "Zero sibling coupling", icons.Container, s.Hex("#3b82f6"), func() {
+			renderKPICard("Atomic Packages", "29", "Zero sibling coupling", icons.Container, s.Hex("#3b82f6"), func() {
 				a.activeSection.Set("controls")
 			})
 			renderKPICard("Built-In Themes", fmt.Sprintf("%d", len(allThemes)), "OKLab dark & light", icons.Star, s.Hex("#a78bfa"), func() {
@@ -99,6 +99,7 @@ func (a *showcaseState) renderOverviewDemo() {
 					}
 
 					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						catalogRow(icons.Refresh, "Loading & Motion", "nothing/loading", "12 GPU vector spinners, indeterminate/shimmer bars, shimmer skeletons & container scrims", "loading", "New", badge.ToneAccent)
 						catalogRow(icons.Folder, "Files & Transfers", "explorer · transfer", "Commander dual-pane VFS/OS file browser with drag-copy & live throughput/ETA queue", "files", "New", badge.ToneSuccess)
 						catalogRow(icons.Shield, "Forms & HexView", "form · hexview", "Schema-driven conditional form wizard & virtualized 16-byte/row Hex + ASCII inspector", "forms_hex", "New", badge.ToneAccent)
 						catalogRow(icons.Cpu, "Charts & Metrics", "nothing/chart", "GPU Line/Area, Bar, StackedBar, Donut, Gauge, Heatmap & Radar spider charts", "charts", "Charts", badge.ToneSuccess)
@@ -157,7 +158,7 @@ func (a *showcaseState) renderOverviewDemo() {
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						bullet("100% Pure Go (CGO_ENABLED=0)", "Zero C toolchains on Linux, macOS, and Windows", s.Hex("#34d399"))
-						bullet("28 Zero-Coupled Atomic Packages", "Import individual primitives without transitive bloat", s.Hex("#3b82f6"))
+						bullet("29 Zero-Coupled Atomic Packages", "Import individual primitives without transitive bloat", s.Hex("#3b82f6"))
 						bullet("OKLab Contrast Engine", "Automatic dark & light surface derivation", s.Hex("#a78bfa"))
 						bullet("Dual SPDX Licensed", "MIT AND LicenseRef-MITNC-1.0 across all packages", s.Hex("#fbbf24"))
 					})

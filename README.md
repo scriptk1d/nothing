@@ -6,7 +6,7 @@
 
 A **100% pure-Go (`CGO_ENABLED=0`)**, **zero-coupled atomic** desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-- **Atomic Imports & Zero Sibling Coupling**: Every one of the **28 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `explorer`, `form`, `transfer`, `hexview`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
+- **Atomic Imports & Zero Sibling Coupling**: Every one of the **29 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `loading`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `explorer`, `form`, `transfer`, `hexview`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
 - **Zero Domain Coupling**: Sole direct dependency is `github.com/egoist/mygo`.
 
 ---
@@ -61,6 +61,10 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ![Controls and Table](docs/screenshots/controls-table.png)
 
+### GPU Vector Loading Animations, Shimmer Skeletons & Overlays (`nothing/loading` · `button` · `feedback`, Catppuccin Mocha)
+
+![Loading Animations and Shimmer Skeletons](docs/screenshots/loading-animations.png)
+
 ### Tree Rails, Breadcrumbs & Vector Icons (`nothing/tree` + `nothing/icons`)
 
 ![Tree Rails and Icons](docs/screenshots/tree-icons.png)
@@ -101,15 +105,16 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ## Atomic Packages (Zero Sibling Coupling)
 
-All **28 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
+All **29 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
 
 | Atomic Import Path | Category | Key Exports |
 | :--- | :--- | :--- |
-| `github.com/scriptk1d/nothing/button` | Primitive | `Render`, `Options`, `Primary`, `PrimarySM`, `Secondary`, `SecondarySM`, `Danger`, `DangerSM`, `Chip`, `GhostIcon`, `GhostPill`, `GhostIconTextPill` |
+| `github.com/scriptk1d/nothing/button` | Primitive | `Render`, `Options` (with animated `Loading` & `LoadingLabel`), `Loading`, `Primary`, `PrimarySM`, `Secondary`, `SecondarySM`, `Danger`, `DangerSM`, `Chip`, `GhostIcon`, `GhostPill`, `GhostIconTextPill` |
 | `github.com/scriptk1d/nothing/badge` | Primitive | `Tone`, `ToneColor`, `Status`, `Pill`, `Avatar` |
 | `github.com/scriptk1d/nothing/card` | Primitive | `Card`, `Header`, `Divider`, `Metric` |
 | `github.com/scriptk1d/nothing/input` | Primitive | `Search`, `Text`, `Password`, `Select`, `Slider`, `NumberStepper`, `TagInput`, `RadioGroup`, `Dropzone` (OS file drop), `Switch`, `Checkbox`, `Segmented`, `Field` |
-| `github.com/scriptk1d/nothing/feedback` | Primitive | `Alert`, `ToastManager`, `RenderToastViewport`, `Progress`, `InfoPopover`, `EmptyState`, `Skeleton` |
+| `github.com/scriptk1d/nothing/feedback` | Primitive | `Alert`, `ToastManager`, `RenderToastViewport`, `Progress`, `ProgressIndeterminate`, `Spinner`, `InfoPopover`, `EmptyState`, `Skeleton` (shimmer) |
+| `github.com/scriptk1d/nothing/loading` | Motion & Feedback | 12 GPU vector spinners (`All`, `Render`, `Spinner`/`Ring`, `Conic`, `Spokes`, `DualOrbit`, `DotsBounce`, `DotsPulse`, `BarsWave`, `Ripple`, `Orbit`, `Grid`, `Radar`, `Morph`), `Bar` (indeterminate & shimmer), `Skeleton` / `SkeletonCard`, `Inline`, `Overlay` |
 | `github.com/scriptk1d/nothing/dialog` | Primitive | `Render`, `Config`, `BackdropColor`, `ApplyPanelStyle` |
 | `github.com/scriptk1d/nothing/table` | Data | `Render[T]` (multi-select, resizable columns, pagination), `PaginateRows[T]`, `ExportCSV[T]`, `SortRows[T]`, `SortableHeader` |
 | `github.com/scriptk1d/nothing/zoom` | Chrome | `Controller`, `New`, `Bind`, `ParsePct`, `FormatMultiplier`, `BuildPageOptions` |
@@ -228,7 +233,7 @@ Prebuilt standalone preview executables (no installation required) and source ar
 - **Linux**: `nothing-showcase-linux-amd64` (standalone `x86_64` executable)
 - **Source**: `nothing-source.tar.gz` / `nothing-source.zip` + `SHA256SUMS.txt`
 
-Regenerate all 16 Retina screenshots headlessly:
+Regenerate all 17 Retina screenshots headlessly:
 
 ```bash
 CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots

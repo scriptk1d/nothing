@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
 // Copyright (c) 2026 scriptk1d
 
-// Package feedback provides atomic, zero-sibling-dependency status banners, progress bars,
-// stacked floating Toast notifications, ISO 9241-115 progressive-disclosure info popovers,
-// empty states, and loading skeletons for MyGo applications.
+// Package feedback provides atomic, zero-sibling-dependency status banners, determinate
+// and indeterminate progress bars, inline spinners, stacked floating Toast notifications,
+// ISO 9241-115 progressive-disclosure info popovers, empty states, and animated shimmer
+// loading skeletons for MyGo applications.
 package feedback
 
 import (
 	"fmt"
+	"math"
 	"sync/atomic"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Tone selects semantic accent coloring for alerts, toasts, and progress indicators.
+// Tone selects semantic accent coloring for alerts, toasts, spinners, and progress indicators.
 type Tone string
 
 const (
@@ -280,6 +283,112 @@ func Progress(percent float32, tone Tone, label string) ui.Element {
 	})
 }
 
+// ProgressIndeterminate renders an animated endless shuttle progress track for tasks of unknown duration.
+func ProgressIndeterminate(tone Tone, label string) ui.Element {
+	accent := toneColor(tone)
+	const cycle = 1350 * time.Millisecond
+	buildTrack := func() ui.Element {
+		var (
+			started bool
+			start   time.Time
+		)
+		return ui.Box().
+			Role(ui.RoleProgress).
+			Label(func() string {
+				if label != "" {
+					return label
+				}
+				return "Loading"
+			}()).
+			Style(s.Width(s.Fill), s.Height(6), s.Radius(3)).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				if r.W < 4 || r.H < 1 {
+					return
+				}
+				now := p.Now()
+				if !started {
+					start = now
+					started = true
+				}
+				var cycles float64
+				if !p.ReduceMotion() {
+					cycles = float64(now.Sub(start)) / float64(cycle)
+					p.AnimationFrame()
+				}
+				p.Clip(r, 3, func() {
+					p.Fill(r, s.Palette.Border, 3)
+					u := math.Mod(cycles+0.26, 1.0)
+					eased := float32(0.5 - 0.5*math.Cos(u*math.Pi))
+					segW := r.W * float32(0.24+0.20*math.Sin(u*math.Pi))
+					segX := r.X - segW + eased*(r.W+segW*1.65)
+					p.FillGradient(ui.Rect{X: segX, Y: r.Y, W: segW, H: r.H}, ui.LinearGradient{
+						Angle: 90,
+						Oklab: true,
+						Stops: []ui.GradientStop{
+							{Color: accent.Alpha(0.18), At: 0.0},
+							{Color: accent, At: 0.55},
+							{Color: accent.Alpha(0.85), At: 1.0},
+						},
+					}, 3)
+				})
+			})
+	}
+	if label == "" {
+		return buildTrack()
+	}
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+		buildTrack()
+	})
+}
+
+// Spinner renders a compact animated elastic-arc loading spinner with semantic Tone coloring.
+func Spinner(size float32, tone Tone) ui.Element {
+	if size <= 0 {
+		size = 18
+	}
+	accent := toneColor(tone)
+	var (
+		started bool
+		start   time.Time
+		path    ui.Path
+	)
+	const cycle = 1050 * time.Millisecond
+	return ui.Box().
+		Role(ui.RoleProgress).
+		Label("Loading").
+		Style(s.Width(size), s.Height(size), s.Shrink(0)).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 2 || r.H < 2 {
+				return
+			}
+			now := p.Now()
+			if !started {
+				start = now
+				started = true
+			}
+			var cycles float64
+			if !p.ReduceMotion() {
+				cycles = float64(now.Sub(start)) / float64(cycle)
+				p.AnimationFrame()
+			}
+			dim := min(r.W, r.H)
+			sw := max(1.5, dim*0.12)
+			cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
+			rad := max(2.0, (dim-sw)*0.5-0.5)
+
+			path.Reset().Circle(cx, cy, rad)
+			p.StrokePath(&path, sw, accent.Alpha(0.18))
+
+			sweep := float32(0.28 + 0.44*(0.5-0.5*math.Cos(cycles*2*math.Pi)))
+			rotDeg := float32(math.Mod(cycles*360.0*1.35+295.0, 360.0))
+			p.Transform(ui.Rotation(rotDeg).Around(cx, cy), func() {
+				path.Reset().Circle(cx, cy, rad).Trim(0, sweep).Cap(ui.RoundCap)
+				p.StrokePath(&path, sw, accent)
+			})
+		})
+}
+
 // InfoPopover renders an unobtrusive 18x18 info icon button implementing ISO 9241-115:2024
 // progressive disclosure: contextual help stays out of the primary visual field until hovered or clicked.
 func InfoPopover(title string, helpTextFn func() string) ui.Element {
@@ -372,7 +481,8 @@ func EmptyState(icon *ui.SVG, title, hint string, action func()) {
 	})
 }
 
-// Skeleton renders a subtle rounded placeholder block for pending/loading content.
+// Skeleton renders a rounded placeholder block with a smooth animated GPU shimmer wave
+// (resting automatically when desktop ReduceMotion is active).
 func Skeleton(width, height, radius float32) ui.Element {
 	if height <= 0 {
 		height = 14
@@ -384,10 +494,45 @@ func Skeleton(width, height, radius float32) ui.Element {
 	if width > 0 {
 		wAttr = s.Width(width)
 	}
-	return ui.Box().Style(
-		wAttr,
-		s.Height(height),
-		s.Radius(radius),
-		s.Background(s.Palette.SurfaceHover),
+	var (
+		started bool
+		start   time.Time
 	)
+	const cycle = 1500 * time.Millisecond
+	return ui.Box().
+		Style(wAttr, s.Height(height), s.Radius(radius)).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 2 || r.H < 2 {
+				return
+			}
+			now := p.Now()
+			if !started {
+				start = now
+				started = true
+			}
+			still := p.ReduceMotion()
+			var cycles float64
+			if !still {
+				cycles = float64(now.Sub(start)) / float64(cycle)
+				p.AnimationFrame()
+			}
+			p.Clip(r, radius, func() {
+				p.Fill(r, s.Palette.SurfaceHover, radius)
+				if !still {
+					u := float32(math.Mod(cycles+0.35, 1.0))
+					bandW := max(48, r.W*0.46)
+					bandX := r.X - bandW + u*(r.W+bandW*2)
+					hi := s.Palette.BorderStrong.Alpha(0.52)
+					p.FillGradient(ui.Rect{X: bandX, Y: r.Y, W: bandW, H: r.H}, ui.LinearGradient{
+						Angle: 100,
+						Oklab: true,
+						Stops: []ui.GradientStop{
+							{Color: hi.Alpha(0.0), At: 0.0},
+							{Color: hi, At: 0.5},
+							{Color: hi.Alpha(0.0), At: 1.0},
+						},
+					}, 0)
+				}
+			})
+		})
 }

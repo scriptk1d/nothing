@@ -60,7 +60,7 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 					button.Danger("Danger", func() { a.statusToast.Set("Clicked button.Danger (28px)") })
 					button.Secondary("Modal", func() { a.modalOpen.Set(true) })
 					button.Secondary("Push Toast", func() {
-						a.toastMgr.Push("Deployment Ready", "All 23 atomic UI packages passed zero-coupling checks.", feedback.ToneSuccess)
+						a.toastMgr.Push("Deployment Ready", "All 29 atomic UI packages passed zero-coupling checks.", feedback.ToneSuccess)
 					})
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
@@ -120,7 +120,7 @@ func (a *showcaseState) renderControlsAndTableDemo() {
 						feedback.Progress(92, feedback.ToneSuccess, "Test Coverage")
 					})
 				})
-				feedback.Alert("Zero-Coupled Atomic Architecture", "All 23 atomic packages compile with CGO_ENABLED=0 and zero sibling imports.", feedback.ToneSuccess, nil)
+				feedback.Alert("Zero-Coupled Atomic Architecture", "All 29 atomic packages compile with CGO_ENABLED=0 and zero sibling imports.", feedback.ToneSuccess, nil)
 			}, s.Grow(1), s.Basis(0))
 		})
 

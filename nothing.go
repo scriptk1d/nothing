@@ -5,12 +5,13 @@
 // (CGO_ENABLED=0) MyGo GPU UI component library.
 //
 // Every UI primitive and studio in nothing is engineered for atomic, zero-coupled
-// imports — each of the 28 atomic subpackages imports zero other nothing/* packages:
-//   - github.com/scriptk1d/nothing/button      (3-tier 28px/24px/21px buttons, chips & ghost icons)
+// imports — each of the 29 atomic subpackages imports zero other nothing/* packages:
+//   - github.com/scriptk1d/nothing/button      (3-tier 28px/24px/21px buttons, loading state, chips & ghost icons)
 //   - github.com/scriptk1d/nothing/badge       (Status badges, tinted pills & initials avatars)
 //   - github.com/scriptk1d/nothing/card        (Surface cards, section headers, KPI metrics & dividers)
 //   - github.com/scriptk1d/nothing/input       (Search, text, password, select, slider, stepper, tags, radio & dropzone)
-//   - github.com/scriptk1d/nothing/feedback    (Alerts, stacked toasts, progress bars, info popovers, empty states & skeletons)
+//   - github.com/scriptk1d/nothing/feedback    (Alerts, stacked toasts, progress bars, spinners, popovers, empty states & shimmer skeletons)
+//   - github.com/scriptk1d/nothing/loading     (12 GPU vector loading animations, indeterminate/shimmer bars, skeletons & overlays)
 //   - github.com/scriptk1d/nothing/dialog      (Modal backdrop/panel chrome & declarative modal dialog)
 //   - github.com/scriptk1d/nothing/table       (Sortable/resizable headers, multi-select, pagination, CSV export & DataTable[T])
 //   - github.com/scriptk1d/nothing/zoom        (Stepped interface zoom controller & page options)

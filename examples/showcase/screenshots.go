@@ -33,7 +33,7 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "overview",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.statusToast.Set("Overview Dashboard (Catppuccin Mocha) - 28 zero-coupled atomic packages")
+				app.statusToast.Set("Overview Dashboard (Catppuccin Mocha) - 29 zero-coupled atomic packages")
 			},
 		},
 		{
@@ -114,6 +114,14 @@ func captureAllScreenshots(outDir string) error {
 			Theme:    "Tokyo Night",
 			Prepare: func(app *showcaseState) {
 				app.statusToast.Set("Controls, ISO 9241-115 Inputs & Sortable Table (Tokyo Night)")
+			},
+		},
+		{
+			Filename: "loading-animations.png",
+			Section:  "loading",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Loading & Motion (Catppuccin Mocha) - 12 GPU vector spinners, shimmer skeletons & container overlay")
 			},
 		},
 		{
