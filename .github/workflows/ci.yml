@@ -6,10 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
   contents: read
@@ -130,3 +131,176 @@ jobs:
           name: showcase-screenshots
           path: /tmp/nothing-screenshots/*.png
           retention-days: 14
+
+  demo-preview:
+    name: Build Demo Preview (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            artifact: nothing-showcase-windows
+          - platform: macos
+            os: macos-latest
+            artifact: nothing-showcase-macos
+          - platform: linux
+            os: ubuntu-latest
+            artifact: nothing-showcase-linux
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Build & Smoke-Test Windows Standalone Demo Executable
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          go build -trimpath -tags mygo_noinspector `
+            -ldflags "-s -w -H=windowsgui -X github.com/egoist/mygo.production=1" `
+            -o dist/nothing-showcase-windows-amd64.exe ./examples/showcase
+          $smokeDir = Join-Path $env:RUNNER_TEMP "showcase-smoke"
+          $proc = Start-Process -FilePath ".\dist\nothing-showcase-windows-amd64.exe" `
+            -ArgumentList "-screenshots", $smokeDir -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "Windows demo preview executable exited with code $($proc.ExitCode)"
+          }
+          if (-not (Test-Path (Join-Path $smokeDir "overview-dashboard.png"))) {
+            throw "Windows demo preview smoke render produced no output"
+          }
+
+      - name: Build & Smoke-Test macOS Universal Standalone Demo Executable
+        if: matrix.platform == 'macos'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          GOOS=darwin GOARCH=arm64 go build -trimpath -tags mygo_noinspector \
+            -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
+            -o "$RUNNER_TEMP/nothing-showcase-darwin-arm64" ./examples/showcase
+          GOOS=darwin GOARCH=amd64 go build -trimpath -tags mygo_noinspector \
+            -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
+            -o "$RUNNER_TEMP/nothing-showcase-darwin-amd64" ./examples/showcase
+          lipo -create -output dist/nothing-showcase-macos \
+            "$RUNNER_TEMP/nothing-showcase-darwin-arm64" \
+            "$RUNNER_TEMP/nothing-showcase-darwin-amd64"
+          chmod 0755 dist/nothing-showcase-macos
+          codesign --force -s - dist/nothing-showcase-macos
+          lipo -info dist/nothing-showcase-macos
+          codesign --verify --verbose dist/nothing-showcase-macos
+          ./dist/nothing-showcase-macos -screenshots "$RUNNER_TEMP/showcase-smoke"
+          test -f "$RUNNER_TEMP/showcase-smoke/overview-dashboard.png"
+
+      - name: Build & Smoke-Test Linux Standalone Demo Executable
+        if: matrix.platform == 'linux'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=amd64 go build -trimpath -tags mygo_noinspector \
+            -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
+            -o dist/nothing-showcase-linux-amd64 ./examples/showcase
+          chmod 0755 dist/nothing-showcase-linux-amd64
+          ./dist/nothing-showcase-linux-amd64 -screenshots "$RUNNER_TEMP/showcase-smoke"
+          test -f "$RUNNER_TEMP/showcase-smoke/overview-dashboard.png"
+
+      - name: Upload Standalone Demo Executable Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  source-archive:
+    name: Package Source Code & Checksums
+    runs-on: ubuntu-latest
+    needs: [demo-preview]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download 3-Platform Demo Executables for Checksums
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nothing-showcase-*
+          path: /tmp/demo-bins
+          merge-multiple: true
+      - name: Archive Clean Source Tree & Compute SHA-256 Checksums
+        run: |
+          mkdir -p dist-source
+          PREFIX="nothing-${GITHUB_REF_NAME:-source}/"
+          git archive --format=tar.gz --prefix="$PREFIX" -o dist-source/nothing-source.tar.gz HEAD
+          git archive --format=zip --prefix="$PREFIX" -o dist-source/nothing-source.zip HEAD
+          cp /tmp/demo-bins/nothing-showcase-* dist-source/
+          (
+            cd dist-source
+            sha256sum \
+              nothing-showcase-windows-amd64.exe \
+              nothing-showcase-macos \
+              nothing-showcase-linux-amd64 \
+              nothing-source.tar.gz \
+              nothing-source.zip > SHA256SUMS.txt
+            rm -f nothing-showcase-windows-amd64.exe nothing-showcase-macos nothing-showcase-linux-amd64
+          )
+          cat dist-source/SHA256SUMS.txt
+      - name: Upload Source Code & Checksums Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nothing-source
+          path: dist-source/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release-assets:
+    name: Attach Demo Executables & Source to Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: [verify, hygiene, demo-preview, source-archive]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Demo Executables
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nothing-showcase-*
+          path: release-stage
+          merge-multiple: true
+      - name: Download Source Archives
+        uses: actions/download-artifact@v8
+        with:
+          name: nothing-source
+          path: release-stage
+      - name: Prepare Release Preview Bundles & Upload Assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd release-stage
+          chmod 0755 nothing-showcase-macos nothing-showcase-linux-amd64
+          tar -czf nothing-showcase-macos.tar.gz nothing-showcase-macos
+          tar -czf nothing-showcase-linux-amd64.tar.gz nothing-showcase-linux-amd64
+          sha256sum \
+            nothing-showcase-windows-amd64.exe \
+            nothing-showcase-macos.tar.gz \
+            nothing-showcase-linux-amd64.tar.gz \
+            nothing-source.tar.gz \
+            nothing-source.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          TAG="${GITHUB_REF_NAME}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            nothing-showcase-windows-amd64.exe \
+            nothing-showcase-macos.tar.gz \
+            nothing-showcase-linux-amd64.tar.gz \
+            nothing-source.tar.gz \
+            nothing-source.zip \
+            SHA256SUMS.txt \
+            --clobber

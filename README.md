@@ -221,6 +221,13 @@ topology.Render(topoState, topology.DefaultConfig())
 CGO_ENABLED=0 go run ./examples/showcase
 ```
 
+Prebuilt standalone preview executables (no installation required) and source archives are also built automatically on every [GitHub Actions CI run](https://github.com/scriptk1d/nothing/actions/workflows/ci.yml) and attached to [Releases](https://github.com/scriptk1d/nothing/releases):
+
+- **Windows**: `nothing-showcase-windows-amd64.exe` (standalone GUI executable)
+- **macOS**: `nothing-showcase-macos` (Universal `arm64` + `x86_64` standalone executable)
+- **Linux**: `nothing-showcase-linux-amd64` (standalone `x86_64` executable)
+- **Source**: `nothing-source.tar.gz` / `nothing-source.zip` + `SHA256SUMS.txt`
+
 Regenerate all 16 Retina screenshots headlessly:
 
 ```bash
