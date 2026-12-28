@@ -448,7 +448,9 @@ func (t *SplitTree) renderNode(node *SplitNode, renderPane func(paneID string, f
 			}).
 			Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0)).
 			Children(func() {
-				renderPane(pid, t.ActivePaneID.Get() == pid)
+				ui.Dynamic(func() {
+					renderPane(pid, t.ActivePaneID.Get() == pid)
+				})
 			})
 		return
 	}

@@ -6,6 +6,7 @@ package topology
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -338,11 +339,11 @@ func spawnTemplateAtCenter(st *State, cfg Config, tpl NodeTemplate) {
 	jitter := float32((st.nextSeq % 5) * 24)
 	w := tpl.Width
 	if w <= 0 {
-		w = 204
+		w = 216
 	}
 	h := tpl.Height
 	if h <= 0 {
-		h = 64
+		h = 60
 	}
 	x := cx - w*0.5 + jitter
 	y := cy - h*0.5 + jitter
@@ -371,6 +372,37 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 		outSlots[e.FromID] = append(outSlots[e.FromID], idx)
 		inSlots[e.ToID] = append(inSlots[e.ToID], idx)
 	}
+	// Sort outgoing and incoming port slots monotonically by target/source coordinate
+	// so multi-edge fanouts never cross at node boundaries.
+	nodePerpCenter := func(id string) float32 {
+		n := nodeByID[id]
+		if n == nil {
+			return 0
+		}
+		if tree.Direction == LayoutTB {
+			return n.X + n.W*0.5
+		}
+		return n.Y + n.H*0.5
+	}
+	for _, slots := range outSlots {
+		if len(slots) > 1 {
+			sort.SliceStable(slots, func(a, b int) bool {
+				ea := tree.Edges[slots[a]]
+				eb := tree.Edges[slots[b]]
+				return nodePerpCenter(ea.ToID) < nodePerpCenter(eb.ToID)
+			})
+		}
+	}
+	for _, slots := range inSlots {
+		if len(slots) > 1 {
+			sort.SliceStable(slots, func(a, b int) bool {
+				ea := tree.Edges[slots[a]]
+				eb := tree.Edges[slots[b]]
+				return nodePerpCenter(ea.FromID) < nodePerpCenter(eb.FromID)
+			})
+		}
+	}
+
 	portYFrac := func(slots []int, edgeIdx int) float32 {
 		n := len(slots)
 		if n <= 1 {
@@ -393,7 +425,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 	var origPanX, origPanY float32
 	var lastContextWorldX, lastContextWorldY float32
 
-	ui.Box().OnPointer(func(ev ui.PointerEvent) {
+	ui.Box().Label("topology-canvas").OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 {
@@ -412,7 +444,6 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					origPanY = st.PanY.Peek()
 				}
 			} else if ev.Button == 1 {
-				// Secondary mouse button (right-click): capture logical coords for "Add Node Here".
 				lastContextWorldX, lastContextWorldY = st.ScreenToWorld(
 					ev.Window.X-st.canvasOriginX,
 					ev.Window.Y-st.canvasOriginY,
@@ -558,19 +589,19 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				y2 += r.Y
 
 				col := ToneColor(e.Accent)
-				width := float32(1.8)
+				width := float32(1.75)
 				if selectedEdgeID != "" {
 					if e.ID == selectedEdgeID {
 						width = 3.0
 					} else {
-						col = col.Alpha(0.28)
+						col = col.Alpha(0.30)
 					}
 				} else if hasNodeSel {
 					incident := e.FromID == selectedNodeID || e.ToID == selectedNodeID || selectedMulti[e.FromID] || selectedMulti[e.ToID]
 					if incident {
 						width = 2.6
 					} else {
-						col = col.Alpha(0.28)
+						col = col.Alpha(0.30)
 					}
 				}
 
@@ -584,10 +615,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				}
 				p.StrokePath(&path, width, col)
 
-				dotD := float32(4.5) * scale
-				if dotD < 3 {
-					dotD = 3
-				}
+				dotD := clampF(4.0*scale, 2.8, 4.6)
 				p.Fill(ui.Rect{X: x1 - dotD*0.5, Y: y1 - dotD*0.5, W: dotD, H: dotD}, col, dotD*0.5)
 				drawDirectionalArrow(p, x2, y2, dstSide, scale, col)
 			}
@@ -670,7 +698,7 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			edgeCanvas.Repaint()
 		})
 
-		// Layer 2: Clickable Mid-Edge Pill Badges & Selection Handles
+		// Layer 2: Clickable Mid-Edge Protocol Pill Badges & Hover-Revealed Selection Hit Targets
 		for edgeIdx, edgeItem := range tree.Edges {
 			e := edgeItem
 			fn, ok1 := nodeByID[e.FromID]
@@ -678,20 +706,26 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			if !ok1 || !ok2 {
 				continue
 			}
-			showPill := e.Label != "" && len(outSlots[e.FromID]) <= 6
+			labelTxt := strings.TrimSpace(e.Label)
+			showPill := labelTxt != "" && len(outSlots[e.FromID]) <= 6
 			if !showPill && !cfg.Editable {
 				continue
 			}
 			col := ToneColor(e.Accent)
 			fFrac := portYFrac(outSlots[e.FromID], edgeIdx)
 			tFrac := portYFrac(inSlots[e.ToID], edgeIdx)
+			edgeHover := ui.NewSignal(false)
 
-			ui.Row().OnClick(func() {
-				st.SelectEdge(e.ID)
-				if cfg.OnEdgeSelect != nil {
-					cfg.OnEdgeSelect(e)
-				}
-			}).ContextMenu(func(m *ui.Menu) {
+			ui.Row().Label("topo-edge:"+e.ID).
+				OnHover(func(in bool) {
+					edgeHover.Set(in)
+				}).
+				OnClick(func() {
+					st.SelectEdge(e.ID)
+					if cfg.OnEdgeSelect != nil {
+						cfg.OnEdgeSelect(e)
+					}
+				}).ContextMenu(func(m *ui.Menu) {
 				buildEdgeContextMenu(m, st, cfg, e)
 			}).Style(
 				s.Position(s.Absolute),
@@ -710,54 +744,76 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 					srcSide, dstSide := resolveEdgeSides(e, tree.Direction)
 					x1, y1 := portAnchor(fn, fo, srcSide, fFrac, scale, panX, panY)
 					x2, y2 := portAnchor(tn, to, dstSide, tFrac, scale, panX, panY)
-					midX := (x1 + x2) * 0.5
-					midY := (y1 + y2) * 0.5
+					midX, midY := evalEdgeMidpoint(e.Type, x1, y1, srcSide, x2, y2, dstSide, scale)
 					if showPill {
-						boxW := clampF(92*scale, 58, 114)
-						boxH := clampF(18*scale, 14, 22)
+						estChars := float32(len([]rune(labelTxt)))
+						boxW := clampF((estChars*6.1+14)*scale, 46, 128)
+						boxH := clampF(18*scale, 13.5, 21)
 						return s.Of(s.Left(midX-boxW*0.5), s.Top(midY-boxH*0.5), s.Width(boxW), s.Height(boxH))
 					}
-					return s.Of(s.Left(midX-7), s.Top(midY-7), s.Width(14), s.Height(14))
+					return s.Of(s.Left(midX-8), s.Top(midY-8), s.Width(16), s.Height(16))
 				}),
 			).Children(func() {
 				if showPill {
 					ui.Box().Style(
-						s.Padding(0, 5), s.Radius(4),
+						s.Padding(0, 6), s.Radius(4),
 						s.Align(s.Center), s.Justify(s.Center),
 						s.Dynamic(func() s.Attr {
 							scale := float32(st.ZoomPercent.Get()) / 100.0
 							sel := st.SelectedEdgeID.Get() == e.ID
+							selNodeID := st.SelectedNodeID.Get()
+							selMulti := st.SelectedNodeIDs.Get()
+							hasNodeSel := selNodeID != "" || len(selMulti) > 0
+							incident := !hasNodeSel || e.FromID == selNodeID || e.ToID == selNodeID || selMulti[e.FromID] || selMulti[e.ToID]
+
 							bg := s.Palette.Surface
-							bCol := col.Alpha(0.65)
+							bCol := col.Alpha(0.68)
 							var bw float32 = 1
 							if sel {
-								bg = col.Alpha(0.18)
+								bg = col.Alpha(0.20)
 								bCol = col
-								bw = 1.5
+								bw = 1.6
+							} else if !incident {
+								bCol = col.Alpha(0.32)
 							}
 							return s.Of(
-								s.Height(clampF(18*scale, 14, 22)),
+								s.Height(clampF(18*scale, 13.5, 21)),
 								s.Background(bg),
 								s.BorderWidth(bw), s.BorderColor(bCol),
 							)
 						}),
 					).Children(func() {
-						ui.Text(e.Label).Style(
-							s.FontWeight(s.Semibold), s.TextColor(col), s.NoWrap(true), s.Overflow(s.Clip),
+						ui.Text(labelTxt).Style(
+							s.Font("monospace"), s.FontWeight(s.Semibold), s.NoWrap(true), s.Overflow(s.Clip),
 							s.Dynamic(func() s.Attr {
 								scale := float32(st.ZoomPercent.Get()) / 100.0
-								return s.FontSize(clampF(9.0*scale, 7.0, 11.0))
+								selNodeID := st.SelectedNodeID.Get()
+								selMulti := st.SelectedNodeIDs.Get()
+								hasNodeSel := selNodeID != "" || len(selMulti) > 0
+								incident := !hasNodeSel || e.FromID == selNodeID || e.ToID == selNodeID || selMulti[e.FromID] || selMulti[e.ToID]
+								tCol := col
+								if !incident && st.SelectedEdgeID.Get() != e.ID {
+									tCol = col.Alpha(0.48)
+								}
+								return s.Of(
+									s.TextColor(tCol),
+									s.FontSize(clampF(9.0*scale, 7.2, 10.8)),
+								)
 							}),
 						)
 					})
 				} else {
+					// Unlabeled edges reveal their selection dot only when hovered or selected.
 					ui.Box().Style(
-						s.Width(10), s.Height(10), s.Radius(5),
+						s.Width(9), s.Height(9), s.Radius(5),
 						s.Dynamic(func() s.Attr {
 							if st.SelectedEdgeID.Get() == e.ID {
-								return s.Of(s.Background(col), s.BorderWidth(1.5), s.BorderColor(s.Palette.Text))
+								return s.Of(s.Background(col), s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface))
 							}
-							return s.Of(s.Background(s.Palette.Surface.Alpha(0.85)), s.BorderWidth(1), s.BorderColor(col.Alpha(0.55)))
+							if edgeHover.Get() {
+								return s.Of(s.Background(s.Palette.Surface), s.BorderWidth(1.5), s.BorderColor(col))
+							}
+							return s.Of(s.Background(s.RGBA(0, 0, 0, 0)), s.BorderWidth(0))
 						}),
 					)
 				}
@@ -894,13 +950,43 @@ func buildEdgePath(et EdgeType, x1, y1, x2, y2, scale float32) ui.Path {
 		}
 	default: // EdgeBezier
 		dx := float32(math.Abs(float64(x2 - x1)))
-		ctrlOffset := dx * 0.48
-		if ctrlOffset < 42*scale {
-			ctrlOffset = 42 * scale
+		ctrlOffset := dx * 0.46
+		if ctrlOffset < 38*scale {
+			ctrlOffset = 38 * scale
 		}
 		path.CubeTo(x1+ctrlOffset, y1, x2-ctrlOffset, y2, x2, y2)
 	}
 	return path
+}
+
+func evalEdgeMidpoint(et EdgeType, x1, y1 float32, srcSide PortSide, x2, y2 float32, dstSide PortSide, scale float32) (float32, float32) {
+	switch et {
+	case EdgeStraight, EdgeStep, EdgeSmoothStep:
+		return (x1 + x2) * 0.5, (y1 + y2) * 0.5
+	default:
+		if srcSide == PortRight && dstSide == PortLeft {
+			dx := float32(math.Abs(float64(x2 - x1)))
+			c := dx * 0.46
+			if c < 38*scale {
+				c = 38 * scale
+			}
+			cx1, cy1 := x1+c, y1
+			cx2, cy2 := x2-c, y2
+			return 0.125*x1 + 0.375*cx1 + 0.375*cx2 + 0.125*x2,
+				0.125*y1 + 0.375*cy1 + 0.375*cy2 + 0.125*y2
+		}
+		nx1, ny1 := portNormal(srcSide)
+		nx2, ny2 := portNormal(dstSide)
+		dist := float32(math.Hypot(float64(x2-x1), float64(y2-y1)))
+		ctrl := dist * 0.42
+		if minC := float32(34) * scale; ctrl < minC {
+			ctrl = minC
+		}
+		cx1, cy1 := x1+nx1*ctrl, y1+ny1*ctrl
+		cx2, cy2 := x2+nx2*ctrl, y2+ny2*ctrl
+		return 0.125*x1 + 0.375*cx1 + 0.375*cx2 + 0.125*x2,
+			0.125*y1 + 0.375*cy1 + 0.375*cy2 + 0.125*y2
+	}
 }
 
 func hitTestNodeWorld(nodes []*LayoutNode, offs map[string]Point, wx, wy float32, excludeID string) string {
@@ -928,21 +1014,24 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 	isRoot := n.Variant == VariantRoot
 	isStripe := n.Variant == VariantStripe
 	isGroup := n.Variant == VariantGroup
-	centered := !isGroup && (isRoot || isDashed || n.Level >= 3)
+	centered := !isGroup && (isRoot || isDashed)
 	cardRadius := float32(10)
 	if isDashed {
-		cardRadius = 22
+		cardRadius = 20
 	} else if isGroup {
 		cardRadius = 12
 	}
 
+	cardHovered := ui.NewSignal(false)
 	var dragging bool
 	var dragMoved bool
 	var startMouseX, startMouseY float32
 	var dragIDs []string
 	var origOffs map[string]Point
 
-	ui.Box().OnPointer(func(ev ui.PointerEvent) {
+	ui.Box().Label("topo-node:"+n.ID).OnHover(func(in bool) {
+		cardHovered.Set(in)
+	}).OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 && !st.Locked.Peek() {
@@ -1099,7 +1188,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 				bg = accent.Alpha(0.08)
 				borderCol = accent.Alpha(0.80)
 			} else if n.Level >= 3 {
-				borderCol = s.Palette.BorderStrong
+				borderCol = accent.Alpha(0.45)
 			}
 			if selected {
 				bg = accent.Alpha(0.16)
@@ -1123,14 +1212,14 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 	).Children(func() {
 		if isStripe {
 			ui.Box().Style(
-				s.Position(s.Absolute), s.Left(0), s.Top(5), s.Bottom(5),
-				s.Width(4), s.Radius(2), s.Background(accent),
+				s.Position(s.Absolute), s.Left(0), s.Top(6), s.Bottom(6),
+				s.Width(3.5), s.Radius(2), s.Background(accent),
 			)
 		}
 
 		alignItems := s.Start
 		justifyItems := s.Center
-		padLeft := float32(12)
+		padLeft := float32(11)
 		if isGroup {
 			justifyItems = s.Start
 			padLeft = 12
@@ -1138,15 +1227,17 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 			alignItems = s.Center
 			padLeft = 10
 		} else if isStripe {
-			padLeft = 14
+			padLeft = 13
 		}
-		padRight := float32(12)
-		if n.Collapsible {
-			padRight = 18
+		padRight := float32(11)
+		if n.Collapsible && !n.Collapsed {
+			padRight = 22
+		} else if n.Collapsed {
+			padRight = 16
 		}
 
 		ui.Column().Style(
-			s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, padRight, 6, padLeft),
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(5, padRight, 5, padLeft),
 			s.Align(alignItems), s.Justify(justifyItems), s.Gap(2), s.Overflow(s.Clip),
 		).Children(func() {
 			titleCol := s.Palette.Text
@@ -1158,7 +1249,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 				s.NoWrap(true), s.Overflow(s.Clip),
 				s.Dynamic(func() s.Attr {
 					scale := float32(st.ZoomPercent.Get()) / 100.0
-					return s.FontSize(clampF(12.0*scale, 8.5, 15.0))
+					return s.FontSize(clampF(11.8*scale, 8.6, 14.5))
 				}),
 			)
 
@@ -1171,7 +1262,7 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					s.TextColor(subCol), s.NoWrap(true), s.Overflow(s.Clip),
 					s.Dynamic(func() s.Attr {
 						scale := float32(st.ZoomPercent.Get()) / 100.0
-						return s.FontSize(clampF(10.0*scale, 7.5, 12.5))
+						return s.FontSize(clampF(9.8*scale, 7.6, 12.0))
 					}),
 				)
 			}
@@ -1181,83 +1272,113 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 					s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.Overflow(s.Clip),
 					s.Dynamic(func() s.Attr {
 						scale := float32(st.ZoomPercent.Get()) / 100.0
-						return s.FontSize(clampF(9.2*scale, 7.0, 11.5))
+						return s.FontSize(clampF(9.0*scale, 7.0, 11.2))
 					}),
 				)
 			}
 		})
 
-		// ReactFlow-style Left Target Handle (input port)
-		if cfg.Editable {
-			ui.Box().Style(
-				s.Position(s.Absolute),
-				s.Left(-5),
-				s.Width(10), s.Height(10), s.Radius(5),
-				s.Dynamic(func() s.Attr {
-					scale := float32(st.ZoomPercent.Get()) / 100.0
-					if scale < 0.35 {
-						scale = 0.35
-					}
-					draft := st.ConnectDraft.Get()
-					bg := s.Palette.Surface
-					bCol := accent.Alpha(0.75)
-					if draft != nil && draft.FromNodeID != n.ID {
-						bg = s.Hex("#34d399")
-						bCol = s.Palette.Surface
-					}
-					return s.Of(
-						s.Top(n.H*scale*0.5-5),
-						s.Background(bg),
-						s.BorderWidth(1.5), s.BorderColor(bCol),
-					)
-				}),
-			)
-		}
-
-		// Right-edge Collapse / Expand Handle ("-" or "+N")
+		// Non-colliding Collapse / Expand Controls:
+		// - Expanded collapsible node: sleek compact "-" button in top-right corner of card,
+		//   leaving the entire right border completely unobstructed for outgoing edge ports.
+		// - Collapsed node: crisp "+N" pill badge on the right edge center.
 		if n.Collapsible {
-			handleLabel := "-"
-			handleW := float32(20)
-			handleBg := s.Palette.Surface
-			handleText := s.Palette.Text
 			if n.Collapsed {
-				handleBg = s.Palette.Accent
-				handleText = s.Hex("#ffffff")
+				handleLabel := "+"
+				handleW := float32(20)
 				if n.HiddenChildren > 0 {
 					handleLabel = fmt.Sprintf("+%d", n.HiddenChildren)
-					handleW = 28
-				} else {
-					handleLabel = "+"
+					handleW = 26
 				}
+				ui.Box().Label("topo-collapse:"+n.ID).PassThrough(false).OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerRelease && ev.Button == 0 {
+						st.ToggleCollapse(n.ID)
+					}
+				}).Style(
+					s.Position(s.Absolute),
+					s.Right(-handleW*0.5),
+					s.Width(handleW), s.Height(18), s.Radius(9),
+					s.Background(accent),
+					s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.Dynamic(func() s.Attr {
+						scale := float32(st.ZoomPercent.Get()) / 100.0
+						if scale < 0.35 {
+							scale = 0.35
+						}
+						return s.Top(n.H*scale*0.5 - 9)
+					}),
+				).Children(func() {
+					ui.Text(handleLabel).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(s.Hex("#ffffff")), s.NoWrap(true))
+				})
+			} else {
+				ui.Box().Label("topo-collapse:"+n.ID).PassThrough(false).OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerRelease && ev.Button == 0 {
+						st.ToggleCollapse(n.ID)
+					}
+				}).Style(
+					s.Position(s.Absolute),
+					s.Right(5), s.Top(5),
+					s.Width(15), s.Height(15), s.Radius(4),
+					s.Background(s.Palette.Background.Alpha(0.75)),
+					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+					s.Hover(s.BorderColor(accent), s.Background(accent.Alpha(0.18))),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+				).Children(func() {
+					ui.Text("-").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+				})
 			}
-			ui.Box().OnPointer(func(ev ui.PointerEvent) {
-				if ev.Kind == ui.PointerRelease && ev.Button == 0 {
-					st.ToggleCollapse(n.ID)
-				}
-			}).Style(
+		}
+
+		// ReactFlow-style Left Target Handle (input port): always interactive, visually emphasized
+		// when hovered, selected, or during an active connection drag.
+		if cfg.Editable {
+			ui.Box().Label("topo-port-in:"+n.ID).Style(
 				s.Position(s.Absolute),
-				s.Right(-handleW*0.5),
-				s.Width(handleW), s.Height(20), s.Radius(10),
-				s.Background(handleBg),
-				s.BorderWidth(1), s.BorderColor(accent.Alpha(0.8)),
+				s.Left(-5),
+				s.Width(10), s.Height(10),
 				s.Align(s.Center), s.Justify(s.Center),
-				s.Cursor(s.CursorPointer),
 				s.Dynamic(func() s.Attr {
 					scale := float32(st.ZoomPercent.Get()) / 100.0
 					if scale < 0.35 {
 						scale = 0.35
 					}
-					return s.Top(n.H*scale*0.5 - 10)
+					return s.Top(n.H*scale*0.5 - 5)
 				}),
 			).Children(func() {
-				ui.Text(handleLabel).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(handleText), s.NoWrap(true))
+				ui.Box().Style(
+					s.Dynamic(func() s.Attr {
+						draft := st.ConnectDraft.Get()
+						active := cardHovered.Get() || st.ConnectMode.Get() || draft != nil ||
+							st.SelectedNodeID.Get() == n.ID || st.SelectedNodeIDs.Get()[n.ID]
+						if draft != nil && draft.FromNodeID != n.ID {
+							return s.Of(
+								s.Width(9), s.Height(9), s.Radius(5),
+								s.Background(s.Hex("#34d399")),
+								s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface),
+							)
+						}
+						if active {
+							return s.Of(
+								s.Width(8), s.Height(8), s.Radius(4),
+								s.Background(s.Palette.Surface),
+								s.BorderWidth(1.6), s.BorderColor(accent),
+							)
+						}
+						return s.Of(
+							s.Width(0), s.Height(0),
+						)
+					}),
+				)
 			})
 		}
 
-		// ReactFlow-style Right Source Handle (drag to draw a live Bezier edge to any target node)
+		// ReactFlow-style Right Source Handle (drag directly to draw a live Bezier edge to any target node).
 		if cfg.Editable {
 			var connecting bool
-			ui.Box().OnPointer(func(ev ui.PointerEvent) {
+			ui.Box().Label("topo-port-out:"+n.ID).PassThrough(false).OnPointer(func(ev ui.PointerEvent) {
 				if st.Locked.Peek() {
 					return
 				}
@@ -1315,9 +1436,8 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 			}).Style(
 				s.Position(s.Absolute),
 				s.Right(-5),
-				s.Width(10), s.Height(10), s.Radius(5),
-				s.Background(accent),
-				s.BorderWidth(1.5), s.BorderColor(s.Palette.Surface),
+				s.Width(10), s.Height(10),
+				s.Align(s.Center), s.Justify(s.Center),
 				s.Cursor(s.CursorPointer),
 				s.Dynamic(func() s.Attr {
 					scale := float32(st.ZoomPercent.Get()) / 100.0
@@ -1325,13 +1445,29 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 						scale = 0.35
 					}
 					hScaled := n.H * scale
-					if n.Collapsible {
-						top := clampF(hScaled*0.5+11, 2, hScaled-11)
-						return s.Top(top)
+					if n.Collapsed {
+						return s.Top(clampF(hScaled*0.5+11, 2, hScaled-11))
 					}
 					return s.Top(hScaled*0.5 - 5)
 				}),
-			)
+			).Children(func() {
+				ui.Box().Style(
+					s.Dynamic(func() s.Attr {
+						active := cardHovered.Get() || st.ConnectMode.Get() || st.ConnectDraft.Get() != nil ||
+							st.SelectedNodeID.Get() == n.ID || st.SelectedNodeIDs.Get()[n.ID]
+						if active {
+							return s.Of(
+								s.Width(9), s.Height(9), s.Radius(5),
+								s.Background(accent),
+								s.BorderWidth(1.6), s.BorderColor(s.Palette.Surface),
+							)
+						}
+						return s.Of(
+							s.Width(0), s.Height(0),
+						)
+					}),
+				)
+			})
 		}
 	})
 }
@@ -1505,11 +1641,11 @@ func renderFloatingStats(cfg Config, g *Graph, tree LayoutGraph) {
 	}
 	ui.Row().Style(
 		s.Position(s.Absolute), s.Left(10), s.Top(8), s.MaxWidth(s.Percent(96)),
-		s.Height(26), s.Padding(0, 8), s.Radius(6),
+		s.Height(24), s.Padding(0, 8), s.Radius(6),
 		s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
-		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.28)}),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.24)}),
 	).Children(func() {
 		for i, item := range stats {
 			if i > 0 {
@@ -1540,12 +1676,12 @@ func renderFloatingNodePalette(st *State, cfg Config) {
 		return
 	}
 	ui.Row().Style(
-		s.Position(s.Absolute), s.Left(10), s.Top(40),
-		s.Height(26), s.Padding(0, 8), s.Radius(6),
+		s.Position(s.Absolute), s.Left(10), s.Top(36),
+		s.Height(24), s.Padding(0, 8), s.Radius(6),
 		s.Align(s.Center), s.Gap(6),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
-		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.22)}),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.20)}),
 	).Children(func() {
 		ui.Text("Add:").Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
 		for _, tpl := range tpls {
@@ -1574,10 +1710,10 @@ func renderFloatingLegend(st *State, legend []LegendItem) {
 		s.Align(s.Center), s.Gap(10),
 		s.Background(s.Palette.Surface.Alpha(0.94)),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
-		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.24)}),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.22)}),
 		s.Dynamic(func() s.Attr {
 			if st != nil && st.CompactCanvas != nil && st.CompactCanvas.Get() {
-				return s.Of(s.Left(10), s.Top(72))
+				return s.Of(s.Left(10), s.Top(64))
 			}
 			return s.Of(s.Right(10), s.Top(8))
 		}),

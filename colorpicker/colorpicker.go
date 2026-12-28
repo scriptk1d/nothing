@@ -205,6 +205,7 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 		}
 
 		svCanvas := ui.Box().
+			Label("colorpicker-sv").
 			OnPointer(func(ev ui.PointerEvent) {
 				switch ev.Kind {
 				case ui.PointerPress:
@@ -276,6 +277,7 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 		}
 
 		hueBar := ui.Box().
+			Label("colorpicker-hue").
 			OnPointer(func(ev ui.PointerEvent) {
 				switch ev.Kind {
 				case ui.PointerPress:

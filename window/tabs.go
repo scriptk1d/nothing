@@ -24,6 +24,10 @@ var BuiltInTabColorPresets = []TabColorPreset{
 	{Hex: "#64748b", Label: "Slate"},
 }
 
+type draggedTabPayload struct {
+	TabID string
+}
+
 // TabItem describes one tab in a TabStrip.
 type TabItem struct {
 	ID       string
@@ -171,7 +175,25 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 			var tearTriggered bool
 			var pressWinX, pressWinY float32
 
-			ui.Row().
+			tabRow := ui.Row()
+			if cfg.OnMove != nil || (cfg.OnDetachTab != nil && !t.Pinned) {
+				tabRow.Drag(draggedTabPayload{TabID: t.ID})
+				if cfg.OnMove != nil {
+					tabRow.OnDrop(func(d draggedTabPayload, _ ui.Point) {
+						if d.TabID != "" && d.TabID != t.ID {
+							cfg.OnMove(d.TabID, t.ID)
+						}
+					})
+				}
+				if cfg.OnDetachTab != nil && !t.Pinned {
+					tabRow.OnDragMissed(func(at ui.Point) {
+						if absF32(at.Y-pressWinY) > 26 {
+							cfg.OnDetachTab(t.ID)
+						}
+					})
+				}
+			}
+			tabRow.
 				OnClick(func() {
 					if cfg.OnSelect != nil {
 						cfg.OnSelect(t.ID)

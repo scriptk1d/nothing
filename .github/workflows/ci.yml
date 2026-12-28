@@ -65,11 +65,11 @@ jobs:
             echo "$UNFMT"
             exit 1
           fi
-      - name: Check Zero Sibling Coupling Across 23 Atomic Packages
+      - name: Check Zero Sibling Coupling Across 24 Atomic Packages
         env:
           CGO_ENABLED: "0"
         run: |
-          ATOMIC_PKGS="badge button card chart code colorpicker datetime dialog feedback icons input inspector kanban keymap layout palette panel table theme topology tree window zoom"
+          ATOMIC_PKGS="badge button card chart code colorpicker datetime dialog feedback icons input inspector kanban keymap layout markdown palette panel table theme topology tree window zoom"
           for pkg in $ATOMIC_PKGS; do
             SIBLINGS=$(go list -f '{{join .Imports "\n"}}' "./$pkg" | grep '^github.com/scriptk1d/nothing' || true)
             if [ -n "$SIBLINGS" ]; then
@@ -78,7 +78,7 @@ jobs:
               exit 1
             fi
           done
-          echo "All 23 atomic packages verified: 0 sibling imports."
+          echo "All 24 atomic packages verified: 0 sibling imports."
       - name: Check SPDX Headers & ASCII Hygiene
         run: |
           python3 - << 'PYEOF'

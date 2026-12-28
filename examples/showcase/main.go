@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -24,6 +25,7 @@ import (
 	"github.com/scriptk1d/nothing/kanban"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
+	"github.com/scriptk1d/nothing/markdown"
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/panel"
 	"github.com/scriptk1d/nothing/table"
@@ -45,6 +47,8 @@ type showcaseState struct {
 	winMgr      *window.Manager
 	toastMgr    *feedback.ToastManager
 	kanbanBoard *kanban.BoardState
+	mdStudio    *markdown.StudioState
+	mainWin     *mygo.Window
 
 	activeSection *ui.Signal[string]
 	modalOpen     *ui.Signal[bool]
@@ -100,7 +104,7 @@ type navSection struct {
 }
 
 var sidebarNav = []navSection{
-	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "23", Icon: icons.Home},
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "24", Icon: icons.Home},
 	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "4-LVL", Icon: icons.Globe},
 	{ID: "charts", Category: "VISUALIZATION", Label: "Charts & Metrics", Badge: "GPU", Icon: icons.Cpu},
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
@@ -109,6 +113,7 @@ var sidebarNav = []navSection{
 	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "79", Icon: icons.Explorer},
 	{ID: "kanban", Category: "WORKSPACE", Label: "Kanban Board", Badge: "DND", Icon: icons.Container},
 	{ID: "split", Category: "WORKSPACE", Label: "Split Panes", Icon: icons.SplitH},
+	{ID: "markdown", Category: "STUDIOS", Label: "Markdown Studio", Badge: "GFM", Icon: icons.Edit},
 	{ID: "devtools", Category: "STUDIOS", Label: "Inspector & Color", Badge: "DIFF", Icon: icons.Settings},
 	{ID: "theme", Category: "STUDIOS", Label: "Theme Studio", Badge: "617", Icon: icons.Star},
 	{ID: "keymap", Category: "STUDIOS", Label: "Keymap & Palette", Icon: icons.Command},
@@ -125,6 +130,7 @@ func newShowcaseState() *showcaseState {
 		winMgr:      nothing.NewWindowManager(),
 		toastMgr:    nothing.NewToastManager(4),
 		kanbanBoard: newSampleKanbanBoard(),
+		mdStudio:    nothing.NewMarkdownStudioStateWithDocs(markdown.SampleDocuments(), "release-plan"),
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
 			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
 			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
@@ -135,6 +141,7 @@ func newShowcaseState() *showcaseState {
 			{ID: "tab_split", Label: "Split Panes", Description: "4-directional recursive split-pane tree", DefaultBinding: "Ctrl+6"},
 			{ID: "tab_theme", Label: "Theme Studio", Description: "16-color ANSI editor & JSON/TOML importer", DefaultBinding: "Ctrl+7"},
 			{ID: "tab_keymap", Label: "Keymap & Palette", Description: "Live shortcut recorder & conflict detector", DefaultBinding: "Ctrl+8"},
+			{ID: "tab_markdown", Label: "Markdown Studio", Description: "CommonMark + GFM editor & live preview", DefaultBinding: "Ctrl+9"},
 		}),
 		activeSection: ui.NewSignal("overview"),
 		modalOpen:     ui.NewSignal(false),
@@ -217,14 +224,24 @@ func main() {
 	app := newShowcaseState()
 
 	mygo.App.OnReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "nothing - Component Gallery",
-			Width:     1380,
-			Height:    860,
-			MinWidth:  960,
-			MinHeight: 600,
-			Page:      zoom.BuildPageOptions(false),
-			Content:   ui.View(app.renderRootView),
+		win := mygo.NewWindow(mygo.WindowOptions{
+			Title:             "nothing - Component Gallery",
+			Width:             1380,
+			Height:            860,
+			MinWidth:          960,
+			MinHeight:         600,
+			TitleBarStyle:     mygo.TitleBarHiddenInset,
+			HideWindowButtons: runtime.GOOS != "darwin",
+			CornerRadius:      0,
+			Page:              zoom.BuildPageOptions(false),
+			Content:           ui.View(app.renderRootView),
+		})
+		app.mainWin = win
+		win.OnMaximize(func() {
+			app.winMaximized.Set(true)
+		})
+		win.OnUnmaximize(func() {
+			app.winMaximized.Set(false)
 		})
 	})
 
@@ -270,6 +287,8 @@ func (a *showcaseState) renderRootView() {
 					a.activeSection.Set("theme")
 				case "tab_keymap":
 					a.activeSection.Set("keymap")
+				case "tab_markdown":
+					a.activeSection.Set("markdown")
 				default:
 					return false
 				}
@@ -287,9 +306,9 @@ func (a *showcaseState) renderRootView() {
 			window.RenderTitleBar(window.TitleBarConfig{
 				BrandIcon:     icons.Bolt,
 				BrandTitle:    "nothing",
-				VersionBadge:  "v0.2",
+				VersionBadge:  "v0.3",
 				EnableOSDrag:  true,
-				ShowWinChrome: true,
+				ShowWinChrome: runtime.GOOS != "darwin",
 				CenterTitle: func() string {
 					sec := a.findSection(a.activeSection.Get())
 					return fmt.Sprintf("nothing — %s", sec.Label)
@@ -312,6 +331,7 @@ func (a *showcaseState) renderRootView() {
 					}},
 				},
 				Controls: window.WindowControlsConfig{
+					Window:    a.mainWin,
 					Maximized: a.winMaximized,
 				},
 			})
@@ -344,6 +364,8 @@ func (a *showcaseState) renderRootView() {
 								a.renderKanbanDemo()
 							case "split":
 								a.renderSplitLayoutDemo()
+							case "markdown":
+								a.renderMarkdownStudioDemo()
 							case "devtools":
 								a.renderDevtoolsDemo()
 							case "theme":

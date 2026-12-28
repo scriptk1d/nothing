@@ -325,14 +325,17 @@ func Render[T any](cfg Config[T]) ui.Element {
 			if cfg.SelectedKeys != nil {
 				selMap = cfg.SelectedKeys.Get()
 			}
-			var widthMap map[string]float32
-			if widthsSig != nil {
-				widthMap = widthsSig.Get()
+			colWidthPeek := func(c Column[T]) float32 {
+				if widthsSig != nil {
+					if w, ok := widthsSig.Peek()[c.ID]; ok && w > 0 {
+						return w
+					}
+				}
+				return c.Width
 			}
-
-			colWidth := func(c Column[T]) float32 {
-				if widthMap != nil {
-					if w, ok := widthMap[c.ID]; ok && w > 0 {
+			colWidthReactive := func(c Column[T]) float32 {
+				if widthsSig != nil {
+					if w, ok := widthsSig.Get()[c.ID]; ok && w > 0 {
 						return w
 					}
 				}
@@ -381,19 +384,22 @@ func Render[T any](cfg Config[T]) ui.Element {
 				}
 				for _, item := range cfg.Columns {
 					c := item
-					effW := colWidth(c)
+					baseW := colWidthPeek(c)
 					if c.Less != nil && cfg.SortBy != nil && cfg.SortDesc != nil {
-						SortableHeader(c.Title, c.ID, col, desc, effW, c.Grow, c.AlignEnd, func() {
+						hdrEl := SortableHeader(c.Title, c.ID, col, desc, baseW, c.Grow, c.AlignEnd, func() {
 							CycleSort(cfg.SortBy, cfg.SortDesc, c.ID, c.DefaultDesc)
 						})
+						if !c.Grow && baseW > 0 && widthsSig != nil {
+							hdrEl.Style(s.Dynamic(func() s.Attr { return s.Width(colWidthReactive(c)) }))
+						}
 					} else {
 						just := s.Start
 						if c.AlignEnd {
 							just = s.End
 						}
 						cell := ui.Row().Style(s.Height(24), s.Padding(0, 4), s.Align(s.Center), s.Justify(just), s.MinWidth(0))
-						if effW > 0 {
-							cell.Style(s.Width(effW), s.Shrink(0))
+						if baseW > 0 {
+							cell.Style(s.Shrink(0), s.Dynamic(func() s.Attr { return s.Width(colWidthReactive(c)) }))
 						}
 						if c.Grow {
 							cell.Style(s.Grow(1))
@@ -403,8 +409,8 @@ func Render[T any](cfg Config[T]) ui.Element {
 						})
 					}
 
-					// Interactive column resize handle for fixed-width columns
-					if cfg.Resizable && !c.Grow && effW > 0 && c.ID != "" {
+					// Interactive column resize handle for fixed-width columns (never unmounted during drag!)
+					if cfg.Resizable && !c.Grow && baseW > 0 && c.ID != "" {
 						var dragging bool
 						var startX, origW float32
 						minW := c.MinWidth
@@ -412,13 +418,14 @@ func Render[T any](cfg Config[T]) ui.Element {
 							minW = 56
 						}
 						ui.Box().
+							Label("Resize column "+c.ID).
 							OnPointer(func(ev ui.PointerEvent) {
 								switch ev.Kind {
 								case ui.PointerPress:
 									if ev.Button == 0 {
 										dragging = true
 										startX = ev.Window.X
-										origW = effW
+										origW = colWidthPeek(c)
 									}
 								case ui.PointerMove:
 									if dragging && widthsSig != nil {
@@ -500,14 +507,14 @@ func Render[T any](cfg Config[T]) ui.Element {
 					}
 					for _, colItem := range cfg.Columns {
 						c := colItem
-						effW := colWidth(c)
+						baseW := colWidthPeek(c)
 						just := s.Start
 						if c.AlignEnd {
 							just = s.End
 						}
 						box := ui.Row().Style(s.Align(s.Center), s.Justify(just), s.MinWidth(0))
-						if effW > 0 {
-							box.Style(s.Width(effW), s.Shrink(0))
+						if baseW > 0 {
+							box.Style(s.Shrink(0), s.Dynamic(func() s.Attr { return s.Width(colWidthReactive(c)) }))
 						}
 						if c.Grow {
 							box.Style(s.Grow(1))
@@ -517,7 +524,7 @@ func Render[T any](cfg Config[T]) ui.Element {
 								c.RenderCell(r)
 							}
 						})
-						if cfg.Resizable && !c.Grow && effW > 0 && c.ID != "" {
+						if cfg.Resizable && !c.Grow && baseW > 0 && c.ID != "" {
 							ui.Box().Style(s.Width(5), s.Shrink(0))
 						}
 					}

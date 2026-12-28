@@ -16,7 +16,7 @@ import (
 	"github.com/scriptk1d/nothing/palette"
 )
 
-// AtomicPackages enumerates all 23 standalone atomic packages in nothing.
+// AtomicPackages enumerates all 24 standalone atomic packages in nothing.
 // None of these packages may import any other github.com/scriptk1d/nothing/* package.
 var AtomicPackages = []string{
 	"badge",
@@ -34,6 +34,7 @@ var AtomicPackages = []string{
 	"kanban",
 	"keymap",
 	"layout",
+	"markdown",
 	"palette",
 	"panel",
 	"table",
@@ -45,6 +46,9 @@ var AtomicPackages = []string{
 }
 
 func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
+	if len(AtomicPackages) != 24 {
+		t.Fatalf("expected 24 atomic packages, got %d", len(AtomicPackages))
+	}
 	fset := token.NewFileSet()
 	for _, pkgDir := range AtomicPackages {
 		entries, err := os.ReadDir(pkgDir)
@@ -77,6 +81,10 @@ func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
 }
 
 func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
+	if nothing.Version != "v0.3.0" {
+		t.Fatalf("expected nothing.Version v0.3.0, got %q", nothing.Version)
+	}
+
 	tm := nothing.NewThemeManager("Nord")
 	if tm.Name.Peek() != "Nord" {
 		t.Fatalf("expected Nord theme, got %q", tm.Name.Peek())
@@ -115,6 +123,11 @@ func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 	ts := nothing.NewTopologyState()
 	if ts.ZoomPercent.Peek() != 100 {
 		t.Fatalf("expected initial topology zoom 100, got %d", ts.ZoomPercent.Peek())
+	}
+
+	ms := nothing.NewMarkdownStudioState("# Hello v0.3\n\n- [ ] Ship")
+	if !strings.Contains(ms.Text(), "Hello v0.3") {
+		t.Fatalf("expected markdown studio text, got %q", ms.Text())
 	}
 
 	km := nothing.NewKeymapRegistry([]keymap.ActionSpec{

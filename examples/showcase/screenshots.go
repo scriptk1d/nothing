@@ -115,6 +115,14 @@ func captureAllScreenshots(outDir string) error {
 			},
 		},
 		{
+			Filename: "markdown-studio.png",
+			Section:  "markdown",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("Markdown Studio (Catppuccin Mocha) - CommonMark + GFM Live Split Editor & Interactive Preview")
+			},
+		},
+		{
 			Filename: "inspector-devtools.png",
 			Section:  "devtools",
 			Theme:    "Tokyo Night",

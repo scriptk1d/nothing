@@ -3,7 +3,12 @@
 
 package window
 
-import "testing"
+import (
+	"testing"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 func TestManagerOpenFocusShadeMaximizeClose(t *testing.T) {
 	m := NewManager()
@@ -277,5 +282,190 @@ func TestMoveTabAndBatchCloseHelpers(t *testing.T) {
 	othersClosed := CloseOtherTabs(tabs, "u2")
 	if len(othersClosed) != 2 || othersClosed[0].ID != "p1" || othersClosed[1].ID != "u2" {
 		t.Fatalf("unexpected CloseOtherTabs result: %+v", othersClosed)
+	}
+}
+
+func TestInteractivePointerDragResizeSnapReflowAndTabs(t *testing.T) {
+	m := NewManager()
+	w1 := m.Open(SubWindowSpec{ID: "metrics", Title: "Cluster Metrics", X: 40, Y: 40, Width: 300, Height: 200})
+	w2 := m.Open(SubWindowSpec{ID: "inspector", Title: "Route Inspector", X: 420, Y: 60, Width: 300, Height: 200})
+
+	winMax := ui.NewSignal(false)
+	tabs := ui.NewSignalFunc([]TabItem{
+		{ID: "t1", Title: "Overview", Pinned: true},
+		{ID: "t2", Title: "Analytics", Pinned: false},
+		{ID: "t3", Title: "Dataset", Pinned: false},
+	}, nil)
+	activeTab := ui.NewSignal("t1")
+	var tornTabID string
+
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			RenderTitleBar(TitleBarConfig{
+				BrandTitle:    "nothing",
+				VersionBadge:  "v0.3",
+				EnableOSDrag:  true,
+				ShowWinChrome: true,
+				CenterTitle:   func() string { return "Desktop Shell" },
+				Controls: WindowControlsConfig{
+					Maximized: winMax,
+				},
+			})
+			ui.Dynamic(func() {
+				RenderTabStrip(TabStripConfig{
+					Tabs:     tabs.Get(),
+					ActiveID: activeTab.Get(),
+					OnSelect: func(id string) { activeTab.Set(id) },
+					OnMove: func(fromID, toID string) {
+						tabs.Set(MoveTab(tabs.Peek(), fromID, toID))
+					},
+					OnDetachTab: func(id string) {
+						tornTabID = id
+					},
+				})
+			})
+			ui.Box().Style(
+				s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Position(s.Relative),
+			).Children(func() {
+				RenderLayer(m, func(sw *SubWindow) {
+					ui.Text("Body " + sw.ID)
+				})
+			})
+		})
+	}, 1000, 680)
+	defer tester.Close()
+
+	// 1. Verify top frameless RenderTitleBar registers an OS drag region and Maximize toggle works.
+	if !tester.DragRegionAt(ui.Point{X: 500, Y: 15}) {
+		t.Fatal("expected top RenderTitleBar center to be registered as an OS window drag region")
+	}
+	if err := tester.Click("Maximize Window"); err != nil {
+		t.Fatalf("click Maximize Window: %v", err)
+	}
+	if !winMax.Peek() {
+		t.Fatal("expected clicking Maximize Window to toggle winMax true")
+	}
+
+	// 2. Drag BACKGROUND window ("metrics", currently behind active "inspector") in ONE single drag!
+	if m.Active.Peek() != "inspector" {
+		t.Fatalf("expected inspector active initially, got %q", m.Active.Peek())
+	}
+	tb1, ok := tester.Find("metrics titlebar")
+	if !ok {
+		t.Fatal("failed to locate metrics titlebar")
+	}
+	p0 := ui.Point{X: tb1.X + 80, Y: tb1.Y + 16}
+	tester.Press(p0, 0)
+	tester.MoveTo(ui.Point{X: p0.X + 50, Y: p0.Y + 40})
+	tester.MoveTo(ui.Point{X: p0.X + 110, Y: p0.Y + 85})
+	tester.Release(ui.Point{X: p0.X + 110, Y: p0.Y + 85})
+
+	if m.Active.Peek() != "metrics" {
+		t.Fatalf("expected dragging background metrics window to raise it to active, got %q", m.Active.Peek())
+	}
+	if w1.X.Peek() < 130 || w1.Y.Peek() < 110 {
+		t.Fatalf("expected background window metrics to move to (~150, ~125) in one drag, got (%.1f, %.1f)",
+			w1.X.Peek(), w1.Y.Peek())
+	}
+
+	// 3. Test all 8 edge & corner resize handles via real pointer drags on w2 ("inspector").
+	resizeCases := []struct {
+		dir     string
+		dx, dy  float32
+		checkFn func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool
+	}{
+		{"e", 40, 0, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool { return nw == ow+40 && nx == ox }},
+		{"s", 0, 35, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool { return nh == oh+35 && ny == oy }},
+		{"w", -30, 0, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool { return nw == ow+30 && nx == ox-30 }},
+		{"n", 0, -20, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool { return nh == oh+20 && ny == oy-20 }},
+		{"se", 25, 25, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool { return nw == ow+25 && nh == oh+25 }},
+		{"sw", -20, 20, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool { return nw == ow+20 && nh == oh+20 && nx == ox-20 }},
+		{"nw", -15, -15, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool {
+			return nw == ow+15 && nh == oh+15 && nx == ox-15 && ny == oy-15
+		}},
+		{"ne", 20, -10, func(ox, oy, ow, oh, nx, ny, nw, nh float32) bool { return nw == ow+20 && nh == oh+10 && ny == oy-10 }},
+	}
+	for _, rc := range resizeCases {
+		ox, oy, ow, oh := w2.X.Peek(), w2.Y.Peek(), w2.Width.Peek(), w2.Height.Peek()
+		hRect, ok := tester.Find("inspector resize " + rc.dir)
+		if !ok {
+			t.Fatalf("failed to find resize handle: inspector resize %s", rc.dir)
+		}
+		hp := ui.Point{X: hRect.X + hRect.W*0.5, Y: hRect.Y + hRect.H*0.5}
+		tester.Press(hp, 0)
+		tester.MoveTo(ui.Point{X: hp.X + rc.dx*0.5, Y: hp.Y + rc.dy*0.5})
+		tester.MoveTo(ui.Point{X: hp.X + rc.dx, Y: hp.Y + rc.dy})
+		tester.Release(ui.Point{X: hp.X + rc.dx, Y: hp.Y + rc.dy})
+		nx, ny, nw, nh := w2.X.Peek(), w2.Y.Peek(), w2.Width.Peek(), w2.Height.Peek()
+		if !rc.checkFn(ox, oy, ow, oh, nx, ny, nw, nh) {
+			t.Fatalf("resize %s failed: before=(%.1f,%.1f,%.1f,%.1f) after=(%.1f,%.1f,%.1f,%.1f)",
+				rc.dir, ox, oy, ow, oh, nx, ny, nw, nh)
+		}
+	}
+
+	// 4. Drag w1 titlebar to Left Edge -> activates SnapPreview=SnapLeft and snaps on Release!
+	freeW := w1.Width.Peek()
+	tb1, _ = tester.Find("metrics titlebar")
+	dragFrom := ui.Point{X: tb1.X + 60, Y: tb1.Y + 16}
+	snapLeftPt := ui.Point{X: 6, Y: 320}
+	tester.Press(dragFrom, 0)
+	tester.MoveTo(ui.Point{X: 120, Y: 320})
+	tester.MoveTo(snapLeftPt)
+	if m.SnapPreview.Peek() != SnapLeft {
+		t.Fatalf("expected SnapPreview=SnapLeft near left edge, got %v", m.SnapPreview.Peek())
+	}
+	tester.Release(snapLeftPt)
+	if w1.Snap.Peek() != SnapLeft || w1.X.Peek() != 8 {
+		t.Fatalf("expected w1 snapped to SnapLeft on release, got snap=%v X=%.1f", w1.Snap.Peek(), w1.X.Peek())
+	}
+
+	// 5. Resize host viewport (1000 -> 1240) and verify snapped window reflows width automatically!
+	snappedWBefore := w1.Width.Peek()
+	tester.Resize(1240, 680)
+	if w1.Width.Peek() <= snappedWBefore+100 {
+		t.Fatalf("expected host resize to reflow SnapLeft width (before=%.1f, after=%.1f)",
+			snappedWBefore, w1.Width.Peek())
+	}
+
+	// 6. Drag snapped window w1 away from edge -> restores original freeform width smoothly!
+	tb1, _ = tester.Find("metrics titlebar")
+	unSnapStart := ui.Point{X: tb1.X + 80, Y: tb1.Y + 16}
+	tester.Press(unSnapStart, 0)
+	tester.MoveTo(ui.Point{X: 460, Y: 260})
+	tester.Release(ui.Point{X: 460, Y: 260})
+	if w1.Snap.Peek() != SnapNone || w1.Width.Peek() != freeW {
+		t.Fatalf("expected dragging snapped window away to restore freeform width %.1f, got snap=%v width=%.1f",
+			freeW, w1.Snap.Peek(), w1.Width.Peek())
+	}
+
+	// 7a. Drag unpinned tab "Dataset" horizontally onto "Analytics" to reorder tabs!
+	datasetRect, ok := tester.Find("Dataset")
+	if !ok {
+		t.Fatal("failed to locate Dataset tab")
+	}
+	analyticsRect, ok := tester.Find("Analytics")
+	if !ok {
+		t.Fatal("failed to locate Analytics tab")
+	}
+	tester.Drag(
+		ui.Point{X: datasetRect.X + 20, Y: datasetRect.Y + 12},
+		ui.Point{X: analyticsRect.X + 20, Y: analyticsRect.Y + 12},
+	)
+	if tabs.Peek()[1].ID != "t3" || tabs.Peek()[2].ID != "t2" {
+		t.Fatalf("expected horizontal tab drag to reorder [t1, t3, t2], got [%s, %s, %s]",
+			tabs.Peek()[0].ID, tabs.Peek()[1].ID, tabs.Peek()[2].ID)
+	}
+
+	// 7b. Tear off unpinned tab "Dataset" by dragging vertically downward >= 36px.
+	tabRect, ok := tester.Find("Dataset")
+	if !ok {
+		t.Fatal("failed to locate Dataset tab")
+	}
+	tp := ui.Point{X: tabRect.X + 20, Y: tabRect.Y + 12}
+	tester.Press(tp, 0)
+	tester.MoveTo(ui.Point{X: tp.X, Y: tp.Y + 52})
+	tester.Release(ui.Point{X: tp.X, Y: tp.Y + 52})
+	if tornTabID != "t3" {
+		t.Fatalf("expected vertical tab drag to tear off t3, got %q", tornTabID)
 	}
 }

@@ -8,7 +8,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 - **Module**: `github.com/scriptk1d/nothing`
 - **Build constraint**: **100% pure Go (`CGO_ENABLED=0`)** across Linux, macOS, and Windows. Never introduce CGo dependencies or OS-specific syscalls unless cleanly isolated behind build-tagged files with pure-Go fallbacks.
-- **Zero-coupled atomic architecture**: Every one of the **23 atomic packages** (`badge`, `button`, `card`, `dialog`, `feedback`, `icons`, `input`, `keymap`, `layout`, `palette`, `table`, `theme`, `topology`, `tree`, `window`, `zoom`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`) MUST have **zero imports of any other `github.com/scriptk1d/nothing/*` package**. Cross-package interoperability MUST be achieved via Go structural interfaces (such as `palette.ThemeSource` satisfied by `*theme.Manager`) or inside caller code. Only the optional convenience barrels (`/` root `nothing` and `components/`) and `examples/showcase` may import atomic packages.
+- **Zero-coupled atomic architecture**: Every one of the **24 atomic packages** (`badge`, `button`, `card`, `dialog`, `feedback`, `icons`, `input`, `keymap`, `layout`, `markdown`, `palette`, `table`, `theme`, `topology`, `tree`, `window`, `zoom`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`) MUST have **zero imports of any other `github.com/scriptk1d/nothing/*` package**. Cross-package interoperability MUST be achieved via Go structural interfaces (such as `palette.ThemeSource` satisfied by `*theme.Manager`) or inside caller code. Only the optional convenience barrels (`/` root `nothing` and `components/`) and `examples/showcase` may import atomic packages.
 - **Third-party dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific or product-domain packages.
 - **License headers**: Every authored `.go` file (excluding generated `theme/builtin_themes.go`, which retains upstream MIT) MUST begin with:
   ```go
@@ -21,7 +21,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 ## 2. Atomic Package Architecture
 
-### 16 Zero-Coupled Atomic Packages
+### 24 Zero-Coupled Atomic Packages
 
 | Package | Responsibility | Sibling Imports |
 | :--- | :--- | :--- |
@@ -46,6 +46,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 | `code/` | Multi-line `Textarea`, pure-Go syntax-highlighted `CodeBlock` & O(visible) `VirtualList` | **0** |
 | `kanban/` | Drag-and-drop `BoardState` & `Render` with WIP limits, priority stripes & inline card composer | **0** |
 | `colorpicker/` | 2D GPU Saturation-Value gradient canvas, 360-deg Hue bar, swatches & `Popover` | **0** |
+| `markdown/` | Pure-Go CommonMark + GFM AST parser, GFM callout/table/task `RenderView`, and `Edit`/`Split`/`Preview` `RenderStudio` with Document Explorer & Outline | **0** |
 | `inspector/` | Pure-Go LCS `DiffViewer` (`Unified`/`Split`), collapsible `JSONTree` & categorized `PropertyGrid` | **0** |
 | `topology/` | Self-contained ReactFlow-aligned diagram editor: LR/TB auto-layout, marquee multi-select, alignment tools, 4-side port routing, Bezier/SmoothStep/Step/Straight edges, magnetic snap guides, MiniMap, JSON modal & Node/Multi/Edge Inspector | **0** |
 
@@ -65,7 +66,8 @@ This file is the authoritative engineering contract for AI coding agents and hum
 2. **Repainting custom `Draw` canvases**: Signals read inside `Element.Draw` are not auto-tracked. Always pair `Draw` with a `ui.Effect` that reads the relevant camera/selection signals and calls `el.Repaint()`.
 3. **Avoid `_windows.go` filenames** for cross-platform Go files: Go treats `*_windows.go` as a `GOOS=windows` build constraint.
 4. **No hardcoded dark-only colors**: Use `s.Palette.*` tokens (`Background`, `Surface`, `SurfaceHover`, `Border`, `BorderStrong`, `Text`, `TextMuted`, `Accent`) for all structural UI chrome so OKLab dark and light themes render with crisp contrast.
-5. **Headless visual verification**: Always regenerate and visually inspect screenshots via:
+5. **Keyed list stability for interactive drag widgets**: Never wrap draggable/resizable overlays (`window.RenderLayer`, `table` column dividers, `layout.SplitTree` leaf focus) in an outer `ui.Dynamic` that tears down and remounts elements during `PointerPress` or `PointerMove`; use keyed `ui.For` or leaf-scoped `s.Dynamic` / `ui.Dynamic` so pointer capture survives.
+6. **End-to-end GUI pointer & visual verification**: Verify interactive operations through `ui.NewTester` real pointer sequences (`Press` -> `MoveTo` -> `Release`) and regenerate/inspect all 14 Retina screenshots via: Always regenerate and visually inspect screenshots via:
    ```bash
    CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
    ```
@@ -86,6 +88,6 @@ CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
 ```
 
 Confirm:
-1. `TestAtomicPackagesZeroSiblingCoupling` passes (0 sibling `nothing/*` imports across all 23 atomic packages).
+1. `TestAtomicPackagesZeroSiblingCoupling` passes (0 sibling `nothing/*` imports across all 24 atomic packages).
 2. Zero CJK characters, zero emoji, and zero domain-specific references across all tracked `.go`, `.md`, and `.yml` files.
 3. Valid dual SPDX headers (`MIT AND LicenseRef-MITNC-1.0`) on all authored `.go` files.

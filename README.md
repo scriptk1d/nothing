@@ -6,7 +6,7 @@
 
 A **100% pure-Go (`CGO_ENABLED=0`)**, **zero-coupled atomic** desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-- **Atomic Imports & Zero Sibling Coupling**: Every one of the **23 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 78 icons, or unrelated widgets into your binary.
+- **Atomic Imports & Zero Sibling Coupling**: Every one of the **24 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
 - **Zero Domain Coupling**: Sole direct dependency is `github.com/egoist/mygo`.
 
 ---
@@ -52,6 +52,23 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ![Tree Rails and Icons](docs/screenshots/tree-icons.png)
 
+### Markdown Studio (`nothing/markdown`, Catppuccin Mocha)
+
+![Markdown Studio](docs/screenshots/markdown-studio.png)
+
+### Kanban Board (`nothing/kanban`) & DevTools Inspector (`inspector` · `colorpicker`)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/kanban-board.png" alt="Kanban Board" /></td>
+    <td><img src="docs/screenshots/inspector-devtools.png" alt="Inspector and ColorPicker" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Kanban Board</b> — native drag-and-drop cards, WIP limits &amp; inline composer</td>
+    <td align="center"><b>Inspector &amp; ColorPicker</b> — Unified/Split LCS DiffViewer, JSONTree &amp; 2D GPU HSV ColorPicker</td>
+  </tr>
+</table>
+
 ### Split Panes (`nothing/layout`), Theme Studio (`nothing/theme`) & Keymap Studio (`nothing/keymap`)
 
 <table>
@@ -71,7 +88,7 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ## Atomic Packages (Zero Sibling Coupling)
 
-All **23 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
+All **24 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
 
 | Atomic Import Path | Category | Key Exports |
 | :--- | :--- | :--- |
@@ -96,6 +113,7 @@ All **23 atomic packages** below depend **only** on `github.com/egoist/mygo` and
 | `github.com/scriptk1d/nothing/code` | Editor & Logs | `Textarea` (line/char metrics), `CodeBlock` (pure-Go lexical syntax highlighter + Copy), `VirtualList` (O(visible) 10k+ rows) |
 | `github.com/scriptk1d/nothing/kanban` | Workspace | `BoardState`, `Render` (native drag-and-drop columns/cards, WIP limit alerts, priority stripes, inline composer) |
 | `github.com/scriptk1d/nothing/colorpicker` | Studio | `Render` (2D GPU SV gradient + 360-deg Hue spectrum + hex sync + swatches), `Popover`, `HSVToRGB`/`RGBToHSV` |
+| `github.com/scriptk1d/nothing/markdown` | Studio & Docs | CommonMark + GFM `Parse`, `ParseInline`, `ExtractHeadings`, `ToggleTaskLine`, `RenderView` (GFM callouts, aligned tables, task checkboxes, copyable code), `StudioState`, `RenderStudio` (`Edit` / `Split` / `Preview` + Explorer + Outline) |
 | `github.com/scriptk1d/nothing/inspector` | DevTools | `DiffViewer` (`Unified` & `Split` pure-Go LCS diff), `JSONTree` (collapsible typed explorer), `PropertyGrid` |
 | `github.com/scriptk1d/nothing/topology` | Visualization | ReactFlow-aligned diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, `EdgeBezier`/`EdgeSmoothStep`/`EdgeStep`/`EdgeStraight`, 4-side `PortSide`, marquee multi-select, snap guides, MiniMap, JSON modal, `State`, `Render` |
 
@@ -186,7 +204,7 @@ topology.Render(topoState, topology.DefaultConfig())
 CGO_ENABLED=0 go run ./examples/showcase
 ```
 
-Regenerate all 9 Retina screenshots headlessly:
+Regenerate all 14 Retina screenshots headlessly:
 
 ```bash
 CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots

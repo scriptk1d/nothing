@@ -5,12 +5,15 @@ package topology
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
 // BuildLayout filters graph according to opts and computes a collision-free
-// horizontal collapsible tree layout with monotonic per-column Y tracking.
-// Any node carrying an explicit Position keeps its freeform coordinates.
+// layered Sugiyama + hierarchical tree layout (LayoutLR or LayoutTB).
+// Both ParentID links and directed Edges contribute to rank layering, crossing
+// minimization, and subtree collapse, while any node carrying an explicit
+// freeform Position preserves its user-placed coordinates.
 func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	dir := opts.Direction
 	if dir != LayoutTB {
@@ -27,23 +30,92 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	}
 
 	nodeMap := make(map[string]Node, len(graph.Nodes))
-	childrenRaw := make(map[string][]string, len(graph.Nodes))
-	var roots []string
+	nodeOrder := make(map[string]int, len(graph.Nodes))
+	for i, n := range graph.Nodes {
+		nodeMap[n.ID] = n
+		nodeOrder[n.ID] = i
+	}
+
+	// Build unified directed adjacency from both ParentID and explicit Edges.
+	outRaw := make(map[string][]string, len(graph.Nodes))
+	inRaw := make(map[string][]string, len(graph.Nodes))
+	seenLink := make(map[string]bool, len(graph.Nodes)+len(graph.Edges))
+	addDirLink := func(fromID, toID string) {
+		if fromID == "" || toID == "" || fromID == toID {
+			return
+		}
+		if _, ok1 := nodeMap[fromID]; !ok1 {
+			return
+		}
+		if _, ok2 := nodeMap[toID]; !ok2 {
+			return
+		}
+		key := fromID + "->" + toID
+		if seenLink[key] {
+			return
+		}
+		seenLink[key] = true
+		outRaw[fromID] = append(outRaw[fromID], toID)
+		inRaw[toID] = append(inRaw[toID], fromID)
+	}
 
 	for _, n := range graph.Nodes {
-		nodeMap[n.ID] = n
-	}
-	for _, n := range graph.Nodes {
-		if n.ParentID != "" && n.ParentID != n.ID {
-			if _, ok := nodeMap[n.ParentID]; ok {
-				childrenRaw[n.ParentID] = append(childrenRaw[n.ParentID], n.ID)
-				continue
-			}
+		if n.ParentID != "" {
+			addDirLink(n.ParentID, n.ID)
 		}
-		roots = append(roots, n.ID)
+	}
+	for _, e := range graph.Edges {
+		addDirLink(e.FromID, e.ToID)
+	}
+
+	// Cycle-safe DAG projection via 3-color DFS starting from 0-indegree roots.
+	var roots []string
+	for _, n := range graph.Nodes {
+		if len(inRaw[n.ID]) == 0 {
+			roots = append(roots, n.ID)
+		}
 	}
 	if len(roots) == 0 {
 		roots = append(roots, graph.Nodes[0].ID)
+	}
+
+	color := make(map[string]uint8, len(graph.Nodes))
+	backEdge := make(map[string]bool)
+	var dfsCycle func(u string)
+	dfsCycle = func(u string) {
+		color[u] = 1
+		for _, v := range outRaw[u] {
+			switch color[v] {
+			case 0:
+				dfsCycle(v)
+			case 1:
+				backEdge[u+"->"+v] = true
+			}
+		}
+		color[u] = 2
+	}
+	for _, rID := range roots {
+		if color[rID] == 0 {
+			dfsCycle(rID)
+		}
+	}
+	for _, n := range graph.Nodes {
+		if color[n.ID] == 0 {
+			roots = append(roots, n.ID)
+			dfsCycle(n.ID)
+		}
+	}
+
+	outDAG := make(map[string][]string, len(graph.Nodes))
+	inDAG := make(map[string][]string, len(graph.Nodes))
+	for _, n := range graph.Nodes {
+		u := n.ID
+		for _, v := range outRaw[u] {
+			if !backEdge[u+"->"+v] {
+				outDAG[u] = append(outDAG[u], v)
+				inDAG[v] = append(inDAG[v], u)
+			}
+		}
 	}
 
 	// Count category occurrences across categorized nodes for toolbar chips.
@@ -72,24 +144,31 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	}
 	query := strings.ToLower(strings.TrimSpace(opts.SearchQuery))
 
-	// Focus isolation set: ancestors + focused node + all descendants.
+	// Focus isolation set: all DAG ancestors + focused node + all DAG descendants.
 	focusSet := map[string]bool{}
 	if opts.FocusNodeID != "" {
 		if _, exists := nodeMap[opts.FocusNodeID]; exists {
-			cur := opts.FocusNodeID
-			guard := 0
-			for cur != "" && guard <= len(graph.Nodes) {
-				focusSet[cur] = true
-				cur = nodeMap[cur].ParentID
-				guard++
-			}
-			var markDesc func(id string)
-			markDesc = func(id string) {
-				if focusSet[id] && id != opts.FocusNodeID {
+			var markAnc func(id string)
+			markAnc = func(id string) {
+				if focusSet[id] {
 					return
 				}
 				focusSet[id] = true
-				for _, cid := range childrenRaw[id] {
+				for _, pid := range inDAG[id] {
+					markAnc(pid)
+				}
+			}
+			markAnc(opts.FocusNodeID)
+
+			seenDesc := map[string]bool{}
+			var markDesc func(id string)
+			markDesc = func(id string) {
+				if seenDesc[id] {
+					return
+				}
+				seenDesc[id] = true
+				focusSet[id] = true
+				for _, cid := range outDAG[id] {
 					markDesc(cid)
 				}
 			}
@@ -135,7 +214,7 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		return true
 	}
 
-	// Keep any node that matches itself OR has at least one matching descendant.
+	// Keep any node that matches itself OR has at least one matching DAG descendant.
 	activeFilter := catFilter != "all" || query != "" || len(focusSet) > 0
 	keepSet := map[string]bool{}
 	visitedEval := map[string]bool{}
@@ -150,7 +229,7 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 			return false
 		}
 		childMatched := false
-		for _, cid := range childrenRaw[id] {
+		for _, cid := range outDAG[id] {
 			if evalKeep(cid) {
 				childMatched = true
 			}
@@ -162,66 +241,140 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		}
 		return false
 	}
-	for _, rID := range roots {
-		evalKeep(rID)
+	for _, n := range graph.Nodes {
+		evalKeep(n.ID)
 	}
 
-	// Build visible LayoutNode hierarchy respecting opts.Collapsed.
-	var allNodes []*LayoutNode
-	visibleMap := map[string]*LayoutNode{}
-	childrenVis := map[string][]*LayoutNode{}
-
-	var buildNode func(id string, level int) *LayoutNode
-	buildNode = func(id string, level int) *LayoutNode {
-		if !keepSet[id] {
-			return nil
+	// Build kept DAG subgraph and compute longest-path topological ranks.
+	outKept := make(map[string][]string, len(keepSet))
+	inKept := make(map[string][]string, len(keepSet))
+	inDeg := make(map[string]int, len(keepSet))
+	var keptIDs []string
+	for _, n := range graph.Nodes {
+		if keepSet[n.ID] {
+			keptIDs = append(keptIDs, n.ID)
 		}
-		if existing, ok := visibleMap[id]; ok {
-			return existing
-		}
-		n := nodeMap[id]
-		var keptKids []string
-		for _, cid := range childrenRaw[id] {
-			if keepSet[cid] {
-				keptKids = append(keptKids, cid)
+	}
+	for _, u := range keptIDs {
+		for _, v := range outDAG[u] {
+			if keepSet[v] {
+				outKept[u] = append(outKept[u], v)
+				inKept[v] = append(inKept[v], u)
+				inDeg[v]++
 			}
 		}
+	}
 
-		w, h := defaultCardSize(n, level)
-		collapsed := len(keptKids) > 0 && opts.Collapsed[id]
+	rawRank := make(map[string]int, len(keptIDs))
+	var queue []string
+	for _, id := range keptIDs {
+		if inDeg[id] == 0 {
+			queue = append(queue, id)
+		}
+	}
+	var topoOrder []string
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		topoOrder = append(topoOrder, u)
+		for _, v := range outKept[u] {
+			if cand := rawRank[u] + 1; cand > rawRank[v] {
+				rawRank[v] = cand
+			}
+			inDeg[v]--
+			if inDeg[v] == 0 {
+				queue = append(queue, v)
+			}
+		}
+	}
+	if len(topoOrder) < len(keptIDs) {
+		inTopo := make(map[string]bool, len(topoOrder))
+		for _, id := range topoOrder {
+			inTopo[id] = true
+		}
+		for _, id := range keptIDs {
+			if !inTopo[id] {
+				topoOrder = append(topoOrder, id)
+			}
+		}
+	}
+
+	// Resolve interactive collapse state across the DAG: a downstream node is hidden
+	// when it has incoming DAG parents and every incoming parent is collapsed or hidden.
+	hiddenByCollapse := make(map[string]bool)
+	for _, id := range topoOrder {
+		parents := inKept[id]
+		if len(parents) == 0 {
+			continue
+		}
+		allCollapsed := true
+		for _, pid := range parents {
+			if !hiddenByCollapse[pid] && !opts.Collapsed[pid] {
+				allCollapsed = false
+				break
+			}
+		}
+		if allCollapsed {
+			hiddenByCollapse[id] = true
+		}
+	}
+
+	// Compact active non-empty ranks so user-drawn DAGs have zero empty column voids.
+	usedRanks := map[int]bool{}
+	for _, id := range keptIDs {
+		if !hiddenByCollapse[id] {
+			usedRanks[rawRank[id]] = true
+		}
+	}
+	sortedRanks := make([]int, 0, len(usedRanks))
+	for r := range usedRanks {
+		sortedRanks = append(sortedRanks, r)
+	}
+	sort.Ints(sortedRanks)
+	compactRank := make(map[int]int, len(sortedRanks))
+	for idx, r := range sortedRanks {
+		compactRank[r] = idx
+	}
+
+	// Construct visible LayoutNodes preserving root-first / declaration order.
+	allNodes := make([]*LayoutNode, 0, len(keptIDs))
+	visibleMap := make(map[string]*LayoutNode, len(keptIDs))
+	for _, id := range keptIDs {
+		if hiddenByCollapse[id] {
+			continue
+		}
+		n := nodeMap[id]
+		lvl := compactRank[rawRank[id]]
+		kids := outKept[id]
+		collapsible := len(kids) > 0
+		collapsed := collapsible && opts.Collapsed[id]
+		hiddenDirect := 0
+		if collapsed {
+			for _, cid := range kids {
+				if hiddenByCollapse[cid] {
+					hiddenDirect++
+				}
+			}
+			if hiddenDirect == 0 {
+				hiddenDirect = len(kids)
+			}
+		}
+		w, h := defaultCardSize(n, lvl)
 		ln := &LayoutNode{
-			Node:        n,
-			Level:       level,
-			Collapsible: len(keptKids) > 0,
-			Collapsed:   collapsed,
-			W:           w,
-			H:           h,
+			Node:           n,
+			Level:          lvl,
+			Collapsible:    collapsible,
+			Collapsed:      collapsed,
+			HiddenChildren: hiddenDirect,
+			W:              w,
+			H:              h,
 		}
 		allNodes = append(allNodes, ln)
 		visibleMap[id] = ln
-
-		if collapsed {
-			ln.HiddenChildren = len(keptKids)
-			return ln
-		}
-		for _, cid := range keptKids {
-			if childLN := buildNode(cid, level+1); childLN != nil {
-				childrenVis[id] = append(childrenVis[id], childLN)
-			}
-		}
-		return ln
 	}
 
-	var visRoots []*LayoutNode
-	for _, rID := range roots {
-		if rn := buildNode(rID, 0); rn != nil {
-			visRoots = append(visRoots, rn)
-		}
-	}
-
-	// Build visible edges: use explicit graph.Edges when both endpoints are visible,
-	// and synthesize parent->child edges for any tree link not explicitly declared.
-	explicitPair := map[string]bool{}
+	// Build visible edges: explicit graph.Edges first, plus synthesized ParentID edges.
+	explicitPair := make(map[string]bool, len(graph.Edges))
 	var visEdges []Edge
 	for _, e := range graph.Edges {
 		if _, ok1 := visibleMap[e.FromID]; !ok1 {
@@ -256,164 +409,119 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		}
 	}
 
-	var maxY float32 = 520
-	if dir == LayoutTB {
-		// Collision-free vertical (Top-to-Bottom) tree layout with per-row monotonic right tracking.
-		const (
-			rowStartY   float32 = 44
-			rowStepY    float32 = 152
-			colGapTB    float32 = 28
-			subtreeGapX float32 = 36
-			leftPadX    float32 = 48
-		)
-		nextX := leftPadX
-		levelRight := map[int]float32{}
-
-		var layoutTB func(n *LayoutNode) (minX, maxX float32)
-		layoutTB = func(n *LayoutNode) (float32, float32) {
-			n.Y = rowStartY + float32(n.Level)*rowStepY
-			kids := childrenVis[n.ID]
-			if len(kids) == 0 {
-				x := nextX
-				if lr := levelRight[n.Level]; lr > x {
-					x = lr
-				}
-				n.X = x
-				right := n.X + n.W + colGapTB
-				levelRight[n.Level] = right
-				if right > nextX {
-					nextX = right
-				}
-				return n.X, n.X + n.W
-			}
-			var firstMin, lastMax float32
-			for i, k := range kids {
-				if i > 0 && n.Level <= 1 {
-					nextX += subtreeGapX
-				}
-				mn, mx := layoutTB(k)
-				if i == 0 || mn < firstMin {
-					firstMin = mn
-				}
-				if mx > lastMax {
-					lastMax = mx
-				}
-			}
-			mid := (firstMin + lastMax) * 0.5
-			n.X = mid - n.W*0.5
-			if n.X < leftPadX {
-				n.X = leftPadX
-			}
-			if lr := levelRight[n.Level]; lr > n.X {
-				n.X = lr
-			}
-			right := n.X + n.W + colGapTB
-			levelRight[n.Level] = right
-			if right > nextX {
-				nextX = right
-			}
-			if n.X < firstMin {
-				firstMin = n.X
-			}
-			if n.X+n.W > lastMax {
-				lastMax = n.X + n.W
-			}
-			return firstMin, lastMax
+	// Build visible forward adjacency for Sugiyama crossing minimization & alignment.
+	visParents := make(map[string][]*LayoutNode, len(allNodes))
+	visChildren := make(map[string][]*LayoutNode, len(allNodes))
+	seenVisAdj := make(map[string]bool, len(visEdges))
+	for _, e := range visEdges {
+		fn := visibleMap[e.FromID]
+		tn := visibleMap[e.ToID]
+		if fn == nil || tn == nil || fn.ID == tn.ID {
+			continue
 		}
-
-		for i, rn := range visRoots {
-			if i > 0 {
-				nextX += subtreeGapX * 1.5
+		if fn.Level < tn.Level {
+			k := fn.ID + "->" + tn.ID
+			if !seenVisAdj[k] {
+				seenVisAdj[k] = true
+				visChildren[fn.ID] = append(visChildren[fn.ID], tn)
+				visParents[tn.ID] = append(visParents[tn.ID], fn)
 			}
-			layoutTB(rn)
-		}
-	} else {
-		// Collision-free horizontal (Left-to-Right) tree layout with per-column monotonic bottom tracking.
-		const (
-			colStartX   float32 = 40
-			colGapX     float32 = 136
-			colStepX    float32 = 204 + colGapX
-			rowGapY     float32 = 22
-			subtreeGapY float32 = 24
-			topPadY     float32 = 48
-		)
-		nextY := topPadY
-		levelBottom := map[int]float32{}
-
-		var layoutSubtree func(n *LayoutNode) (minY, maxY float32)
-		layoutSubtree = func(n *LayoutNode) (float32, float32) {
-			n.X = colStartX + float32(n.Level)*colStepX
-			kids := childrenVis[n.ID]
-			if len(kids) == 0 {
-				y := nextY
-				if lb := levelBottom[n.Level]; lb > y {
-					y = lb
-				}
-				n.Y = y
-				bottom := n.Y + n.H + rowGapY
-				levelBottom[n.Level] = bottom
-				if bottom > nextY {
-					nextY = bottom
-				}
-				return n.Y, n.Y + n.H
-			}
-			var firstMin, lastMax float32
-			for i, k := range kids {
-				if i > 0 && n.Level <= 1 {
-					nextY += subtreeGapY
-				}
-				mn, mx := layoutSubtree(k)
-				if i == 0 || mn < firstMin {
-					firstMin = mn
-				}
-				if mx > lastMax {
-					lastMax = mx
-				}
-			}
-			mid := (firstMin + lastMax) * 0.5
-			n.Y = mid - n.H*0.5
-			if n.Y < topPadY {
-				n.Y = topPadY
-			}
-			if lb := levelBottom[n.Level]; lb > n.Y {
-				n.Y = lb
-			}
-			bottom := n.Y + n.H + rowGapY
-			levelBottom[n.Level] = bottom
-			if bottom > nextY {
-				nextY = bottom
-			}
-			if n.Y < firstMin {
-				firstMin = n.Y
-			}
-			if n.Y+n.H > lastMax {
-				lastMax = n.Y + n.H
-			}
-			return firstMin, lastMax
-		}
-
-		for i, rn := range visRoots {
-			if i > 0 {
-				nextY += subtreeGapY * 1.5
-			}
-			_, mx := layoutSubtree(rn)
-			if mx > maxY {
-				maxY = mx
+		} else if tn.Level < fn.Level {
+			k := tn.ID + "->" + fn.ID
+			if !seenVisAdj[k] {
+				seenVisAdj[k] = true
+				visChildren[tn.ID] = append(visChildren[tn.ID], fn)
+				visParents[fn.ID] = append(visParents[fn.ID], tn)
 			}
 		}
 	}
 
+	numCols := len(sortedRanks)
+	if numCols == 0 {
+		numCols = 1
+	}
+	buckets := make([][]*LayoutNode, numCols)
+	for _, ln := range allNodes {
+		c := ln.Level
+		if c < 0 {
+			c = 0
+		} else if c >= numCols {
+			c = numCols - 1
+		}
+		buckets[c] = append(buckets[c], ln)
+	}
+
+	// 2-pass barycenter crossing minimization preserving declaration order on ties.
+	slotPos := make(map[string]float32, len(allNodes))
+	updateSlotPos := func(c int) {
+		for idx, ln := range buckets[c] {
+			slotPos[ln.ID] = float32(idx)
+		}
+	}
+	for c := 0; c < numCols; c++ {
+		sort.SliceStable(buckets[c], func(i, j int) bool {
+			return nodeOrder[buckets[c][i].ID] < nodeOrder[buckets[c][j].ID]
+		})
+		updateSlotPos(c)
+	}
+
+	sortByParents := func(c int) {
+		sort.SliceStable(buckets[c], func(i, j int) bool {
+			a, b := buckets[c][i], buckets[c][j]
+			ba := avgNeighborPos(visParents[a.ID], slotPos)
+			bb := avgNeighborPos(visParents[b.ID], slotPos)
+			if ba != bb {
+				return ba < bb
+			}
+			return nodeOrder[a.ID] < nodeOrder[b.ID]
+		})
+		updateSlotPos(c)
+	}
+	for c := 1; c < numCols; c++ {
+		sortByParents(c)
+	}
+	// Backward pass refines multi-root / unparented columns, followed by final forward sweep.
+	for c := numCols - 2; c >= 0; c-- {
+		if len(buckets[c]) <= 1 {
+			continue
+		}
+		sort.SliceStable(buckets[c], func(i, j int) bool {
+			a, b := buckets[c][i], buckets[c][j]
+			// Preserve explicit sibling order when nodes share the same parent.
+			if a.ParentID != "" && a.ParentID == b.ParentID {
+				return nodeOrder[a.ID] < nodeOrder[b.ID]
+			}
+			ca := avgNeighborPos(visChildren[a.ID], slotPos)
+			cb := avgNeighborPos(visChildren[b.ID], slotPos)
+			if ca < 90000 && cb < 90000 && ca != cb {
+				return ca < cb
+			}
+			return nodeOrder[a.ID] < nodeOrder[b.ID]
+		})
+		updateSlotPos(c)
+	}
+	for c := 1; c < numCols; c++ {
+		sortByParents(c)
+	}
+
+	if dir == LayoutTB {
+		layoutSugiyamaTB(buckets, visParents, visChildren)
+	} else {
+		layoutSugiyamaLR(buckets, visParents, visChildren)
+	}
+
 	// Apply explicit freeform node positions when present (ReactFlow-style free placement).
-	var maxX float32 = 960
+	var maxX float32 = 880
+	var maxY float32 = 460
 	for _, n := range allNodes {
 		if n.Position != nil {
 			n.X = n.Position.X
 			n.Y = n.Position.Y
 		}
-		if right := n.X + n.W + 80; right > maxX {
+		if right := n.X + n.W + 56; right > maxX {
 			maxX = right
 		}
-		if bottom := n.Y + n.H + 90; bottom > maxY {
+		if bottom := n.Y + n.H + 64; bottom > maxY {
 			maxY = bottom
 		}
 	}
@@ -421,8 +529,294 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 	out.Nodes = allNodes
 	out.Edges = visEdges
 	out.CanvasW = maxX
-	out.CanvasH = maxY + 90
+	out.CanvasH = maxY
 	return out
+}
+
+func avgNeighborPos(neighbors []*LayoutNode, pos map[string]float32) float32 {
+	if len(neighbors) == 0 {
+		return 99999
+	}
+	var sum float32
+	for _, nb := range neighbors {
+		sum += pos[nb.ID]
+	}
+	return sum / float32(len(neighbors))
+}
+
+func layoutSugiyamaLR(buckets [][]*LayoutNode, visParents, visChildren map[string][]*LayoutNode) {
+	const (
+		padLeft  float32 = 40
+		padTop   float32 = 58
+		colGapX  float32 = 122
+		rowGapY  float32 = 16
+		groupGap float32 = 22
+	)
+
+	numCols := len(buckets)
+	colX := make([]float32, numCols)
+	curX := padLeft
+	var maxSpanH float32
+	colSpans := make([]float32, numCols)
+
+	for c := 0; c < numCols; c++ {
+		colX[c] = curX
+		var maxW float32 = 212
+		var spanH float32
+		for i, n := range buckets[c] {
+			if n.W > maxW {
+				maxW = n.W
+			}
+			spanH += n.H
+			if i > 0 {
+				if buckets[c][i-1].ParentID != n.ParentID && n.Level >= 2 {
+					spanH += groupGap
+				} else {
+					spanH += rowGapY
+				}
+			}
+		}
+		colSpans[c] = spanH
+		if spanH > maxSpanH {
+			maxSpanH = spanH
+		}
+		curX += maxW + colGapX
+	}
+
+	// Place every column compactly centered within maxSpanH (zero vertical voids).
+	for c := 0; c < numCols; c++ {
+		curY := padTop + (maxSpanH-colSpans[c])*0.5
+		for i, n := range buckets[c] {
+			n.X = colX[c]
+			n.Y = curY
+			gap := rowGapY
+			if i+1 < len(buckets[c]) && n.ParentID != buckets[c][i+1].ParentID && n.Level >= 2 {
+				gap = groupGap
+			}
+			curY += n.H + gap
+		}
+	}
+
+	maxBottom := padTop + maxSpanH
+	// Align sparse downstream/upstream nodes toward connected neighbors while strictly
+	// clamping inside [padTop, maxBottom] so no column creates bottom overhang or voids.
+	for pass := 0; pass < 2; pass++ {
+		for c := 1; c < numCols; c++ {
+			if colSpans[c] >= maxSpanH*0.88 {
+				continue
+			}
+			for _, n := range buckets[c] {
+				parents := visParents[n.ID]
+				if len(parents) == 0 {
+					continue
+				}
+				var sum float32
+				for _, p := range parents {
+					sum += p.Y + p.H*0.5
+				}
+				targetY := sum/float32(len(parents)) - n.H*0.5
+				n.Y = 0.65*targetY + 0.35*n.Y
+			}
+			resolveColumnOverlapClampedY(buckets[c], padTop, maxBottom, rowGapY, groupGap)
+		}
+		for c := numCols - 2; c >= 0; c-- {
+			if colSpans[c] >= maxSpanH*0.82 {
+				continue
+			}
+			for _, n := range buckets[c] {
+				kids := visChildren[n.ID]
+				if len(kids) == 0 {
+					continue
+				}
+				minCY := kids[0].Y + kids[0].H*0.5
+				maxCY := minCY
+				for _, k := range kids[1:] {
+					cy := k.Y + k.H*0.5
+					if cy < minCY {
+						minCY = cy
+					}
+					if cy > maxCY {
+						maxCY = cy
+					}
+				}
+				targetY := (minCY+maxCY)*0.5 - n.H*0.5
+				n.Y = 0.70*targetY + 0.30*n.Y
+			}
+			resolveColumnOverlapClampedY(buckets[c], padTop, maxBottom, rowGapY, groupGap)
+		}
+	}
+}
+
+func resolveColumnOverlapClampedY(col []*LayoutNode, minTop, maxBottom, gap, groupGap float32) {
+	n := len(col)
+	if n == 0 {
+		return
+	}
+	for i := 0; i < n; i++ {
+		if col[i].Y < minTop {
+			col[i].Y = minTop
+		}
+		if i > 0 {
+			g := gap
+			if col[i-1].ParentID != col[i].ParentID && col[i].Level >= 2 {
+				g = groupGap
+			}
+			if minY := col[i-1].Y + col[i-1].H + g; col[i].Y < minY {
+				col[i].Y = minY
+			}
+		}
+	}
+	if overflow := (col[n-1].Y + col[n-1].H) - maxBottom; overflow > 0 {
+		col[n-1].Y -= overflow
+		for i := n - 2; i >= 0; i-- {
+			g := gap
+			if col[i].ParentID != col[i+1].ParentID && col[i+1].Level >= 2 {
+				g = groupGap
+			}
+			if maxY := col[i+1].Y - g - col[i].H; col[i].Y > maxY {
+				col[i].Y = maxY
+			}
+			if col[i].Y < minTop {
+				col[i].Y = minTop
+			}
+		}
+	}
+}
+
+func layoutSugiyamaTB(buckets [][]*LayoutNode, visParents, visChildren map[string][]*LayoutNode) {
+	const (
+		padLeft  float32 = 44
+		padTop   float32 = 56
+		rowGapY  float32 = 92
+		colGapX  float32 = 22
+		groupGap float32 = 30
+	)
+
+	numRows := len(buckets)
+	rowY := make([]float32, numRows)
+	curY := padTop
+	var maxSpanW float32
+	rowSpans := make([]float32, numRows)
+
+	for r := 0; r < numRows; r++ {
+		rowY[r] = curY
+		var maxH float32 = 64
+		var spanW float32
+		for i, n := range buckets[r] {
+			if n.H > maxH {
+				maxH = n.H
+			}
+			spanW += n.W
+			if i > 0 {
+				if buckets[r][i-1].ParentID != n.ParentID && n.Level >= 2 {
+					spanW += groupGap
+				} else {
+					spanW += colGapX
+				}
+			}
+		}
+		rowSpans[r] = spanW
+		if spanW > maxSpanW {
+			maxSpanW = spanW
+		}
+		curY += maxH + rowGapY
+	}
+
+	for r := 0; r < numRows; r++ {
+		curX := padLeft + (maxSpanW-rowSpans[r])*0.5
+		for i, n := range buckets[r] {
+			n.X = curX
+			n.Y = rowY[r]
+			gap := colGapX
+			if i+1 < len(buckets[r]) && n.ParentID != buckets[r][i+1].ParentID && n.Level >= 2 {
+				gap = groupGap
+			}
+			curX += n.W + gap
+		}
+	}
+
+	maxRight := padLeft + maxSpanW
+	for pass := 0; pass < 2; pass++ {
+		for r := 1; r < numRows; r++ {
+			if rowSpans[r] >= maxSpanW*0.88 {
+				continue
+			}
+			for _, n := range buckets[r] {
+				parents := visParents[n.ID]
+				if len(parents) == 0 {
+					continue
+				}
+				var sum float32
+				for _, p := range parents {
+					sum += p.X + p.W*0.5
+				}
+				targetX := sum/float32(len(parents)) - n.W*0.5
+				n.X = 0.65*targetX + 0.35*n.X
+			}
+			resolveRowOverlapClampedX(buckets[r], padLeft, maxRight, colGapX, groupGap)
+		}
+		for r := numRows - 2; r >= 0; r-- {
+			if rowSpans[r] >= maxSpanW*0.82 {
+				continue
+			}
+			for _, n := range buckets[r] {
+				kids := visChildren[n.ID]
+				if len(kids) == 0 {
+					continue
+				}
+				minCX := kids[0].X + kids[0].W*0.5
+				maxCX := minCX
+				for _, k := range kids[1:] {
+					cx := k.X + k.W*0.5
+					if cx < minCX {
+						minCX = cx
+					}
+					if cx > maxCX {
+						maxCX = cx
+					}
+				}
+				targetX := (minCX+maxCX)*0.5 - n.W*0.5
+				n.X = 0.70*targetX + 0.30*n.X
+			}
+			resolveRowOverlapClampedX(buckets[r], padLeft, maxRight, colGapX, groupGap)
+		}
+	}
+}
+
+func resolveRowOverlapClampedX(row []*LayoutNode, minLeft, maxRight, gap, groupGap float32) {
+	n := len(row)
+	if n == 0 {
+		return
+	}
+	for i := 0; i < n; i++ {
+		if row[i].X < minLeft {
+			row[i].X = minLeft
+		}
+		if i > 0 {
+			g := gap
+			if row[i-1].ParentID != row[i].ParentID && row[i].Level >= 2 {
+				g = groupGap
+			}
+			if minX := row[i-1].X + row[i-1].W + g; row[i].X < minX {
+				row[i].X = minX
+			}
+		}
+	}
+	if overflow := (row[n-1].X + row[n-1].W) - maxRight; overflow > 0 {
+		row[n-1].X -= overflow
+		for i := n - 2; i >= 0; i-- {
+			g := gap
+			if row[i].ParentID != row[i+1].ParentID && row[i+1].Level >= 2 {
+				g = groupGap
+			}
+			if maxX := row[i+1].X - g - row[i].W; row[i].X > maxX {
+				row[i].X = maxX
+			}
+			if row[i].X < minLeft {
+				row[i].X = minLeft
+			}
+		}
+	}
 }
 
 // DefaultCollapsedNodes keeps up to maxExpanded Tier-1 branches expanded and collapses
@@ -439,6 +833,11 @@ func DefaultCollapsedNodes(graph Graph, maxExpanded int) map[string]bool {
 			roots[n.ID] = true
 		} else {
 			hasChildren[n.ParentID] = true
+		}
+	}
+	for _, e := range graph.Edges {
+		if e.FromID != "" && e.ToID != "" && e.FromID != e.ToID {
+			hasChildren[e.FromID] = true
 		}
 	}
 	expanded := 0
@@ -638,23 +1037,23 @@ func defaultCardSize(n Node, level int) (float32, float32) {
 	if w <= 0 {
 		switch {
 		case level == 0 || n.Variant == VariantRoot:
-			w = 224
+			w = 216
 		case n.Variant == VariantStripe:
-			w = 202
+			w = 220
 		default:
-			w = 204
+			w = 216
 		}
 	}
 	if h <= 0 {
 		switch {
 		case level == 0 || n.Variant == VariantRoot:
-			h = 84
+			h = 78
 		case n.Variant == VariantStripe:
-			h = 68
-		case level == 2:
 			h = 64
+		case level == 2:
+			h = 58
 		default:
-			h = 60
+			h = 56
 		}
 	}
 	return w, h

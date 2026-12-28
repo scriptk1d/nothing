@@ -429,3 +429,117 @@ func TestVerticalLayoutSnapGuidesPortsAndJSONModal(t *testing.T) {
 		t.Fatal("expected Undo to restore original graph after ApplyJSON")
 	}
 }
+
+func TestSugiyamaEdgeOnlyDAGAndInteractivePointerOperations(t *testing.T) {
+	// 1. Verify pure ReactFlow edge-linked DAG (zero ParentID) + cycle safety lays out into distinct columns.
+	dag := Graph{
+		Nodes: []Node{
+			{ID: "ingest", Title: "Ingest API"},
+			{ID: "worker-a", Title: "Worker A"},
+			{ID: "worker-b", Title: "Worker B"},
+			{ID: "sink", Title: "Analytics Sink"},
+		},
+		Edges: []Edge{
+			{ID: "e1", FromID: "ingest", ToID: "worker-a"},
+			{ID: "e2", FromID: "ingest", ToID: "worker-b"},
+			{ID: "e3", FromID: "worker-a", ToID: "sink"},
+			{ID: "e4", FromID: "worker-b", ToID: "sink"},
+			{ID: "e-cycle", FromID: "sink", ToID: "ingest"}, // back-edge cycle must not break ranking
+		},
+	}
+	dagLayout := BuildLayout(dag, FilterOptions{Direction: LayoutLR})
+	if len(dagLayout.Nodes) != 4 {
+		t.Fatalf("expected 4 nodes in DAG layout, got %d", len(dagLayout.Nodes))
+	}
+	posByID := map[string]*LayoutNode{}
+	for _, ln := range dagLayout.Nodes {
+		posByID[ln.ID] = ln
+	}
+	if !(posByID["ingest"].X < posByID["worker-a"].X && posByID["worker-a"].X < posByID["sink"].X) {
+		t.Fatalf("expected layered X progression ingest(%.1f) < worker-a(%.1f) < sink(%.1f)",
+			posByID["ingest"].X, posByID["worker-a"].X, posByID["sink"].X)
+	}
+	if posByID["worker-a"].X != posByID["worker-b"].X {
+		t.Fatalf("expected worker-a and worker-b in same rank column, got %.1f vs %.1f",
+			posByID["worker-a"].X, posByID["worker-b"].X)
+	}
+
+	// 2. Verify BuildSampleGraph eliminates 200px vertical voids and achieves crisp fitted zoom (>= 75%).
+	sample := BuildSampleGraph()
+	st := NewState()
+	st.SetGraph(&sample, true)
+	st.SetViewport(1062, 662)
+	sampleTree := BuildLayout(sample, st.FilterOptions())
+	if sampleTree.CanvasH > 640 {
+		t.Fatalf("expected compact CanvasH <= 640 without vertical voids, got %.1f", sampleTree.CanvasH)
+	}
+	st.FitToLayout(sampleTree, false)
+	if st.ZoomPercent.Peek() < 75 {
+		t.Fatalf("expected crisp fitted zoom >= 75%% on 1062x662 canvas, got %d%%", st.ZoomPercent.Peek())
+	}
+
+	// 3. Real GUI pointer verification via ui.NewTester: node drag, collapse click, and port-to-node connect.
+	st.SnapToGrid.Set(false)
+	cfg := DefaultConfig()
+	cfg.Editable = true
+	tester := ui.NewTester(func() {
+		Render(st, cfg)
+	}, 1200, 760)
+	defer tester.Close()
+
+	nodeRect, ok := tester.Find("topo-node:zone:public")
+	if !ok {
+		t.Fatal("failed to locate topo-node:zone:public in rendered UI")
+	}
+	startPt := ui.Point{X: nodeRect.X + nodeRect.W*0.5, Y: nodeRect.Y + nodeRect.H*0.4}
+	tester.Press(startPt, 0)
+	tester.MoveTo(ui.Point{X: startPt.X + 40, Y: startPt.Y + 30})
+	tester.MoveTo(ui.Point{X: startPt.X + 80, Y: startPt.Y + 50})
+	tester.Release(ui.Point{X: startPt.X + 80, Y: startPt.Y + 50})
+
+	movedPos := (*NodePosition)(nil)
+	for _, n := range st.Graph.Peek().Nodes {
+		if n.ID == "zone:public" {
+			movedPos = n.Position
+			break
+		}
+	}
+	if movedPos == nil {
+		t.Fatal("expected dragging topo-node:zone:public to commit freeform NodePosition")
+	}
+
+	// Expand collapsed +2 node via real click on its collapse pill.
+	if !st.CollapsedIDs.Peek()["zone:tunnel"] {
+		t.Fatal("expected zone:tunnel to start collapsed")
+	}
+	collapseRect, ok := tester.Find("topo-collapse:zone:tunnel")
+	if !ok {
+		t.Fatal("failed to locate topo-collapse:zone:tunnel")
+	}
+	tester.ClickAt(ui.Point{X: collapseRect.X + collapseRect.W*0.5, Y: collapseRect.Y + collapseRect.H*0.5})
+	if st.CollapsedIDs.Peek()["zone:tunnel"] {
+		t.Fatal("expected clicking topo-collapse:zone:tunnel to expand subtree")
+	}
+
+	// Drag right source handle of peer:dns onto peer:client to create a new edge interactively.
+	edgesBefore := len(st.Graph.Peek().Edges)
+	portRect, ok := tester.Find("topo-port-out:peer:dns")
+	if !ok {
+		t.Fatal("failed to locate topo-port-out:peer:dns")
+	}
+	targetRect, ok := tester.Find("topo-node:peer:client")
+	if !ok {
+		t.Fatal("failed to locate topo-node:peer:client")
+	}
+	pFrom := ui.Point{X: portRect.X + portRect.W*0.5, Y: portRect.Y + portRect.H*0.5}
+	pTo := ui.Point{X: targetRect.X + targetRect.W*0.5, Y: targetRect.Y + targetRect.H*0.5}
+	tester.Press(pFrom, 0)
+	tester.MoveTo(ui.Point{X: (pFrom.X + pTo.X) * 0.5, Y: (pFrom.Y + pTo.Y) * 0.5})
+	tester.MoveTo(pTo)
+	tester.Release(pTo)
+
+	if len(st.Graph.Peek().Edges) != edgesBefore+1 {
+		t.Fatalf("expected interactive port drag to add 1 edge (before=%d, after=%d)",
+			edgesBefore, len(st.Graph.Peek().Edges))
+	}
+}

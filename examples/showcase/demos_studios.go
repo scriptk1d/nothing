@@ -16,6 +16,7 @@ import (
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
+	"github.com/scriptk1d/nothing/markdown"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
 )
@@ -235,5 +236,32 @@ func (a *showcaseState) renderKeymapStudioDemo() {
 			)
 			keymap.RenderStudio(a.keys, keymap.StudioOptions{ListHeight: 340})
 		})
+	})
+}
+
+func (a *showcaseState) renderMarkdownStudioDemo() {
+	opts := markdown.DefaultStudioOptions()
+	opts.CodeActionLabel = "Stage"
+	opts.OnSave = func(doc markdown.DocumentItem) {
+		a.toastMgr.Push("Document Saved", doc.Title+" ("+doc.Folder+")", feedback.ToneSuccess)
+		a.statusToast.Set("Saved Markdown document: " + doc.Title)
+	}
+	opts.OnCodeCopy = func(code, lang string) {
+		a.statusToast.Set(fmt.Sprintf("Copied %s code block (%d bytes)", lang, len(code)))
+	}
+	opts.OnCodeAction = func(_, lang string, idx int) {
+		a.toastMgr.Push("Staged Snippet", fmt.Sprintf("Staged %s block #%d", lang, idx), feedback.ToneAccent)
+	}
+	opts.OnLinkClick = func(url, _ string) {
+		a.statusToast.Set("Activated Markdown link: " + url)
+	}
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Padding(12),
+		s.Overflow(s.Clip),
+	).Children(func() {
+		markdown.RenderStudio(a.mdStudio, opts)
 	})
 }
