@@ -1053,6 +1053,54 @@ func (st *State) CommitNodesMove(moves map[string]NodePosition) {
 	st.Bump()
 }
 
+// NudgeSelected shifts all currently selected nodes by (dx, dy) logical world pixels
+// in a single undoable step, respecting active grid snapping when SnapToGrid is false.
+func (st *State) NudgeSelected(dx, dy float32, tree LayoutGraph) int {
+	if st == nil || st.Locked.Peek() || (dx == 0 && dy == 0) {
+		return 0
+	}
+	ids := st.SelectedNodeList()
+	if len(ids) == 0 {
+		return 0
+	}
+	nodeByID := make(map[string]*LayoutNode, len(tree.Nodes))
+	for _, n := range tree.Nodes {
+		if n != nil {
+			nodeByID[n.ID] = n
+		}
+	}
+	offs := st.NodeOffsets.Peek()
+	g := st.Graph.Peek()
+	if g == nil {
+		return 0
+	}
+	st.pushUndo()
+	next := g.Clone()
+	moved := 0
+	for i := range next.Nodes {
+		id := next.Nodes[i].ID
+		ln, ok := nodeByID[id]
+		if !ok || !st.IsNodeSelected(id) {
+			continue
+		}
+		off := offs[id]
+		baseX, baseY := ln.X+off.DX, ln.Y+off.DY
+		if next.Nodes[i].Position != nil {
+			baseX, baseY = next.Nodes[i].Position.X+off.DX, next.Nodes[i].Position.Y+off.DY
+		}
+		p := NodePosition{X: baseX + dx, Y: baseY + dy}
+		next.Nodes[i].Position = &p
+		moved++
+	}
+	if moved == 0 {
+		st.undoStack = st.undoStack[:len(st.undoStack)-1]
+		return 0
+	}
+	st.Graph.Set(next)
+	st.Bump()
+	return moved
+}
+
 // HandleKey processes standard ReactFlow diagram editor keyboard shortcuts.
 func (st *State) HandleKey(ev ui.KeyEvent, tree LayoutGraph, editable bool) bool {
 	if st == nil {
@@ -1108,6 +1156,25 @@ func (st *State) HandleKey(ev ui.KeyEvent, tree LayoutGraph, editable bool) bool
 		if primary {
 			st.FitToLayout(tree, st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != "")
 			return true
+		}
+	case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown:
+		if editable && !st.Locked.Peek() && len(st.SelectedNodeList()) > 0 {
+			step := float32(4)
+			if shift {
+				step = 20
+			}
+			var dx, dy float32
+			switch ev.Key {
+			case ui.KeyLeft:
+				dx = -step
+			case ui.KeyRight:
+				dx = step
+			case ui.KeyUp:
+				dy = -step
+			case ui.KeyDown:
+				dy = step
+			}
+			return st.NudgeSelected(dx, dy, tree) > 0
 		}
 	}
 	return false

@@ -469,3 +469,42 @@ func TestInteractivePointerDragResizeSnapReflowAndTabs(t *testing.T) {
 		t.Fatalf("expected vertical tab drag to tear off t3, got %q", tornTabID)
 	}
 }
+
+func TestCustomSnapSplitRatioPreservedAcrossHostResize(t *testing.T) {
+	m := NewManager()
+	if m.HasFloatingOrDetached() {
+		t.Fatal("expected empty manager HasFloatingOrDetached=false")
+	}
+	w1 := m.Open(SubWindowSpec{ID: "left", Title: "Left Pane", X: 40, Y: 40, Width: 320, Height: 220})
+	if !m.HasFloatingOrDetached() {
+		t.Fatal("expected HasFloatingOrDetached=true after Open")
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Position(s.Relative)).Children(func() {
+			RenderLayer(m, func(sw *SubWindow) { ui.Text(sw.ID) })
+		})
+	}, 1000, 600)
+	defer tester.Close()
+
+	m.Snap("left", SnapLeft)
+	tester.Frame()
+	// Drag East edge of SnapLeft window wider by +120px (50% -> ~62% custom ratio)
+	eRect, ok := tester.Find("left resize e")
+	if !ok {
+		t.Fatal("failed to find left resize e")
+	}
+	ep := ui.Point{X: eRect.X + eRect.W*0.5, Y: eRect.Y + eRect.H*0.5}
+	tester.Press(ep, 0)
+	tester.MoveTo(ui.Point{X: ep.X + 120, Y: ep.Y})
+	tester.Release(ui.Point{X: ep.X + 120, Y: ep.Y})
+
+	if w1.Snap.Peek() != SnapLeft {
+		t.Fatalf("expected SnapLeft preserved when resizing inner East edge, got %v", w1.Snap.Peek())
+	}
+	// Resize host container from 1000 -> 1400 and verify ~62% custom ratio scales proportionally (> 820px)!
+	tester.Resize(1400, 600)
+	if w1.Width.Peek() < 820 {
+		t.Fatalf("expected custom ~62%% SnapLeft ratio to scale > 820px at hostW=1400, got %.1f", w1.Width.Peek())
+	}
+}

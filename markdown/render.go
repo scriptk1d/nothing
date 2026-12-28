@@ -845,7 +845,7 @@ func renderInlineSpans(spans []InlineSpan, baseSize float32, baseColor s.Color, 
 	if len(spans) == 0 {
 		return
 	}
-	if len(spans) == 1 && !spans[0].Code && spans[0].LinkURL == "" && !spans[0].LineBreak {
+	if len(spans) == 1 && !spans[0].Code && !spans[0].IsImage && spans[0].LinkURL == "" && !spans[0].LineBreak {
 		sp := spans[0]
 		attrs := []s.Attr{
 			s.FontSize(baseSize),
@@ -903,6 +903,37 @@ func renderInlineSpans(spans []InlineSpan, baseSize float32, baseColor s.Color, 
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(justify), s.Gap(3.5)).Children(func() {
 				for _, spItem := range lnSpans {
 					sp := spItem
+					if sp.IsImage {
+						targetURL := sp.LinkURL
+						targetTitle := sp.LinkTitle
+						tip := targetURL
+						if targetTitle != "" {
+							tip = targetTitle + " (" + targetURL + ")"
+						}
+						ui.ButtonBase().
+							Label("md-img:"+sp.Text).
+							Tooltip(tip).
+							OnClick(func() {
+								if opts.OnLinkClick != nil {
+									opts.OnLinkClick(targetURL, targetTitle)
+								}
+							}).
+							Style(
+								s.Padding(2, 7),
+								s.Radius(4),
+								s.Align(s.Center),
+								s.Gap(4),
+								s.Background(s.Palette.Accent.Alpha(0.12)),
+								s.BorderWidth(1),
+								s.BorderColor(s.Palette.Accent.Alpha(0.55)),
+								s.Cursor(s.CursorPointer),
+							).
+							Children(func() {
+								ui.Text("IMG").Style(s.Font("monospace"), s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent))
+								ui.Text(sp.Text).Style(s.FontSize(baseSize-0.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.SingleLine(true))
+							})
+						continue
+					}
 					if sp.Code {
 						codeFontSize := baseSize - 0.5
 						if codeFontSize < 10 {
@@ -1470,11 +1501,11 @@ func SampleDocuments() []DocumentItem {
 	return []DocumentItem{
 		{
 			ID:        "release-plan",
-			Title:     "Architecture & v0.3 Plan",
+			Title:     "Architecture & v0.4 Plan",
 			Folder:    "Specs",
 			UpdatedAt: "2m ago",
 			Content: strings.Join([]string{
-				"# Nothing UI v0.3 Architecture",
+				"# Nothing UI v0.4 Architecture",
 				"",
 				"> [!NOTE] Zero-Coupled Atomic Design",
 				"> Every component package compiles with `CGO_ENABLED=0` and imports **zero** sibling packages.",
@@ -1483,7 +1514,7 @@ func SampleDocuments() []DocumentItem {
 				"",
 				"- [x] Layered Sugiyama DAG & hierarchical auto-layout in `topology`",
 				"- [x] Keyed `ui.For` floating window layer with 8-edge resize & Aero Snap",
-				"- [ ] Publish `v0.3.0` tag with CommonMark + GFM `markdown` Studio",
+				"- [ ] Publish `v0.4.0` tag with CommonMark + GFM `markdown` Studio",
 				"",
 				"## Package Capability Matrix",
 				"",

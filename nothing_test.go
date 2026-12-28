@@ -12,11 +12,13 @@ import (
 	"testing"
 
 	"github.com/scriptk1d/nothing"
+	"github.com/scriptk1d/nothing/form"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/palette"
+	"github.com/scriptk1d/nothing/transfer"
 )
 
-// AtomicPackages enumerates all 24 standalone atomic packages in nothing.
+// AtomicPackages enumerates all 28 standalone atomic packages in nothing.
 // None of these packages may import any other github.com/scriptk1d/nothing/* package.
 var AtomicPackages = []string{
 	"badge",
@@ -27,7 +29,10 @@ var AtomicPackages = []string{
 	"colorpicker",
 	"datetime",
 	"dialog",
+	"explorer",
 	"feedback",
+	"form",
+	"hexview",
 	"icons",
 	"input",
 	"inspector",
@@ -40,14 +45,15 @@ var AtomicPackages = []string{
 	"table",
 	"theme",
 	"topology",
+	"transfer",
 	"tree",
 	"window",
 	"zoom",
 }
 
 func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
-	if len(AtomicPackages) != 24 {
-		t.Fatalf("expected 24 atomic packages, got %d", len(AtomicPackages))
+	if len(AtomicPackages) != 28 {
+		t.Fatalf("expected 28 atomic packages, got %d", len(AtomicPackages))
 	}
 	fset := token.NewFileSet()
 	for _, pkgDir := range AtomicPackages {
@@ -81,8 +87,8 @@ func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
 }
 
 func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
-	if nothing.Version != "v0.3.0" {
-		t.Fatalf("expected nothing.Version v0.3.0, got %q", nothing.Version)
+	if nothing.Version != "v0.4.0" {
+		t.Fatalf("expected nothing.Version v0.4.0, got %q", nothing.Version)
 	}
 
 	tm := nothing.NewThemeManager("Nord")
@@ -90,7 +96,6 @@ func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 		t.Fatalf("expected Nord theme, got %q", tm.Name.Peek())
 	}
 
-	// Verify *theme.Manager structurally satisfies palette.ThemeSource without coupling.
 	entries := palette.ThemeEntries(tm, true)
 	if len(entries) == 0 {
 		t.Fatal("expected palette.ThemeEntries to accept *theme.Manager via structural typing")
@@ -125,9 +130,29 @@ func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
 		t.Fatalf("expected initial topology zoom 100, got %d", ts.ZoomPercent.Peek())
 	}
 
-	ms := nothing.NewMarkdownStudioState("# Hello v0.3\n\n- [ ] Ship")
-	if !strings.Contains(ms.Text(), "Hello v0.3") {
+	ms := nothing.NewMarkdownStudioState("# Hello v0.4\n\n- [ ] Ship")
+	if !strings.Contains(ms.Text(), "Hello v0.4") {
 		t.Fatalf("expected markdown studio text, got %q", ms.Text())
+	}
+
+	exp := nothing.NewExplorerState("main", nil, "/workspace")
+	if exp.CurrentDir.Peek() != "/workspace" {
+		t.Fatalf("expected explorer dir /workspace, got %q", exp.CurrentDir.Peek())
+	}
+
+	fs := nothing.NewFormState(form.SampleEndpointSchema())
+	if !fs.ValidateAll() {
+		t.Fatal("expected sample form schema defaults to validate")
+	}
+
+	tq := nothing.NewTransferQueue()
+	if id := tq.Enqueue(transfer.Job{Title: "sync"}); id == "" {
+		t.Fatal("expected non-empty transfer job ID")
+	}
+
+	hv := nothing.NewHexViewState([]byte{0xde, 0xad, 0xbe, 0xef})
+	if len(hv.Data.Peek()) != 4 {
+		t.Fatal("expected 4 bytes in HexViewState")
 	}
 
 	km := nothing.NewKeymapRegistry([]keymap.ActionSpec{

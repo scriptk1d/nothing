@@ -543,3 +543,41 @@ func TestSugiyamaEdgeOnlyDAGAndInteractivePointerOperations(t *testing.T) {
 			edgesBefore, len(st.Graph.Peek().Edges))
 	}
 }
+
+func TestExportSVGGroupAutoFrameAndArrowKeyNudge(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{
+			{ID: "grp", Title: "Zone Frame", Variant: VariantGroup, Accent: ToneBlue},
+			{ID: "n1", ParentID: "grp", Title: "Alpha", Position: &NodePosition{X: 120, Y: 100}},
+			{ID: "n2", ParentID: "grp", Title: "Beta", Position: &NodePosition{X: 120, Y: 200}},
+		},
+		Edges: []Edge{{ID: "e1", FromID: "n1", ToID: "n2", Label: "gRPC"}},
+	}
+	tree := BuildLayout(g, FilterOptions{})
+	var grpNode *LayoutNode
+	for _, n := range tree.Nodes {
+		if n.ID == "grp" {
+			grpNode = n
+		}
+	}
+	if grpNode == nil || grpNode.X > 110 || grpNode.H < 170 {
+		t.Fatalf("expected VariantGroup auto-framed around n1 and n2, got %+v", grpNode)
+	}
+
+	st := NewState()
+	st.SetGraph(&g, false)
+	st.SelectNode("n1")
+	if !st.HandleKey(ui.KeyEvent{Key: ui.KeyRight, Mods: ui.Shift}, tree, true) {
+		t.Fatal("expected Shift+Right arrow key to nudge selected node")
+	}
+	for _, n := range st.Graph.Peek().Nodes {
+		if n.ID == "n1" && (n.Position == nil || n.Position.X != 140) {
+			t.Fatalf("expected n1 nudged to X=140, got %+v", n.Position)
+		}
+	}
+
+	svg := st.ExportSVG(true)
+	if len(svg) < 200 || svg[:4] != "<svg" {
+		t.Fatalf("expected valid <svg> output, got %d bytes", len(svg))
+	}
+}

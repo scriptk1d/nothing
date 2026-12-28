@@ -19,7 +19,10 @@ import (
 	"github.com/scriptk1d/nothing"
 	"github.com/scriptk1d/nothing/button"
 	"github.com/scriptk1d/nothing/dialog"
+	"github.com/scriptk1d/nothing/explorer"
 	"github.com/scriptk1d/nothing/feedback"
+	"github.com/scriptk1d/nothing/form"
+	"github.com/scriptk1d/nothing/hexview"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/input"
 	"github.com/scriptk1d/nothing/kanban"
@@ -31,6 +34,7 @@ import (
 	"github.com/scriptk1d/nothing/table"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
+	"github.com/scriptk1d/nothing/transfer"
 	"github.com/scriptk1d/nothing/tree"
 	"github.com/scriptk1d/nothing/window"
 	"github.com/scriptk1d/nothing/zoom"
@@ -48,6 +52,11 @@ type showcaseState struct {
 	toastMgr    *feedback.ToastManager
 	kanbanBoard *kanban.BoardState
 	mdStudio    *markdown.StudioState
+	expLeft     *explorer.State
+	expRight    *explorer.State
+	xferQueue   *transfer.Queue
+	formWizard  *form.State
+	hexState    *hexview.State
 	mainWin     *mygo.Window
 
 	activeSection *ui.Signal[string]
@@ -104,22 +113,25 @@ type navSection struct {
 }
 
 var sidebarNav = []navSection{
-	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "24", Icon: icons.Home},
-	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "4-LVL", Icon: icons.Globe},
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "28", Icon: icons.Home},
+	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "SVG", Icon: icons.Globe},
 	{ID: "charts", Category: "VISUALIZATION", Label: "Charts & Metrics", Badge: "GPU", Icon: icons.Cpu},
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
 	{ID: "controls", Category: "UI ELEMENTS", Label: "Controls & Table", Icon: icons.Edit},
-	{ID: "enterprise", Category: "UI ELEMENTS", Label: "Date, Panels & Code", Badge: "NEW", Icon: icons.Calendar},
+	{ID: "enterprise", Category: "UI ELEMENTS", Label: "Date, Panels & Code", Icon: icons.Calendar},
 	{ID: "tree_icons", Category: "UI ELEMENTS", Label: "Tree & Icons", Badge: "79", Icon: icons.Explorer},
+	{ID: "files", Category: "WORKSPACE", Label: "Files & Transfers", Badge: "VFS", Icon: icons.Folder},
 	{ID: "kanban", Category: "WORKSPACE", Label: "Kanban Board", Badge: "DND", Icon: icons.Container},
 	{ID: "split", Category: "WORKSPACE", Label: "Split Panes", Icon: icons.SplitH},
 	{ID: "markdown", Category: "STUDIOS", Label: "Markdown Studio", Badge: "GFM", Icon: icons.Edit},
+	{ID: "forms_hex", Category: "STUDIOS", Label: "Forms & HexView", Badge: "HEX", Icon: icons.Shield},
 	{ID: "devtools", Category: "STUDIOS", Label: "Inspector & Color", Badge: "DIFF", Icon: icons.Settings},
 	{ID: "theme", Category: "STUDIOS", Label: "Theme Studio", Badge: "617", Icon: icons.Star},
 	{ID: "keymap", Category: "STUDIOS", Label: "Keymap & Palette", Icon: icons.Command},
 }
 
 func newShowcaseState() *showcaseState {
+	vfs := explorer.SampleMemoryProvider()
 	st := &showcaseState{
 		themeMgr:    nothing.NewThemeManager("Catppuccin Mocha"),
 		themeEditor: nothing.NewThemeEditorState(),
@@ -131,14 +143,19 @@ func newShowcaseState() *showcaseState {
 		toastMgr:    nothing.NewToastManager(4),
 		kanbanBoard: newSampleKanbanBoard(),
 		mdStudio:    nothing.NewMarkdownStudioStateWithDocs(markdown.SampleDocuments(), "release-plan"),
+		expLeft:     explorer.NewState("left", vfs, "/workspace/src"),
+		expRight:    explorer.NewState("right", vfs, "/releases/v0.4.0"),
+		xferQueue:   transfer.SampleQueue(),
+		formWizard:  form.NewState(form.SampleEndpointSchema()),
+		hexState:    hexview.NewState(hexview.SampleBinaryPayload()),
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
 			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
 			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
-			{ID: "tab_topology", Label: "Topology", Description: "Collapsible multi-level topology canvas", DefaultBinding: "Ctrl+2"},
+			{ID: "tab_topology", Label: "Topology", Description: "Collapsible multi-level topology canvas & SVG export", DefaultBinding: "Ctrl+2"},
 			{ID: "tab_windows", Label: "Windows & Tabs", Description: "Frameless titlebar, floating sub-windows & tab strip", DefaultBinding: "Ctrl+3"},
 			{ID: "tab_controls", Label: "Controls & Table", Description: "Buttons, badges, inputs, modals, sortable table", DefaultBinding: "Ctrl+4"},
-			{ID: "tab_tree_icons", Label: "Tree & Icons", Description: "Dashed tree rails, breadcrumbs & 79 vector icons", DefaultBinding: "Ctrl+5"},
-			{ID: "tab_split", Label: "Split Panes", Description: "4-directional recursive split-pane tree", DefaultBinding: "Ctrl+6"},
+			{ID: "tab_files", Label: "Files & Transfers", Description: "Dual-pane virtual file explorer & transfer queue", DefaultBinding: "Ctrl+5"},
+			{ID: "tab_forms_hex", Label: "Forms & HexView", Description: "Schema-driven form wizard & binary Hex + ASCII inspector", DefaultBinding: "Ctrl+6"},
 			{ID: "tab_theme", Label: "Theme Studio", Description: "16-color ANSI editor & JSON/TOML importer", DefaultBinding: "Ctrl+7"},
 			{ID: "tab_keymap", Label: "Keymap & Palette", Description: "Live shortcut recorder & conflict detector", DefaultBinding: "Ctrl+8"},
 			{ID: "tab_markdown", Label: "Markdown Studio", Description: "CommonMark + GFM editor & live preview", DefaultBinding: "Ctrl+9"},
@@ -279,10 +296,10 @@ func (a *showcaseState) renderRootView() {
 					a.activeSection.Set("windows")
 				case "tab_controls":
 					a.activeSection.Set("controls")
-				case "tab_tree_icons":
-					a.activeSection.Set("tree_icons")
-				case "tab_split":
-					a.activeSection.Set("split")
+				case "tab_files":
+					a.activeSection.Set("files")
+				case "tab_forms_hex":
+					a.activeSection.Set("forms_hex")
 				case "tab_theme":
 					a.activeSection.Set("theme")
 				case "tab_keymap":
@@ -306,7 +323,7 @@ func (a *showcaseState) renderRootView() {
 			window.RenderTitleBar(window.TitleBarConfig{
 				BrandIcon:     icons.Bolt,
 				BrandTitle:    "nothing",
-				VersionBadge:  "v0.3",
+				VersionBadge:  "v0.4",
 				EnableOSDrag:  true,
 				ShowWinChrome: runtime.GOOS != "darwin",
 				CenterTitle: func() string {
@@ -360,12 +377,16 @@ func (a *showcaseState) renderRootView() {
 								a.renderEnterpriseDemo()
 							case "tree_icons":
 								a.renderTreeAndIconsDemo()
+							case "files":
+								a.renderFilesAndTransfersDemo()
 							case "kanban":
 								a.renderKanbanDemo()
 							case "split":
 								a.renderSplitLayoutDemo()
 							case "markdown":
 								a.renderMarkdownStudioDemo()
+							case "forms_hex":
+								a.renderFormsAndHexDemo()
 							case "devtools":
 								a.renderDevtoolsDemo()
 							case "theme":
@@ -430,7 +451,7 @@ func (a *showcaseState) renderSidebar() {
 						OnClick(func() { a.activeSection.Set(sec.ID) }).
 						Style(
 							s.Width(s.Fill),
-							s.Height(30),
+							s.Height(28),
 							s.Padding(0, 8),
 							s.Radius(6),
 							s.Align(s.Center),
@@ -537,10 +558,14 @@ func (a *showcaseState) mountCommandPalette() {
 		entries := make([]palette.Entry, 0, len(sidebarNav)+2)
 		for i, item := range sidebarNav {
 			sec := item
+			var sc command.Shortcut
+			if i < 9 {
+				sc = command.Shortcut{Mods: ui.Cmd, Key: ui.Key(int(ui.Key1) + i)}
+			}
 			entries = append(entries, palette.Entry{
 				ID: "nav." + sec.ID, Title: sec.Category + ": " + sec.Label,
 				Keywords: sec.ID + " " + sec.Label + " " + sec.Category,
-				Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key(int(ui.Key1) + i)},
+				Shortcut: sc,
 				OnSelect: func() { a.activeSection.Set(sec.ID) },
 			})
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/scriptk1d/nothing/markdown"
+	"github.com/scriptk1d/nothing/transfer"
 	"github.com/scriptk1d/nothing/window"
 )
 
@@ -54,7 +55,7 @@ func TestShowcaseEndToEndInteractiveOperations(t *testing.T) {
 			origMX, origMY, wMetrics.X.Peek(), wMetrics.Y.Peek())
 	}
 
-	// 3. Resize "inspector" via SE corner and W edge in live showcase
+	// 3. Resize "inspector" via SE corner in live showcase
 	origIW, origIH := wInsp.Width.Peek(), wInsp.Height.Peek()
 	seRect, ok := tester.Find("inspector resize se")
 	if !ok {
@@ -72,7 +73,6 @@ func TestShowcaseEndToEndInteractiveOperations(t *testing.T) {
 
 	// 4. Drag "metrics" to left edge of embedded desktop -> Aero Snap Left!
 	tbRect, _ = tester.Find("metrics titlebar")
-	// Embedded preview desktop left edge sits around sidebar(218) + outer padding(16) = 234
 	snapPt := ui.Point{X: 240, Y: tbRect.Y + 60}
 	startSnap := ui.Point{X: tbRect.X + 70, Y: tbRect.Y + 16}
 	tester.Press(startSnap, 0)
@@ -150,7 +150,59 @@ func TestShowcaseEndToEndInteractiveOperations(t *testing.T) {
 		t.Fatalf("expected 3/3 tasks done after checkbox click, got %+v", stats)
 	}
 
-	// 8. Switch to Inspector & Color: drag 2D Saturation-Value canvas & Hue spectrum bar
+	// 8. Switch to Files & Transfers: drag-copy file across Commander Dual-Pane & Pause/Resume transfer job
+	app.activeSection.Set("files")
+	tester.Frame()
+	routerItem, ok := tester.Find("left-item:router.go")
+	if !ok {
+		t.Fatal("failed to locate left-item:router.go in Files & Transfers showcase")
+	}
+	rightPane, ok := tester.Find("explorer-pane:right")
+	if !ok {
+		t.Fatal("failed to locate explorer-pane:right in Files & Transfers showcase")
+	}
+	tester.Drag(
+		ui.Point{X: routerItem.X + 40, Y: routerItem.Y + 12},
+		ui.Point{X: rightPane.X + rightPane.W*0.5, Y: rightPane.Y + rightPane.H*0.5},
+	)
+	if !strings.Contains(app.statusToast.Peek(), "Copied /workspace/src/router.go") {
+		t.Fatalf("expected cross-pane drag-copy toast update, got %q", app.statusToast.Peek())
+	}
+	if err := tester.Click("xfer-pause:xfer-1"); err != nil {
+		t.Fatalf("click xfer-pause:xfer-1 in showcase: %v", err)
+	}
+	if app.xferQueue.Jobs.Peek()[0].Status != transfer.StatusPaused {
+		t.Fatalf("expected xfer-1 paused in showcase, got %s", app.xferQueue.Jobs.Peek()[0].Status)
+	}
+	if err := tester.Click("xfer-resume:xfer-1"); err != nil {
+		t.Fatalf("click xfer-resume:xfer-1 in showcase: %v", err)
+	}
+	if app.xferQueue.Jobs.Peek()[0].Status != transfer.StatusRunning {
+		t.Fatalf("expected xfer-1 running after resume in showcase, got %s", app.xferQueue.Jobs.Peek()[0].Status)
+	}
+
+	// 9. Switch to Forms & HexView: advance multi-step Wizard & select byte in HexView
+	app.activeSection.Set("forms_hex")
+	tester.Frame()
+	if err := tester.Click("form-choice:protocol:grpc"); err != nil {
+		t.Fatalf("click protocol grpc in Forms & HexView showcase: %v", err)
+	}
+	if err := tester.Click("wizard-next"); err != nil {
+		t.Fatalf("click wizard-next in Forms & HexView showcase: %v", err)
+	}
+	if app.formWizard.ActiveStep.Peek() != 1 {
+		t.Fatalf("expected formWizard ActiveStep=1, got %d", app.formWizard.ActiveStep.Peek())
+	}
+	hexByte, ok := tester.Find("hex-byte:12")
+	if !ok {
+		t.Fatal("failed to locate hex-byte:12 in Forms & HexView showcase")
+	}
+	tester.ClickAt(ui.Point{X: hexByte.X + 8, Y: hexByte.Y + 8})
+	if app.hexState.CursorOffset.Peek() != 12 {
+		t.Fatalf("expected HexView CursorOffset=12 after click, got %d", app.hexState.CursorOffset.Peek())
+	}
+
+	// 10. Switch to Inspector & Color: drag 2D Saturation-Value canvas
 	app.activeSection.Set("devtools")
 	tester.Frame()
 	tester.Scroll(ui.Point{X: 800, Y: 500}, 0, 380)

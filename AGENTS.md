@@ -8,7 +8,7 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 - **Module**: `github.com/scriptk1d/nothing`
 - **Build constraint**: **100% pure Go (`CGO_ENABLED=0`)** across Linux, macOS, and Windows. Never introduce CGo dependencies or OS-specific syscalls unless cleanly isolated behind build-tagged files with pure-Go fallbacks.
-- **Zero-coupled atomic architecture**: Every one of the **24 atomic packages** (`badge`, `button`, `card`, `dialog`, `feedback`, `icons`, `input`, `keymap`, `layout`, `markdown`, `palette`, `table`, `theme`, `topology`, `tree`, `window`, `zoom`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`) MUST have **zero imports of any other `github.com/scriptk1d/nothing/*` package**. Cross-package interoperability MUST be achieved via Go structural interfaces (such as `palette.ThemeSource` satisfied by `*theme.Manager`) or inside caller code. Only the optional convenience barrels (`/` root `nothing` and `components/`) and `examples/showcase` may import atomic packages.
+- **Zero-coupled atomic architecture**: Every one of the **28 atomic packages** (`badge`, `button`, `card`, `chart`, `code`, `colorpicker`, `datetime`, `dialog`, `explorer`, `feedback`, `form`, `hexview`, `icons`, `input`, `inspector`, `kanban`, `keymap`, `layout`, `markdown`, `palette`, `panel`, `table`, `theme`, `topology`, `transfer`, `tree`, `window`, `zoom`) MUST have **zero imports of any other `github.com/scriptk1d/nothing/*` package**. Cross-package interoperability MUST be achieved via Go structural interfaces (such as `palette.ThemeSource` satisfied by `*theme.Manager`) or inside caller code. Only the optional convenience barrels (`/` root `nothing` and `components/`) and `examples/showcase` may import atomic packages.
 - **Third-party dependency discipline**: Keep `github.com/egoist/mygo` as the **sole direct third-party dependency**. Never import application-specific or product-domain packages.
 - **License headers**: Every authored `.go` file (excluding generated `theme/builtin_themes.go`, which retains upstream MIT) MUST begin with:
   ```go
@@ -21,14 +21,14 @@ This file is the authoritative engineering contract for AI coding agents and hum
 
 ## 2. Atomic Package Architecture
 
-### 24 Zero-Coupled Atomic Packages
+### 28 Zero-Coupled Atomic Packages
 
 | Package | Responsibility | Sibling Imports |
 | :--- | :--- | :--- |
 | `button/` | 3-tier (`28px`/`24px`/`21px`) buttons, chips, ghost icons & configurable `Render(Options)` | **0** |
 | `badge/` | Semantic `Tone`, `Status` badges, `Pill` tags & `Avatar` initials circles | **0** |
 | `card/` | Surface `Card`, section `Header`, `Divider` & KPI `Metric` tiles | **0** |
-| `input/` | ISO 9241-115 `Search`, `Text`, `Password`, `Select`, `Slider`, `NumberStepper`, `Switch`, `Checkbox`, `Segmented` & `Field` | **0** |
+| `input/` | ISO 9241-115 `Search`, `Text`, `Password`, `Select`, `Slider`, `NumberStepper`, `TagInput`, `RadioGroup`, `Dropzone`, `Switch`, `Checkbox`, `Segmented` & `Field` | **0** |
 | `feedback/` | `Alert` banners, stacked `ToastManager` / `RenderToastViewport`, `Progress` bars, `InfoPopover`, `EmptyState` & `Skeleton` | **0** |
 | `dialog/` | `BackdropColor`, `ApplyPanelStyle` & declarative `Render(Config)` modal overlay | **0** |
 | `table/` | `CycleSort`, `SortableHeader`, multi-row checkboxes, column resize, `PaginateRows[T]`, `ExportCSV[T]` & generic reactive `Render[T]` | **0** |
@@ -39,16 +39,20 @@ This file is the authoritative engineering contract for AI coding agents and hum
 | `keymap/` | Chord parser, conflict detector, reactive `Registry` & searchable live-recording `RenderStudio` | **0** |
 | `layout/` | 4-directional recursive `SplitTree` with `Swap`, `FocusNext`/`FocusPrev`, `ExportJSON`/`ImportJSON`, `Equalize` & `ToggleZoom` | **0** |
 | `tree/` | GPU dashed parent-child rails, double-click tracker & customizable `RenderBreadcrumbBar` | **0** |
-| `window/` | Frameless GPU title/menu bar, 8-edge resizable floating sub-windows with Aero `Snap` picker, `Minimize` dock, `TileGrid` & OS `Detach`/`DockBack`, plus drag-reorder & tear-off tab strip | **0** |
+| `window/` | Frameless GPU title/menu bar, 8-edge resizable floating sub-windows with Aero `Snap` split-ratio memory & magnetic edge pinning, `Minimize` dock, `TileGrid` & OS `Detach`/`DockBack`, plus drag-reorder & tear-off tab strip | **0** |
 | `datetime/` | Monday-first `Calendar` grid, popover `DatePicker`, 24h `TimePicker` & preset `DateRangePicker` | **0** |
-| `chart/` | GPU `Sparkline`, multi-series `LineChart` / `AreaChart` with hover crosshair, `BarChart` & `DonutChart` | **0** |
+| `chart/` | GPU `Sparkline`, multi-series `LineChart` / `AreaChart` with hover crosshair, `BarChart`, `StackedBarChart`, `DonutChart`, `Gauge`, `Heatmap` & `RadarChart` | **0** |
 | `panel/` | Collapsible `Accordion`, left/right/bottom slide-over `Drawer`, workflow `Stepper` & `Timeline` | **0** |
 | `code/` | Multi-line `Textarea`, pure-Go syntax-highlighted `CodeBlock` & O(visible) `VirtualList` | **0** |
 | `kanban/` | Drag-and-drop `BoardState` & `Render` with WIP limits, priority stripes & inline card composer | **0** |
 | `colorpicker/` | 2D GPU Saturation-Value gradient canvas, 360-deg Hue bar, swatches & `Popover` | **0** |
-| `markdown/` | Pure-Go CommonMark + GFM AST parser, GFM callout/table/task `RenderView`, and `Edit`/`Split`/`Preview` `RenderStudio` with Document Explorer & Outline | **0** |
+| `markdown/` | Pure-Go CommonMark + GFM AST parser, inline image/badge support, XSS-safe `ExportHTML`, GFM callout/table/task `RenderView`, and `Edit`/`Split`/`Preview` `RenderStudio` | **0** |
+| `explorer/` | Single-pane & Commander Dual-Pane virtual file browser (`MemoryProvider` & `OSProvider`), breadcrumbs, Back/Forward/Up history, List/Grid modes, inline mkdir & cross-pane drag-copy | **0** |
+| `form/` | Declarative schema-driven form builder, live field validator, conditional `VisibleWhen` predicates, JSON import/export & multi-step validated `RenderWizard` | **0** |
+| `transfer/` | File transfer & background task queue with live throughput, ETA estimation, filter tabs & Pause/Resume/Cancel/Retry/Clear controls | **0** |
+| `hexview/` | Virtualized O(visible) 16-byte/row binary Hex + ASCII inspector with byte selection, hex/ASCII search, `0x...` offset jump & Little/Big-Endian Data Interpreter | **0** |
 | `inspector/` | Pure-Go LCS `DiffViewer` (`Unified`/`Split`), collapsible `JSONTree` & categorized `PropertyGrid` | **0** |
-| `topology/` | Self-contained ReactFlow-aligned diagram editor: LR/TB auto-layout, marquee multi-select, alignment tools, 4-side port routing, Bezier/SmoothStep/Step/Straight edges, magnetic snap guides, MiniMap, JSON modal & Node/Multi/Edge Inspector | **0** |
+| `topology/` | Self-contained Sugiyama DAG diagram editor: LR/TB auto-layout, auto-framed `VariantGroup` containers, arrow-key nudging, `ExportSVG`, marquee multi-select, alignment tools, 4-side port routing, Bezier/SmoothStep/Step/Straight edges, MiniMap, JSON/SVG modal & Inspector | **0** |
 
 ### Convenience Barrels & Showcase
 
@@ -66,8 +70,8 @@ This file is the authoritative engineering contract for AI coding agents and hum
 2. **Repainting custom `Draw` canvases**: Signals read inside `Element.Draw` are not auto-tracked. Always pair `Draw` with a `ui.Effect` that reads the relevant camera/selection signals and calls `el.Repaint()`.
 3. **Avoid `_windows.go` filenames** for cross-platform Go files: Go treats `*_windows.go` as a `GOOS=windows` build constraint.
 4. **No hardcoded dark-only colors**: Use `s.Palette.*` tokens (`Background`, `Surface`, `SurfaceHover`, `Border`, `BorderStrong`, `Text`, `TextMuted`, `Accent`) for all structural UI chrome so OKLab dark and light themes render with crisp contrast.
-5. **Keyed list stability for interactive drag widgets**: Never wrap draggable/resizable overlays (`window.RenderLayer`, `table` column dividers, `layout.SplitTree` leaf focus) in an outer `ui.Dynamic` that tears down and remounts elements during `PointerPress` or `PointerMove`; use keyed `ui.For` or leaf-scoped `s.Dynamic` / `ui.Dynamic` so pointer capture survives.
-6. **End-to-end GUI pointer & visual verification**: Verify interactive operations through `ui.NewTester` real pointer sequences (`Press` -> `MoveTo` -> `Release`) and regenerate/inspect all 14 Retina screenshots via: Always regenerate and visually inspect screenshots via:
+5. **Keyed list stability for interactive drag widgets**: Never wrap draggable/resizable overlays (`window.RenderLayer`, `table` column dividers, `layout.SplitTree` leaf focus, `explorer` draggable rows) in an outer `ui.Dynamic` that tears down and remounts elements during `PointerPress` or `PointerMove`; use keyed `ui.For` or leaf-scoped `s.Dynamic` / `ui.Dynamic` so pointer capture survives.
+6. **End-to-end GUI pointer & visual verification**: Verify interactive operations through `ui.NewTester` real pointer sequences (`Press` -> `MoveTo` -> `Release`) and regenerate/inspect all 16 Retina screenshots via:
    ```bash
    CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
    ```
@@ -88,6 +92,6 @@ CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
 ```
 
 Confirm:
-1. `TestAtomicPackagesZeroSiblingCoupling` passes (0 sibling `nothing/*` imports across all 24 atomic packages).
+1. `TestAtomicPackagesZeroSiblingCoupling` passes (0 sibling `nothing/*` imports across all 28 atomic packages).
 2. Zero CJK characters, zero emoji, and zero domain-specific references across all tracked `.go`, `.md`, and `.yml` files.
 3. Valid dual SPDX headers (`MIT AND LicenseRef-MITNC-1.0`) on all authored `.go` files.

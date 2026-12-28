@@ -6,7 +6,7 @@
 
 A **100% pure-Go (`CGO_ENABLED=0`)**, **zero-coupled atomic** desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-- **Atomic Imports & Zero Sibling Coupling**: Every one of the **24 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
+- **Atomic Imports & Zero Sibling Coupling**: Every one of the **28 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `explorer`, `form`, `transfer`, `hexview`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
 - **Zero Domain Coupling**: Sole direct dependency is `github.com/egoist/mygo`.
 
 ---
@@ -27,8 +27,21 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
     <td><img src="docs/screenshots/topology-light.png" alt="Topology Light" /></td>
   </tr>
   <tr>
-    <td align="center"><b>Catppuccin Mocha</b> — ReactFlow-aligned diagram editor: LR/TB auto-layout, marquee multi-select, alignment tools, 4-side port routing, SmoothStep edges, snap guides, MiniMap &amp; JSON modal</td>
+    <td align="center"><b>Catppuccin Mocha</b> — Sugiyama DAG diagram editor: LR/TB auto-layout, auto-framed groups, arrow-key nudging, 4-side port routing, SmoothStep edges, MiniMap, vector SVG export &amp; JSON modal</td>
     <td align="center"><b>Catppuccin Latte</b> — automatic OKLab light-theme contrast &amp; surface derivation</td>
+  </tr>
+</table>
+
+### Dual-Pane File Explorer & Transfer Queue (`explorer` · `transfer`) and Schema Form Wizard & HexView (`form` · `hexview`)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/files-transfers.png" alt="Commander Dual-Pane File Explorer and Transfer Queue" /></td>
+    <td><img src="docs/screenshots/forms-hexview.png" alt="Schema Form Wizard and Binary HexView Inspector" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Files &amp; Transfers</b> (Tokyo Night) — Commander dual-pane VFS/OS file browser with cross-pane drag-copy, history, List/Grid modes &amp; live throughput/ETA transfer queue</td>
+    <td align="center"><b>Forms &amp; HexView</b> (Catppuccin Mocha) — Declarative conditional <code>VisibleWhen</code> form wizard beside a virtualized 16-byte/row Hex + ASCII &amp; Little/Big-Endian inspector</td>
   </tr>
 </table>
 
@@ -88,7 +101,7 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ## Atomic Packages (Zero Sibling Coupling)
 
-All **24 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
+All **28 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
 
 | Atomic Import Path | Category | Key Exports |
 | :--- | :--- | :--- |
@@ -106,22 +119,26 @@ All **24 atomic packages** below depend **only** on `github.com/egoist/mygo` and
 | `github.com/scriptk1d/nothing/keymap` | Studio | `Parse`, `Canonical`, `DetectConflicts`, `Registry`, `RenderStudio` (live search + recorder) |
 | `github.com/scriptk1d/nothing/layout` | Workspace | `SplitTree`, `SplitLeft`/`Right`/`Up`/`Down`, `Swap`, `FocusNext`/`FocusPrev`, `ExportJSON`/`ImportJSON`, `Equalize`, `ToggleZoom` |
 | `github.com/scriptk1d/nothing/tree` | Navigation | `ComputeRails`, `PaintDashedRails`, `DoubleClickTracker`, `RenderBreadcrumbBar` |
-| `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `Manager` (8-edge resize, Aero `Snap` + Snap Layouts picker, `Minimize` dock, `TileGrid`, OS `Detach`/`DockBack`), `RenderTabStrip` (drag reorder & tear-off) |
+| `github.com/scriptk1d/nothing/window` | Chrome | `RenderTitleBar`, `Manager` (8-edge resize, Aero `Snap` with custom split-ratio memory & edge pinning, `Minimize` dock, `TileGrid`, OS `Detach`/`DockBack`, `HasFloatingOrDetached`), `RenderTabStrip` (drag reorder & tear-off) |
 | `github.com/scriptk1d/nothing/datetime` | Date & Time | `Calendar`, `DatePicker`, `TimePicker` (24h), `DateRangePicker` (presets & range highlight), `MonthGrid`, `ParseDate` |
-| `github.com/scriptk1d/nothing/chart` | Visualization | `Sparkline`, `LineChart` / `AreaChart`, `BarChart`, `DonutChart`, `Gauge` (240-deg arc), `Heatmap` (2D matrix) |
+| `github.com/scriptk1d/nothing/chart` | Visualization | `Sparkline`, `LineChart` / `AreaChart`, `BarChart`, `StackedBarChart`, `DonutChart`, `Gauge` (240-deg arc), `Heatmap` (2D matrix), `RadarChart` (multi-axis polygon) |
 | `github.com/scriptk1d/nothing/panel` | Containers | `Accordion` (single/multi expand), `Drawer` (left/right/bottom slide-over), `Stepper`, `Timeline` |
 | `github.com/scriptk1d/nothing/code` | Editor & Logs | `Textarea` (line/char metrics), `CodeBlock` (pure-Go lexical syntax highlighter + Copy), `VirtualList` (O(visible) 10k+ rows) |
 | `github.com/scriptk1d/nothing/kanban` | Workspace | `BoardState`, `Render` (native drag-and-drop columns/cards, WIP limit alerts, priority stripes, inline composer) |
 | `github.com/scriptk1d/nothing/colorpicker` | Studio | `Render` (2D GPU SV gradient + 360-deg Hue spectrum + hex sync + swatches), `Popover`, `HSVToRGB`/`RGBToHSV` |
-| `github.com/scriptk1d/nothing/markdown` | Studio & Docs | CommonMark + GFM `Parse`, `ParseInline`, `ExtractHeadings`, `ToggleTaskLine`, `RenderView` (GFM callouts, aligned tables, task checkboxes, copyable code), `StudioState`, `RenderStudio` (`Edit` / `Split` / `Preview` + Explorer + Outline) |
+| `github.com/scriptk1d/nothing/markdown` | Studio & Docs | CommonMark + GFM `Parse`, `ParseInline` (including `![alt](url)` badges/images), `ExportHTML`, `ExtractHeadings`, `ToggleTaskLine`, `RenderView`, `StudioState`, `RenderStudio` |
+| `github.com/scriptk1d/nothing/explorer` | Workspace | `Provider` (`MemoryProvider` & `OSProvider`), `State`, `RenderPane`, `RenderDualPane` (Commander dual-pane drag-copy, breadcrumbs, Back/Forward/Up history, List/Grid modes & inline mkdir) |
+| `github.com/scriptk1d/nothing/form` | Data & Wizards | `Schema`, `FieldSpec` (10 field kinds, `VisibleWhen` predicates, live range/regex validators), `State` (`ExportJSON`/`ImportJSON`), `Render`, `RenderWizard` |
+| `github.com/scriptk1d/nothing/transfer` | Workspace | `Queue`, `Job`, `ComputeSummary`, `FormatRate`, `FormatETA`, `Render` (filter tabs, progress bars & Pause/Resume/Cancel/Retry/Clear controls) |
+| `github.com/scriptk1d/nothing/hexview` | DevTools | `State`, `DecodeAt` (Little/Big-Endian 8/16/32/64-bit, float32/64, binary & UTF-8), `FindPattern`, `ParseOffset`, `Render` (O(visible) 16-byte/row Hex + ASCII inspector) |
 | `github.com/scriptk1d/nothing/inspector` | DevTools | `DiffViewer` (`Unified` & `Split` pure-Go LCS diff), `JSONTree` (collapsible typed explorer), `PropertyGrid` |
-| `github.com/scriptk1d/nothing/topology` | Visualization | ReactFlow-aligned diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, `EdgeBezier`/`EdgeSmoothStep`/`EdgeStep`/`EdgeStraight`, 4-side `PortSide`, marquee multi-select, snap guides, MiniMap, JSON modal, `State`, `Render` |
+| `github.com/scriptk1d/nothing/topology` | Visualization | Sugiyama DAG diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, auto-framed `VariantGroup` containers, arrow-key nudging, `ExportSVG`, 4-side `PortSide`, SmoothStep/Bezier edges, MiniMap, JSON/SVG modals, `State`, `Render` |
 
 ### Optional Convenience Barrels
 
 | Umbrella Import Path | Purpose |
 | :--- | :--- |
-| `github.com/scriptk1d/nothing` | Optional root constructors (`NewThemeManager`, `NewTopologyState`, `NewWindowManager`, ...) & `BindThemeAndZoom` |
+| `github.com/scriptk1d/nothing` | Optional root constructors (`NewThemeManager`, `NewTopologyState`, `NewExplorerState`, `NewFormState`, `NewTransferQueue`, `NewHexViewState`, ...) & `BindThemeAndZoom` |
 | `github.com/scriptk1d/nothing/components` | Backward-compatible barrel re-exporting `button`, `badge`, `card`, `input`, `feedback`, `dialog`, `table`, and `zoom` |
 
 ---
@@ -204,7 +221,7 @@ topology.Render(topoState, topology.DefaultConfig())
 CGO_ENABLED=0 go run ./examples/showcase
 ```
 
-Regenerate all 14 Retina screenshots headlessly:
+Regenerate all 16 Retina screenshots headlessly:
 
 ```bash
 CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
@@ -214,7 +231,7 @@ CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots
 
 ## Engineering Recommendations
 
-1. **Prefer atomic imports**: import `nothing/button`, `nothing/table`, `nothing/topology`, etc. directly rather than umbrella barrels to keep dependency graphs minimal and compile times instant.
+1. **Prefer atomic imports**: import `nothing/button`, `nothing/table`, `nothing/explorer`, `nothing/topology`, etc. directly rather than umbrella barrels to keep dependency graphs minimal and compile times instant.
 2. **Bind theme and zoom atomically**: call `theme.Bind(themeMgr)` and `zoom.Bind(zoomCtrl)` once at the top of your root `ui.View` (or `nothing.BindThemeAndZoom(themeMgr, zoomCtrl)`).
 3. **Bridge decoupled packages via structural interfaces**: e.g., `*theme.Manager` satisfies `palette.ThemeSource` automatically (`palette.ThemeEntries(themeMgr, true)`) without `palette` importing `theme`.
 4. **Keep `Element.Draw` reactive**: MyGo's `Draw` callbacks do not auto-track signal reads; pair custom canvas painters with `ui.Effect(func() { _ = sig.Get(); el.Repaint() })`.

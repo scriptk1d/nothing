@@ -56,27 +56,27 @@ func (a *showcaseState) renderChartsDemo() {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(10, 14),
-		s.Gap(8),
+		s.Padding(8, 12),
+		s.Gap(6),
 		s.Overflow(s.Scroll),
 	).Children(func() {
 		// Row 1: 3 KPI Sparkline Summary Cards
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			sparkCard := func(title, val, delta string, col s.Color, data []float64) {
 				card.Card(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-						ui.Column().Style(s.Gap(2)).Children(func() {
-							ui.Text(title).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-							ui.Text(val).Style(s.FontSize(19), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+						ui.Column().Style(s.Gap(1)).Children(func() {
+							ui.Text(title).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+							ui.Text(val).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 						})
 						badge.Pill(delta, badge.ToneSuccess)
 					})
 					chart.Sparkline(data, col, chart.SparklineOptions{
-						Height:   24,
+						Height:   16,
 						Smooth:   true,
 						FillArea: true,
 					})
-				}, s.Grow(1), s.Basis(0))
+				}, s.Grow(1), s.Basis(0), s.Padding(8, 12), s.Gap(4))
 			}
 
 			sparkCard("Requests / Sec", "18,420", "+14.2%", s.Hex("#3b82f6"), []float64{112, 128, 124, 145, 139, 162, 158, 176, 184})
@@ -84,36 +84,67 @@ func (a *showcaseState) renderChartsDemo() {
 			sparkCard("Cache Hit Ratio", "98.7%", "+0.6%", s.Hex("#a78bfa"), []float64{94.1, 95.0, 95.8, 96.2, 97.1, 97.5, 98.0, 98.4, 98.7})
 		})
 
-		// Row 2: Multi-Series Smooth Area/Line Chart
-		card.Card(func() {
-			card.Header(
-				icons.Display,
-				"Multi-Series Smooth Area Chart (nothing/chart)",
-				"Hover across the GPU canvas to inspect per-interval values via live crosshair",
-				func() {
-					badge.Pill("GPU PATH + OKLAB GRADIENT", badge.ToneAccent)
-				},
-			)
-			chart.LineChart(
-				[]string{"00:00", "04:00", "08:00", "12:00", "16:00", "20:00", "24:00"},
-				[]chart.Series{
-					{Name: "Ingress Mbps", Values: []float64{320, 290, 480, 740, 690, 860, 790}, Color: s.Hex("#3b82f6")},
-					{Name: "Egress Mbps", Values: []float64{210, 195, 340, 510, 495, 610, 560}, Color: s.Hex("#22d3ee")},
-				},
-				chart.LineChartOptions{
-					Height:      104,
-					Smooth:      true,
-					AreaFill:    true,
-					ZeroBase:    true,
-					FormatValue: func(v float64) string { return fmt.Sprintf("%.0f Mbps", v) },
-				},
-			)
+		// Row 2: Multi-Series Smooth Area/Line Chart + Multi-Series StackedBarChart
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
+			card.Card(func() {
+				card.Header(
+					icons.Display,
+					"Smooth Area Chart (chart.LineChart)",
+					"Hover GPU crosshair with OKLab gradient",
+					func() {
+						badge.Pill("GPU PATH", badge.ToneAccent)
+					},
+				)
+				chart.LineChart(
+					[]string{"00:00", "04:00", "08:00", "12:00", "16:00", "20:00", "24:00"},
+					[]chart.Series{
+						{Name: "Ingress Mbps", Values: []float64{320, 290, 480, 740, 690, 860, 790}, Color: s.Hex("#3b82f6")},
+						{Name: "Egress Mbps", Values: []float64{210, 195, 340, 510, 495, 610, 560}, Color: s.Hex("#22d3ee")},
+					},
+					chart.LineChartOptions{
+						Height:      82,
+						Smooth:      true,
+						AreaFill:    true,
+						ZeroBase:    true,
+						FormatValue: func(v float64) string { return fmt.Sprintf("%.0f Mbps", v) },
+					},
+				)
+			}, s.Grow(3), s.Basis(0), s.Padding(10, 12), s.Gap(6))
+
+			card.Card(func() {
+				card.Header(icons.Container, "Traffic Stack (chart.StackedBarChart)", "Multi-layer protocol breakdown", nil)
+				chart.StackedBarChart(
+					[]string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"},
+					[]chart.StackedSeries{
+						{Name: "gRPC", Values: []float64{42, 48, 54, 58, 64, 38, 35}, Color: s.Hex("#3b82f6")},
+						{Name: "HTTPS", Values: []float64{28, 31, 35, 34, 39, 24, 22}, Color: s.Hex("#34d399")},
+						{Name: "QUIC", Values: []float64{16, 19, 22, 26, 29, 18, 17}, Color: s.Hex("#a78bfa")},
+					},
+					chart.StackedBarOptions{
+						Height:      96,
+						ShowLegend:  true,
+						FormatValue: func(v float64) string { return fmt.Sprintf("%.0f Gbps", v) },
+					},
+				)
+			}, s.Grow(2), s.Basis(0), s.Padding(10, 12), s.Gap(6))
 		})
 
-		// Row 3: BarChart + DonutChart side by side
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+		// Row 3: RadarChart + BarChart + DonutChart (3 balanced columns)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
 			card.Card(func() {
-				card.Header(icons.Sort, "Regional Throughput (chart.BarChart)", "Rounded GPU column bars with dashed reference lines", nil)
+				card.Header(icons.Star, "Capability Profile (chart.RadarChart)", "Multi-axis polygon spider web", nil)
+				chart.RadarChart(
+					[]string{"RPS", "Latency", "SLA", "Cache", "Density", "Scale"},
+					[]chart.RadarSeries{
+						{Name: "v0.4", Values: []float64{94, 91, 96, 98, 88, 93}, Color: s.Hex("#3b82f6")},
+						{Name: "Base", Values: []float64{70, 66, 80, 82, 64, 72}, Color: s.Hex("#34d399")},
+					},
+					chart.RadarOptions{Size: 102, MaxValue: 100, Rings: 4, ShowLegend: true, ShowDots: true},
+				)
+			}, s.Grow(1), s.Basis(0), s.Padding(10, 12), s.Gap(4))
+
+			card.Card(func() {
+				card.Header(icons.Sort, "Regional Throughput (chart.BarChart)", "Rounded GPU columns + grid", nil)
 				chart.BarChart([]chart.BarItem{
 					{Label: "ap-sg", Value: 840, Color: s.Hex("#3b82f6")},
 					{Label: "ap-tk", Value: 710, Color: s.Hex("#22d3ee")},
@@ -121,43 +152,43 @@ func (a *showcaseState) renderChartsDemo() {
 					{Label: "us-e1", Value: 660, Color: s.Hex("#a78bfa")},
 					{Label: "eu-c1", Value: 590, Color: s.Hex("#f59e0b")},
 				}, chart.BarChartOptions{
-					Height:      92,
+					Height:      96,
 					FormatValue: func(v float64) string { return fmt.Sprintf("%.0f", v) },
 				})
-			}, s.Grow(1), s.Basis(0))
+			}, s.Grow(1), s.Basis(0), s.Padding(10, 12), s.Gap(6))
 
 			card.Card(func() {
-				card.Header(icons.Cpu, "Resource Allocation (chart.DonutChart)", "Proportional ring sectors with center summary KPI", nil)
+				card.Header(icons.Cpu, "Allocation (chart.DonutChart)", "Ring sectors + center KPI", nil)
 				chart.DonutChart([]chart.DonutSlice{
-					{Label: "Compute Workers", Value: 48, Color: s.Hex("#3b82f6")},
-					{Label: "Storage Volumes", Value: 27, Color: s.Hex("#a78bfa")},
-					{Label: "Edge Cache", Value: 15, Color: s.Hex("#34d399")},
-					{Label: "Control Plane", Value: 10, Color: s.Hex("#fbbf24")},
+					{Label: "Compute", Value: 48, Color: s.Hex("#3b82f6")},
+					{Label: "Storage", Value: 27, Color: s.Hex("#a78bfa")},
+					{Label: "Cache", Value: 15, Color: s.Hex("#34d399")},
+					{Label: "Control", Value: 10, Color: s.Hex("#fbbf24")},
 				}, chart.DonutChartOptions{
-					Diameter:    112,
-					Thickness:   17,
+					Diameter:    100,
+					Thickness:   15,
 					CenterTitle: "100%",
-					CenterSub:   "Allocated",
-					FormatValue: func(v float64) string { return fmt.Sprintf("%.0f GiB", v) },
+					CenterSub:   "Pool",
+					FormatValue: func(v float64) string { return fmt.Sprintf("%.0fG", v) },
 				})
-			}, s.Grow(1), s.Basis(0))
+			}, s.Grow(1), s.Basis(0), s.Padding(10, 12), s.Gap(6))
 		})
 
 		// Row 4: Radial Arc Gauges + 2D Regional Latency Heatmap
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
 			card.Card(func() {
 				card.Header(icons.Bolt, "Radial Arc Gauges (chart.Gauge)", "240-degree GPU threshold meters (emerald / amber / coral)", nil)
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceAround), s.Align(s.Center)).Children(func() {
-					chart.Gauge(38, 0, 100, chart.GaugeOptions{Diameter: 104, Label: "CPU Load"})
-					chart.Gauge(74, 0, 100, chart.GaugeOptions{Diameter: 104, Label: "Memory RSS"})
+					chart.Gauge(38, 0, 100, chart.GaugeOptions{Diameter: 88, Label: "CPU Load"})
+					chart.Gauge(74, 0, 100, chart.GaugeOptions{Diameter: 88, Label: "Memory RSS"})
 					chart.Gauge(99.4, 0, 100, chart.GaugeOptions{
-						Diameter:    104,
+						Diameter:    88,
 						Label:       "SLA Uptime",
 						Color:       s.Hex("#3b82f6"),
 						FormatValue: func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
 					})
 				})
-			}, s.Grow(1), s.Basis(0))
+			}, s.Grow(1), s.Basis(0), s.Padding(10, 12), s.Gap(4))
 
 			card.Card(func() {
 				card.Header(icons.Globe, "Cross-Region Latency Matrix (chart.Heatmap)", "Alpha-interpolated 2D intensity grid in milliseconds", nil)
@@ -170,9 +201,9 @@ func (a *showcaseState) renderChartsDemo() {
 						{34, 31, 45, 62, 54, 38},
 						{48, 52, 74, 88, 79, 58},
 					},
-					chart.HeatmapOptions{BaseColor: s.Hex("#38bdf8"), CellHeight: 18, ShowValues: true},
+					chart.HeatmapOptions{BaseColor: s.Hex("#38bdf8"), CellHeight: 15, ShowValues: true},
 				)
-			}, s.Grow(1), s.Basis(0))
+			}, s.Grow(1), s.Basis(0), s.Padding(10, 12), s.Gap(4))
 		})
 	})
 }
@@ -268,7 +299,7 @@ func openPanel(mgr *window.Manager) {
 					})
 					ui.Box().Style(s.Grow(1), s.Basis(0)).Children(func() {
 						panel.Timeline([]panel.TimelineEvent{
-							{Title: "Schema validated", Timestamp: "21:48:10", Detail: "23 atomic packages verified", Tone: panel.ToneSuccess},
+							{Title: "Schema validated", Timestamp: "21:48:10", Detail: "28 atomic packages verified", Tone: panel.ToneSuccess},
 							{Title: "Canary shifted to 25%", Timestamp: "21:52:04", Detail: "Zero error-rate regression", Tone: panel.ToneAccent},
 							{Title: "Rollout scheduled", Timestamp: "22:00:00", Detail: "Awaiting maintenance window", Tone: panel.ToneWarning},
 						})
@@ -340,7 +371,7 @@ func (a *showcaseState) renderDemoDrawer() {
 			datetime.Calendar(a.pickedDate, datetime.CalendarOptions{TodayISO: "2026-12-27"})
 			panel.Timeline([]panel.TimelineEvent{
 				{Title: "Drawer opened", Timestamp: "Now", Detail: "Docked to " + string(side) + " edge", Tone: panel.ToneAccent},
-				{Title: "Zero sibling coupling", Timestamp: "CI Gate", Detail: "All 23 packages verified", Tone: panel.ToneSuccess},
+				{Title: "Zero sibling coupling", Timestamp: "CI Gate", Detail: "All 28 packages verified", Tone: panel.ToneSuccess},
 			})
 		},
 		Footer: func() {

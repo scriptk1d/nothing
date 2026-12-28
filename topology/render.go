@@ -1785,6 +1785,15 @@ func renderFloatingZoom(st *State, cfg Config, tree LayoutGraph) {
 			topoSecondaryBtnSM("JSON", func() {
 				st.OpenJSONModal()
 			})
+			topoSecondaryBtnSM("SVG", func() {
+				svg := ExportSVG(tree, st.NodeOffsets.Peek(), true)
+				if cfg.OnCopy != nil {
+					cfg.OnCopy(svg)
+				}
+				st.JSONError.Set("")
+				st.JSONDraft.Set(svg)
+				st.JSONModalOpen.Set(true)
+			})
 		}
 	})
 }

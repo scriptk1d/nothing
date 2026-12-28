@@ -90,7 +90,17 @@ func (th *PaletteTheme) IsDark() bool {
 	return 299*int(b.R)+587*int(b.G)+114*int(b.B) < 128*1000
 }
 
-// Builtin looks up a built-in color scheme by name (case-insensitive) or reads a theme file
+func normalizeThemeSlug(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// Builtin looks up a built-in color scheme by name (case- and separator-insensitive) or reads a theme file
 // if name is an absolute path. Pass optional extraDirs to check user theme directories first.
 func Builtin(name string, extraDirs ...string) (*PaletteTheme, error) {
 	if filepath.IsAbs(name) {
@@ -111,6 +121,12 @@ func Builtin(name string, extraDirs ...string) (*PaletteTheme, error) {
 	i := slices.IndexFunc(builtinThemes[:], func(t builtinTheme) bool { return t.name == name })
 	if i < 0 {
 		i = slices.IndexFunc(builtinThemes[:], func(t builtinTheme) bool { return strings.EqualFold(t.name, name) })
+	}
+	if i < 0 {
+		slug := normalizeThemeSlug(name)
+		if slug != "" {
+			i = slices.IndexFunc(builtinThemes[:], func(t builtinTheme) bool { return normalizeThemeSlug(t.name) == slug })
+		}
 	}
 	if i < 0 {
 		return nil, fmt.Errorf("theme: unknown built-in theme %q", name)

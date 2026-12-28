@@ -510,6 +510,44 @@ func BuildLayout(graph Graph, opts FilterOptions) LayoutGraph {
 		layoutSugiyamaLR(buckets, visParents, visChildren)
 	}
 
+	// Auto-frame VariantGroup container nodes around their visible member nodes when freeform Position is unset.
+	for _, grp := range allNodes {
+		if grp == nil || grp.Variant != VariantGroup || grp.Position != nil {
+			continue
+		}
+		var minGX, minGY float32 = 1e9, 1e9
+		var maxGX, maxGY float32 = -1e9, -1e9
+		members := 0
+		for _, m := range allNodes {
+			if m == nil || m.ID == grp.ID || m.ParentID != grp.ID {
+				continue
+			}
+			x1, y1 := m.X, m.Y
+			if m.Position != nil {
+				x1, y1 = m.Position.X, m.Position.Y
+			}
+			if x1 < minGX {
+				minGX = x1
+			}
+			if y1 < minGY {
+				minGY = y1
+			}
+			if x1+m.W > maxGX {
+				maxGX = x1 + m.W
+			}
+			if y1+m.H > maxGY {
+				maxGY = y1 + m.H
+			}
+			members++
+		}
+		if members > 0 {
+			grp.X = minGX - 16
+			grp.Y = minGY - 32
+			grp.W = (maxGX - minGX) + 32
+			grp.H = (maxGY - minGY) + 48
+		}
+	}
+
 	// Apply explicit freeform node positions when present (ReactFlow-style free placement).
 	var maxX float32 = 880
 	var maxY float32 = 460

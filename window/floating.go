@@ -338,6 +338,10 @@ type SubWindow struct {
 	restoreW   float32
 	restoreH   float32
 	hasRestore bool
+	snapRatioW float32
+	snapRatioH float32
+	pinRight   bool
+	pinBottom  bool
 }
 
 // Manager tracks z-ordered floating sub-windows inside a container or desktop workbench,
@@ -409,6 +413,27 @@ func (m *Manager) ReflowForHostBounds(hostW, hostH float32) {
 		zone := sw.Snap.Peek()
 		if zone != SnapNone && zone != SnapMaximize {
 			rx, ry, rw, rh := SnapZoneRect(zone, hostW, hostH, 8)
+			const pad float32 = 8
+			availW := max(120, hostW-pad*2)
+			availH := max(100, hostH-pad*2)
+			if sw.snapRatioW > 0.1 && sw.snapRatioW < 0.9 {
+				switch zone {
+				case SnapLeft, SnapTopLeft, SnapBottomLeft:
+					rw = availW*sw.snapRatioW - pad*0.5
+				case SnapRight, SnapTopRight, SnapBottomRight:
+					rw = availW*sw.snapRatioW - pad*0.5
+					rx = hostW - pad - rw
+				}
+			}
+			if sw.snapRatioH > 0.1 && sw.snapRatioH < 0.9 {
+				switch zone {
+				case SnapTop, SnapTopLeft, SnapTopRight:
+					rh = availH*sw.snapRatioH - pad*0.5
+				case SnapBottom, SnapBottomLeft, SnapBottomRight:
+					rh = availH*sw.snapRatioH - pad*0.5
+					ry = hostH - pad - rh
+				}
+			}
 			sw.X.Set(rx)
 			sw.Y.Set(ry)
 			sw.Width.Set(max(sw.MinWidth, rw))
@@ -418,9 +443,17 @@ func (m *Manager) ReflowForHostBounds(hostW, hostH float32) {
 		if sw.Maximized.Peek() {
 			continue
 		}
-		// Keep free-floating windows reachable within the resized container
+		// Keep edge-pinned or free-floating windows anchored and reachable within the resized container
 		x, y := sw.X.Peek(), sw.Y.Peek()
 		w, h := sw.Width.Peek(), sw.Height.Peek()
+		if sw.pinRight && hostW > w+16 {
+			x = hostW - w - 8
+			sw.X.Set(x)
+		}
+		if sw.pinBottom && hostH > h+16 {
+			y = hostH - h - 8
+			sw.Y.Set(y)
+		}
 		if hostW > 120 && w > hostW-16 {
 			w = max(sw.MinWidth, hostW-16)
 			sw.Width.Set(w)
@@ -547,6 +580,14 @@ func (m *Manager) FindDetached(id string) *SubWindow {
 // IsDetached reports whether id is currently popped out into a native OS window.
 func (m *Manager) IsDetached(id string) bool {
 	return m.FindDetached(id) != nil
+}
+
+// HasFloatingOrDetached reports whether any sub-window is currently open in the floating layer or detached as an OS window.
+func (m *Manager) HasFloatingOrDetached() bool {
+	if m == nil {
+		return false
+	}
+	return len(m.Windows.Peek()) > 0 || len(m.Detached.Peek()) > 0
 }
 
 // BringToFront moves id to the top of the z-order stack and marks it active.
@@ -871,6 +912,10 @@ func (m *Manager) Snap(id string, zone SnapZone) {
 
 	sw.Maximized.Set(false)
 	sw.Snap.Set(zone)
+	sw.snapRatioW = 0
+	sw.snapRatioH = 0
+	sw.pinRight = false
+	sw.pinBottom = false
 
 	hostW, hostH := m.hostW, m.hostH
 	if hostW <= 0 {
@@ -1376,6 +1421,10 @@ func renderSingleSubWindow(
 							dragPendingRestore = false
 							if ev.Kind == ui.PointerRelease && wasMoved && zone != SnapNone {
 								mgr.Snap(sw.ID, zone)
+							} else if ev.Kind == ui.PointerRelease && wasMoved {
+								_, _, hw, hh := getHostBounds()
+								sw.pinRight = hw > 0 && sw.X.Peek()+sw.Width.Peek() >= hw-14
+								sw.pinBottom = hh > 0 && sw.Y.Peek()+sw.Height.Peek() >= hh-14
 							}
 						}
 					}
@@ -1465,9 +1514,18 @@ func renderSingleSubWindow(
 							case ui.PointerPress:
 								if ev.Button == 0 {
 									mgr.BringToFront(sw.ID)
-									if sw.Snap.Peek() != SnapNone {
-										sw.Snap.Set(SnapNone)
-										sw.hasRestore = false
+									// Preserve Snap zone when resizing inner split edges so ReflowForHostBounds scales custom ratios!
+									if curZone := sw.Snap.Peek(); curZone != SnapNone {
+										keepSnap := (curZone == SnapLeft && dir == ResizeE) ||
+											(curZone == SnapRight && dir == ResizeW) ||
+											(curZone == SnapTop && dir == ResizeS) ||
+											(curZone == SnapBottom && dir == ResizeN)
+										if !keepSnap {
+											sw.Snap.Set(SnapNone)
+											sw.snapRatioW = 0
+											sw.snapRatioH = 0
+											sw.hasRestore = false
+										}
 									}
 									active = true
 									startX = ev.Window.X
@@ -1486,6 +1544,14 @@ func renderSingleSubWindow(
 									sw.Y.Set(ny)
 									sw.Width.Set(nw)
 									sw.Height.Set(nh)
+									_, _, hw, hh := getHostBounds()
+									if curZone := sw.Snap.Peek(); curZone != SnapNone && hw > 32 && hh > 32 {
+										if curZone == SnapLeft || curZone == SnapRight {
+											sw.snapRatioW = (nw + 4) / max(1, hw-16)
+										} else if curZone == SnapTop || curZone == SnapBottom {
+											sw.snapRatioH = (nh + 4) / max(1, hh-16)
+										}
+									}
 								}
 							case ui.PointerRelease, ui.PointerCancel:
 								active = false

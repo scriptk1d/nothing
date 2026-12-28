@@ -199,3 +199,31 @@ func itoaTest(n int) string {
 	}
 	return string(digits[i:])
 }
+
+func TestInlineImagesAndExportHTML(t *testing.T) {
+	src := strings.Join([]string{
+		"# Safe <script> Title",
+		"",
+		`Status ![CI Badge](https://example.com/ci.svg "CI") and [Evil](javascript:alert(1)).`,
+		"",
+		"> [!TIP] Speed",
+		"> Use `ExportHTML`.",
+		"",
+		"- [x] Done",
+		"- [ ] Pending",
+	}, "\n")
+
+	out := ExportHTML(src)
+	if !strings.Contains(out, `<h1 id="safe-script-title">Safe &lt;script&gt; Title</h1>`) {
+		t.Fatalf("expected XSS-escaped heading with slug id, got:\n%s", out)
+	}
+	if !strings.Contains(out, `<img src="https://example.com/ci.svg" alt="CI Badge" title="CI" />`) {
+		t.Fatalf("expected rendered <img> tag, got:\n%s", out)
+	}
+	if strings.Contains(out, "javascript:") {
+		t.Fatalf("expected javascript: URI to be sanitized, got:\n%s", out)
+	}
+	if !strings.Contains(out, `markdown-alert-tip`) || !strings.Contains(out, `type="checkbox" disabled checked`) {
+		t.Fatalf("expected GFM callout and task list HTML, got:\n%s", out)
+	}
+}

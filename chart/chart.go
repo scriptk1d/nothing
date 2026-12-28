@@ -734,3 +734,289 @@ func Heatmap(rowLabels, colLabels []string, matrix [][]float64, opts HeatmapOpti
 		}
 	})
 }
+
+// RadarSeries defines one multi-axis polygon series in a RadarChart.
+type RadarSeries struct {
+	Name   string
+	Values []float64
+	Color  s.Color
+}
+
+// RadarOptions configures a GPU RadarChart (spider/polygon chart).
+type RadarOptions struct {
+	Size       float32
+	MaxValue   float64
+	Rings      int
+	ShowLegend bool
+	ShowDots   bool
+}
+
+// RadarChart renders a multi-axis GPU polygon spider chart with concentric grid webs,
+// radial spokes, axis labels, translucent series fills, and an optional legend.
+func RadarChart(axes []string, series []RadarSeries, opts RadarOptions) ui.Element {
+	size := opts.Size
+	if size <= 0 {
+		size = 210
+	}
+	rings := opts.Rings
+	if rings < 2 {
+		rings = 4
+	}
+	maxVal := opts.MaxValue
+	if maxVal <= 0 {
+		for _, sr := range series {
+			for _, v := range sr.Values {
+				if v > maxVal {
+					maxVal = v
+				}
+			}
+		}
+		if maxVal <= 0 {
+			maxVal = 100
+		}
+	}
+
+	nAxes := len(axes)
+	return ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Box().Style(
+			s.Width(size+72),
+			s.Height(size+44),
+			s.Position(s.Relative),
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			if nAxes < 3 {
+				return
+			}
+			cx := r.X + r.W*0.5
+			cy := r.Y + r.H*0.5
+			radius := min(r.W-68, r.H-40) * 0.5
+			if radius < 24 {
+				radius = 24
+			}
+
+			gridCol := s.RGBA(148, 163, 184, 0.22)
+			// Concentric polygon web rings
+			for ring := 1; ring <= rings; ring++ {
+				rr := radius * float32(ring) / float32(rings)
+				var web ui.Path
+				for i := 0; i < nAxes; i++ {
+					ang := -math.Pi*0.5 + 2*math.Pi*float64(i)/float64(nAxes)
+					px := cx + rr*float32(math.Cos(ang))
+					py := cy + rr*float32(math.Sin(ang))
+					if i == 0 {
+						web.MoveTo(px, py)
+					} else {
+						web.LineTo(px, py)
+					}
+				}
+				web.Close()
+				p.StrokePath(&web, 1, gridCol)
+			}
+
+			// Radial spokes
+			for i := 0; i < nAxes; i++ {
+				ang := -math.Pi*0.5 + 2*math.Pi*float64(i)/float64(nAxes)
+				var spoke ui.Path
+				spoke.MoveTo(cx, cy)
+				spoke.LineTo(cx+radius*float32(math.Cos(ang)), cy+radius*float32(math.Sin(ang)))
+				p.StrokePath(&spoke, 1, gridCol)
+			}
+
+			// Series polygons
+			defaultCols := []s.Color{
+				s.Hex("#3b82f6"),
+				s.Hex("#34d399"),
+				s.Hex("#a78bfa"),
+				s.Hex("#fbbf24"),
+			}
+			for sIdx, sr := range series {
+				col := sr.Color
+				if col == (s.Color{}) {
+					col = defaultCols[sIdx%len(defaultCols)]
+				}
+				var poly ui.Path
+				pts := make([][2]float32, 0, nAxes)
+				for i := 0; i < nAxes; i++ {
+					val := 0.0
+					if i < len(sr.Values) {
+						val = sr.Values[i]
+					}
+					frac := float32(max(0, min(1, val/maxVal)))
+					ang := -math.Pi*0.5 + 2*math.Pi*float64(i)/float64(nAxes)
+					px := cx + radius*frac*float32(math.Cos(ang))
+					py := cy + radius*frac*float32(math.Sin(ang))
+					pts = append(pts, [2]float32{px, py})
+					if i == 0 {
+						poly.MoveTo(px, py)
+					} else {
+						poly.LineTo(px, py)
+					}
+				}
+				poly.Close()
+				p.FillPath(&poly, col.Alpha(0.20))
+				p.StrokePath(&poly, 2, col)
+				if opts.ShowDots {
+					for _, pt := range pts {
+						p.Fill(ui.Rect{X: pt[0] - 3, Y: pt[1] - 3, W: 6, H: 6}, col, 3)
+					}
+				}
+			}
+		}).Children(func() {
+			if nAxes < 3 {
+				return
+			}
+			w := size + 72
+			h := size + 44
+			cx := w * 0.5
+			cy := h * 0.5
+			radius := min(w-68, h-40)*0.5 + 14
+			for i, lbl := range axes {
+				ang := -math.Pi*0.5 + 2*math.Pi*float64(i)/float64(nAxes)
+				lx := cx + radius*float32(math.Cos(ang)) - 28
+				ly := cy + radius*float32(math.Sin(ang)) - 7
+				ui.Row().Style(
+					s.Position(s.Absolute),
+					s.Left(lx), s.Top(ly), s.Width(56),
+					s.Justify(s.Center),
+				).Children(func() {
+					ui.Text(lbl).Style(
+						s.Font("monospace"), s.FontSize(9.5), s.FontWeight(s.Semibold),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
+					)
+				})
+			}
+		})
+
+		if opts.ShowLegend && len(series) > 0 {
+			defaultCols := []s.Color{s.Hex("#3b82f6"), s.Hex("#34d399"), s.Hex("#a78bfa"), s.Hex("#fbbf24")}
+			ui.Row().Style(s.Gap(12), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+				for idx, sr := range series {
+					col := sr.Color
+					if col == (s.Color{}) {
+						col = defaultCols[idx%len(defaultCols)]
+					}
+					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(col))
+						ui.Text(sr.Name).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					})
+				}
+			})
+		}
+	})
+}
+
+// StackedSeries defines one stacked segment layer across categories in a StackedBarChart.
+type StackedSeries struct {
+	Name   string
+	Values []float64
+	Color  s.Color
+}
+
+// StackedBarOptions configures a GPU StackedBarChart.
+type StackedBarOptions struct {
+	Height      float32
+	ShowLegend  bool
+	FormatValue func(v float64) string
+}
+
+// StackedBarChart renders a multi-segment stacked vertical column chart with hover tooltips.
+func StackedBarChart(categories []string, series []StackedSeries, opts StackedBarOptions) ui.Element {
+	h := opts.Height
+	if h <= 0 {
+		h = 156
+	}
+	fmtFn := opts.FormatValue
+	if fmtFn == nil {
+		fmtFn = func(v float64) string { return fmt.Sprintf("%.1f", v) }
+	}
+	defaultCols := []s.Color{s.Hex("#3b82f6"), s.Hex("#34d399"), s.Hex("#fbbf24"), s.Hex("#a78bfa"), s.Hex("#f43f5e")}
+
+	maxSum := 0.0
+	for cIdx := range categories {
+		sum := 0.0
+		for _, sr := range series {
+			if cIdx < len(sr.Values) && sr.Values[cIdx] > 0 {
+				sum += sr.Values[cIdx]
+			}
+		}
+		if sum > maxSum {
+			maxSum = sum
+		}
+	}
+	if maxSum <= 0 {
+		maxSum = 1
+	}
+
+	barMaxH := h - 26
+	if barMaxH < 40 {
+		barMaxH = 40
+	}
+
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Height(h),
+			s.Gap(10),
+			s.Align(s.End),
+			s.Padding(4, 6, 0, 6),
+		).Children(func() {
+			for cIdx, cat := range categories {
+				ci := cIdx
+				cName := cat
+				ui.Column().Style(
+					s.Grow(1), s.Basis(0), s.Height(s.Fill),
+					s.Align(s.Center), s.Justify(s.End), s.Gap(5),
+				).Children(func() {
+					ui.Column().Style(
+						s.Width(s.Percent(72)),
+						s.MaxWidth(44),
+						s.Radius(4),
+						s.Overflow(s.Clip),
+						s.Justify(s.End),
+					).Children(func() {
+						// Render top-down so bottom series sits on baseline
+						for sIdx := len(series) - 1; sIdx >= 0; sIdx-- {
+							sr := series[sIdx]
+							val := 0.0
+							if ci < len(sr.Values) {
+								val = sr.Values[ci]
+							}
+							if val <= 0 {
+								continue
+							}
+							col := sr.Color
+							if col == (s.Color{}) {
+								col = defaultCols[sIdx%len(defaultCols)]
+							}
+							segH := max(2, float32(val/maxSum)*barMaxH)
+							ui.Box().
+								Tooltip(fmt.Sprintf("%s · %s: %s", cName, sr.Name, fmtFn(val))).
+								Style(
+									s.Width(s.Fill),
+									s.Height(segH),
+									s.Background(col),
+								)
+						}
+					})
+					ui.Text(cName).Style(
+						s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
+					)
+				})
+			}
+		})
+
+		if opts.ShowLegend && len(series) > 0 {
+			ui.Row().Style(s.Gap(12), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+				for sIdx, sr := range series {
+					col := sr.Color
+					if col == (s.Color{}) {
+						col = defaultCols[sIdx%len(defaultCols)]
+					}
+					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(2), s.Background(col))
+						ui.Text(sr.Name).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					})
+				}
+			})
+		}
+	})
+}

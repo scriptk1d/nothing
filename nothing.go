@@ -5,7 +5,7 @@
 // (CGO_ENABLED=0) MyGo GPU UI component library.
 //
 // Every UI primitive and studio in nothing is engineered for atomic, zero-coupled
-// imports — each of the 24 atomic subpackages imports zero other nothing/* packages:
+// imports — each of the 28 atomic subpackages imports zero other nothing/* packages:
 //   - github.com/scriptk1d/nothing/button      (3-tier 28px/24px/21px buttons, chips & ghost icons)
 //   - github.com/scriptk1d/nothing/badge       (Status badges, tinted pills & initials avatars)
 //   - github.com/scriptk1d/nothing/card        (Surface cards, section headers, KPI metrics & dividers)
@@ -22,30 +22,38 @@
 //   - github.com/scriptk1d/nothing/tree        (GPU dashed parent-child rails & drill-down breadcrumbs)
 //   - github.com/scriptk1d/nothing/window      (Frameless titlebar, 8-edge resize, Aero Snap, OS detach & tear-off tab strip)
 //   - github.com/scriptk1d/nothing/datetime    (Calendar grid, DatePicker, 24h TimePicker & DateRangePicker)
-//   - github.com/scriptk1d/nothing/chart       (GPU Sparkline, Line/AreaChart, BarChart, DonutChart, Gauge & Heatmap)
+//   - github.com/scriptk1d/nothing/chart       (GPU Sparkline, Line/Area, Bar, StackedBar, Donut, Gauge, Heatmap & RadarChart)
 //   - github.com/scriptk1d/nothing/panel       (Accordion, slide-over Drawer, workflow Stepper & activity Timeline)
 //   - github.com/scriptk1d/nothing/code        (Multi-line Textarea, syntax-highlighted CodeBlock & O(visible) VirtualList)
 //   - github.com/scriptk1d/nothing/kanban      (Drag-and-drop Kanban board with WIP limits, priorities & inline composer)
 //   - github.com/scriptk1d/nothing/colorpicker (2D GPU Saturation-Value canvas, 360-deg Hue bar, swatches & Popover)
 //   - github.com/scriptk1d/nothing/inspector   (Unified/Split LCS DiffViewer, collapsible JSONTree & PropertyGrid)
-//   - github.com/scriptk1d/nothing/markdown    (CommonMark + GFM AST parser, rich GPU previewer & Split Markdown Studio)
-//   - github.com/scriptk1d/nothing/topology    (ReactFlow-aligned Sugiyama DAG diagram editor & Node/Edge Inspector)
+//   - github.com/scriptk1d/nothing/markdown    (CommonMark + GFM AST parser, HTML exporter, GPU previewer & Split Studio)
+//   - github.com/scriptk1d/nothing/explorer    (Single & Commander dual-pane virtual file browser with VFS/OS providers)
+//   - github.com/scriptk1d/nothing/form        (Declarative schema-driven form builder, live validator & multi-step wizard)
+//   - github.com/scriptk1d/nothing/transfer    (File transfer & background task queue with throughput, ETA & lifecycle controls)
+//   - github.com/scriptk1d/nothing/hexview     (Virtualized 16-byte/row Hex + ASCII inspector & Little/Big-Endian interpreter)
+//   - github.com/scriptk1d/nothing/topology    (ReactFlow-aligned Sugiyama DAG diagram editor, SVG exporter & Inspector)
 package nothing
 
 import (
+	"github.com/scriptk1d/nothing/explorer"
 	"github.com/scriptk1d/nothing/feedback"
+	"github.com/scriptk1d/nothing/form"
+	"github.com/scriptk1d/nothing/hexview"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/markdown"
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
+	"github.com/scriptk1d/nothing/transfer"
 	"github.com/scriptk1d/nothing/window"
 	"github.com/scriptk1d/nothing/zoom"
 )
 
 // Version is the semantic release version of the nothing UI component library.
-const Version = "v0.3.0"
+const Version = "v0.4.0"
 
 // NewThemeManager creates a reactive theme manager initialized with initialThemeName
 // (defaults to "Catppuccin Mocha" when empty or unknown).
@@ -81,6 +89,26 @@ func NewMarkdownStudioState(initialMarkdown string) *markdown.StudioState {
 // NewMarkdownStudioStateWithDocs creates a multi-document Markdown Studio state.
 func NewMarkdownStudioStateWithDocs(docs []markdown.DocumentItem, activeID string) *markdown.StudioState {
 	return markdown.NewStudioStateWithDocs(docs, activeID)
+}
+
+// NewExplorerState creates a virtual file browser pane state backed by provider.
+func NewExplorerState(id string, provider explorer.Provider, initialDir string) *explorer.State {
+	return explorer.NewState(id, provider, initialDir)
+}
+
+// NewFormState constructs reactive signals and live validators for a declarative form Schema.
+func NewFormState(schema form.Schema) *form.State {
+	return form.NewState(schema)
+}
+
+// NewTransferQueue creates a reactive transfer and background job queue.
+func NewTransferQueue(initial ...transfer.Job) *transfer.Queue {
+	return transfer.NewQueue(initial...)
+}
+
+// NewHexViewState initializes a virtualized binary Hex + ASCII inspector over data.
+func NewHexViewState(data []byte) *hexview.State {
+	return hexview.NewState(data)
 }
 
 // NewKeymapRegistry creates a reactive keyboard shortcut registry with conflict detection.

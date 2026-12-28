@@ -33,7 +33,7 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "overview",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.statusToast.Set("Overview Dashboard (Catppuccin Mocha) - Categorized component gallery")
+				app.statusToast.Set("Overview Dashboard (Catppuccin Mocha) - 28 zero-coupled atomic packages")
 			},
 		},
 		{
@@ -48,7 +48,7 @@ func captureAllScreenshots(outDir string) error {
 					tree := topology.BuildLayout(*g, app.topoState.FilterOptions())
 					app.topoState.FitToLayout(tree, true)
 				}
-				app.statusToast.Set("Topology (Catppuccin Mocha) - Click any node to inspect routes & flows")
+				app.statusToast.Set("Topology (Catppuccin Mocha) - Sugiyama DAG, auto-framed groups & vector SVG export")
 			},
 		},
 		{
@@ -71,7 +71,25 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "charts",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.statusToast.Set("GPU Vector Charts: Sparkline, Smooth Area/Line, Bar & Donut (Catppuccin Mocha)")
+				app.statusToast.Set("GPU Vector Charts: Sparkline, Area/Line, Bar, Donut, Gauge, Heatmap, Radar & StackedBar")
+			},
+		},
+		{
+			Filename: "files-transfers.png",
+			Section:  "files",
+			Theme:    "Tokyo Night",
+			Prepare: func(app *showcaseState) {
+				app.expLeft.SelectedPath.Set("/workspace/src/router.go")
+				app.statusToast.Set("Commander Dual-Pane Virtual File Explorer & Live Transfer Queue (Tokyo Night)")
+			},
+		},
+		{
+			Filename: "forms-hexview.png",
+			Section:  "forms_hex",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.hexState.CursorOffset.Set(8)
+				app.statusToast.Set("Schema-Driven Form Wizard & Virtualized 16-Byte/Row Hex + ASCII Inspector")
 			},
 		},
 		{
@@ -103,7 +121,7 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "tree_icons",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.statusToast.Set("Dashed Tree Connector Rails, Breadcrumbs & 78 Pure-Path Vector Icons")
+				app.statusToast.Set("Dashed Tree Connector Rails, Breadcrumbs & 79 Pure-Path Vector Icons")
 			},
 		},
 		{
@@ -119,7 +137,7 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "markdown",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.statusToast.Set("Markdown Studio (Catppuccin Mocha) - CommonMark + GFM Live Split Editor & Interactive Preview")
+				app.statusToast.Set("Markdown Studio (Catppuccin Mocha) - CommonMark + GFM Live Split Editor & HTML Export")
 			},
 		},
 		{

@@ -54,6 +54,7 @@ type InlineSpan struct {
 	Code      bool
 	LinkURL   string
 	LinkTitle string
+	IsImage   bool
 	LineBreak bool
 }
 
@@ -1135,6 +1136,28 @@ func parseInlineSpansStyled(src string, refDefs map[string]RefLink, bold, italic
 			}
 			i += ticks
 			continue
+		}
+
+		// 3b. Inline image `![alt](url "title")`
+		if ch == '!' && i+1 < len(src) && src[i+1] == '[' {
+			if lblEnd := findClosingBracket(src, i+2); lblEnd >= i+2 && lblEnd+1 < len(src) && src[lblEnd+1] == '(' {
+				if parenEnd := findClosingLinkParen(src, lblEnd+2); parenEnd >= lblEnd+2 {
+					dest, title := splitLinkDestAndTitle(src[lblEnd+2 : parenEnd])
+					alt := strings.TrimSpace(src[i+2 : lblEnd])
+					if alt == "" {
+						alt = dest
+					}
+					flushLit()
+					out = append(out, InlineSpan{
+						Text:      alt,
+						LinkURL:   dest,
+						LinkTitle: title,
+						IsImage:   true,
+					})
+					i = parenEnd + 1
+					continue
+				}
+			}
 		}
 
 		// 4. Inline link `[label](url "title")` or Reference link `[label][id]` / `[label]`
