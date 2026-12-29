@@ -27,7 +27,7 @@ jobs:
             os: ubuntu-latest
             artifact: nothing-showcase-linux
           - platform: macos
-            os: macos-latest
+            os: macos-14
             artifact: nothing-showcase-macos
           - platform: windows
             os: windows-latest
