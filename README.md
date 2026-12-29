@@ -6,7 +6,7 @@
 
 A **100% pure-Go (`CGO_ENABLED=0`)**, **zero-coupled atomic** desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-- **Atomic Imports & Zero Sibling Coupling**: Every one of the **34 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `loading`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `explorer`, `form`, `transfer`, `hexview`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
+- **Atomic Imports & Zero Sibling Coupling**: Every one of the **37 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `loading`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `explorer`, `form`, `transfer`, `hexview`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
 - **Zero Domain Coupling**: Sole direct dependency is `github.com/egoist/mygo`.
 
 ---
@@ -109,10 +109,13 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ## Atomic Packages (Zero Sibling Coupling)
 
-All **34 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
+All **37 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
 
 | Atomic Import Path | Category | Key Exports |
 | :--- | :--- | :--- |
+| `github.com/scriptk1d/nothing/ui` | Core SDK | Zero-overhead reactive `Signal`, `Memo`, `Watch`, layout containers (`Row`, `Column`, `Box`, `List`, `Show`, `Dynamic`), vector `SVG`/`Bitmap` & headless `NewTester` |
+| `github.com/scriptk1d/nothing/style` | Core SDK | Zero-overhead layout, typography, border, shadow, color & `Palette` styling primitives |
+| `github.com/scriptk1d/nothing/desktop` | Core SDK | Application lifecycle (`App`), native `Window`, zero-flash floating `NewPanelWindow` & `PanelPresenter` (X11/Wayland/Windows/macOS), `Tray`, `Menu`, `GlobalShortcut`, `Clipboard`, `Screen`, `Shell` & `Dialog` |
 | `github.com/scriptk1d/nothing/button` | Primitive | `Render`, `Options` (with animated `Loading` & `LoadingLabel`), `Loading`, `Primary`, `PrimarySM`, `Secondary`, `SecondarySM`, `Danger`, `DangerSM`, `Chip`, `GhostIcon`, `GhostPill`, `GhostIconTextPill` |
 | `github.com/scriptk1d/nothing/badge` | Primitive | `Tone`, `ToneColor`, `Status`, `Pill`, `Avatar` |
 | `github.com/scriptk1d/nothing/card` | Primitive | `Card`, `Header`, `Divider`, `Metric` |
@@ -173,9 +176,9 @@ Import only the exact atomic packages your application uses — zero unused them
 package main
 
 import (
-	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	"github.com/scriptk1d/nothing/desktop"
+	s "github.com/scriptk1d/nothing/style"
+	"github.com/scriptk1d/nothing/ui"
 
 	"github.com/scriptk1d/nothing/badge"
 	"github.com/scriptk1d/nothing/button"
@@ -188,8 +191,8 @@ func main() {
 	themeMgr := theme.NewManager("Catppuccin Mocha")
 	zoomCtrl := zoom.New(100)
 
-	mygo.App.OnReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+	desktop.App.OnReady(func() {
+		desktop.NewWindow(desktop.WindowOptions{
 			Title:  "Atomic nothing app",
 			Width:  900,
 			Height: 600,
@@ -211,8 +214,8 @@ func main() {
 			}),
 		})
 	})
-	mygo.App.OnWindowAllClosed(func() { mygo.App.Quit() })
-	mygo.App.Run()
+	desktop.App.OnWindowAllClosed(func() { desktop.App.Quit() })
+	desktop.App.Run()
 }
 ```
 

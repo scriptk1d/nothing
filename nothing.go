@@ -2,10 +2,14 @@
 // Copyright (c) 2026 scriptk1d
 
 // Package nothing provides an optional high-level facade over the pure-Go
-// (CGO_ENABLED=0) MyGo GPU UI component library.
+// (CGO_ENABLED=0) atomic desktop UI and application platform library.
 //
-// Every UI primitive and studio in nothing is engineered for atomic, zero-coupled
-// imports — each of the 34 atomic subpackages imports zero other nothing/* packages:
+// Every UI primitive, studio, and host package in nothing is engineered for atomic,
+// zero-coupled imports -- each of the 37 atomic subpackages imports zero other
+// nothing/* packages:
+//   - github.com/scriptk1d/nothing/ui          (Reactive signals, memos, layout containers, widgets, SVG/Bitmap & headless Tester)
+//   - github.com/scriptk1d/nothing/style       (Layout, typography, color, border, shadow & theme Palette styling primitives)
+//   - github.com/scriptk1d/nothing/desktop     (Application lifecycle, native windows, zero-flash floating panels, tray, global shortcuts, clipboard, screen, shell & dialogs)
 //   - github.com/scriptk1d/nothing/button      (3-tier 28px/24px/21px buttons, loading state, chips & ghost icons)
 //   - github.com/scriptk1d/nothing/badge       (Status badges, tinted pills & initials avatars)
 //   - github.com/scriptk1d/nothing/card        (Surface cards, section headers, KPI metrics & dividers)
@@ -25,7 +29,7 @@
 //   - github.com/scriptk1d/nothing/datetime    (Calendar grid, DatePicker, 24h TimePicker & DateRangePicker)
 //   - github.com/scriptk1d/nothing/chart       (GPU Sparkline, Line/Area, Bar, StackedBar, Donut, Gauge, Heatmap & RadarChart)
 //   - github.com/scriptk1d/nothing/panel       (Accordion, Esc-dismissable slide-over Drawer, workflow Stepper & activity Timeline)
-//   - github.com/scriptk1d/nothing/code        (Encapsulated GPU Editor/TextEditor, Textarea, virtualized CodeBlock & VirtualList)
+//   - github.com/scriptk1d/nothing/code        (Encapsulated GPU Editor/TextEditor, Buffer/DiffView, Textarea, virtualized CodeBlock & VirtualList)
 //   - github.com/scriptk1d/nothing/kanban      (Drag-and-drop Kanban board with WIP limits, priorities & inline composer)
 //   - github.com/scriptk1d/nothing/colorpicker (2D GPU Saturation-Value canvas, 360-deg Hue bar, swatches & Popover)
 //   - github.com/scriptk1d/nothing/inspector   (Virtualized Unified/Split LCS DiffViewer, virtualized JSONTree & PropertyGrid)
@@ -64,7 +68,7 @@ import (
 )
 
 // Version is the semantic release version of the nothing UI component library.
-const Version = "v0.6.0"
+const Version = "v0.8.0"
 
 // NewThemeManager creates a reactive theme manager initialized with initialThemeName
 // (defaults to "Catppuccin Mocha" when empty or unknown).
@@ -154,7 +158,7 @@ func NewToastManager(maxVisible int) *feedback.ToastManager {
 	return feedback.NewToastManager(maxVisible)
 }
 
-// BindThemeAndZoom wires a theme.Manager and zoom.Controller to the active MyGo ui.Context
+// BindThemeAndZoom wires a theme.Manager and zoom.Controller to the active UI context
 // inside a root ui.View. For atomic usage without importing root nothing, call
 // theme.Bind(themeMgr) and zoom.Bind(zoomCtrl) directly.
 func BindThemeAndZoom(themeMgr *theme.Manager, zoomCtrl *zoom.Controller) {

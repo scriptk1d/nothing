@@ -1,0 +1,1392 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
+//go:build linux && !android && (amd64 || arm64 || loong64)
+
+package desktop
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
+)
+
+// LinuxDesktopEntryOptions optionally configures automatic user .desktop file creation
+// during PrepareLinuxRuntime.
+type LinuxDesktopEntryOptions struct {
+	Slug        string
+	Name        string
+	GenericName string
+	Comment     string
+	Categories  string
+}
+
+type kwinRuleEntry struct {
+	pluginName string
+	x          int
+	y          int
+	keepAbove  bool
+}
+
+type kwinWaiter struct {
+	doneCh chan struct{}
+	mu     sync.Mutex
+	px, py int
+	hasPt  bool
+}
+
+func (w *kwinWaiter) finish() {
+	select {
+	case w.doneCh <- struct{}{}:
+	default:
+	}
+}
+
+var (
+	linuxRuntimeOnce sync.Once
+	kwinScriptSeq    atomic.Uint64
+
+	layerShellOnce      sync.Once
+	layerShellSupported bool
+
+	compositorMoveOnce      sync.Once
+	compositorMoveSupported bool
+
+	gdbusOnce       sync.Once
+	gdbusOK         bool
+	gdbusMu         sync.Mutex
+	gdbusConn       uintptr
+	gdbusUniqueName string
+	kwinHasOwner    bool
+	gdbusFilterCB   uintptr
+
+	kwinWaitersMu sync.Mutex
+	kwinWaiters   = map[string]*kwinWaiter{}
+
+	kwinRuleMu sync.Mutex
+	kwinRules  = map[string]kwinRuleEntry{}
+
+	waylandPlaceMu  sync.Mutex
+	waylandPlaceSeq = map[string]uint64{}
+
+	waylandMoveMu      sync.Mutex
+	waylandMoveTitle   string
+	waylandMoveX       int
+	waylandMoveY       int
+	waylandMovePending bool
+	waylandMoveRunning bool
+
+	cursorCacheMu sync.Mutex
+	cursorCacheX  int
+	cursorCacheY  int
+	cursorCacheOK bool
+	cursorCacheAt time.Time
+
+	gtkIconOnce                 sync.Once
+	fnGdkDisplayGetDefault      func() uintptr
+	fnGtkIconThemeGetForDisplay func(display uintptr) uintptr
+	fnGtkIconThemeAddSearchPath func(theme uintptr, path *byte)
+	fnGtkWindowSetDefaultIcon   func(name *byte)
+	fnGtkWindowSetIconName      func(win uintptr, name *byte)
+
+	fnGBusGetSync            func(busType int32, cancellable, gerr uintptr) uintptr
+	fnGDBusConnGetUniqueName func(conn uintptr) uintptr
+	fnGDBusConnCallSync      func(conn uintptr, busName, objPath, iface, method *byte, params, replyType uintptr, flags, timeoutMsec int32, cancellable, gerr uintptr) uintptr
+	fnGDBusConnAddFilter     func(conn, filterFn, userData, freeFn uintptr) uint32
+	fnGDBusConnSendMessage   func(conn, msg uintptr, flags int32, outSerial, gerr uintptr) int32
+	fnGDBusMsgGetType        func(msg uintptr) int32
+	fnGDBusMsgGetPath        func(msg uintptr) uintptr
+	fnGDBusMsgGetMember      func(msg uintptr) uintptr
+	fnGDBusMsgGetBody        func(msg uintptr) uintptr
+	fnGDBusMsgNewMethodReply func(msg uintptr) uintptr
+	fnGVariantNewString      func(s *byte) uintptr
+	fnGVariantNewTuple       func(children *uintptr, n uintptr) uintptr
+	fnGVariantGetChildValue  func(v, index uintptr) uintptr
+	fnGVariantGetBoolean     func(v uintptr) int32
+	fnGVariantGetInt32       func(v uintptr) int32
+	fnGVariantGetString      func(v, length uintptr) uintptr
+	fnGVariantUnref          func(v uintptr)
+	fnGErrorFree             func(e uintptr)
+	fnGObjectUnref           func(o uintptr)
+)
+
+var virtualOrDisplayOnlyDRMDrivers = map[string]bool{
+	"simpledrm":          true,
+	"simple-framebuffer": true,
+	"bochs":              true,
+	"bochs-drm":          true,
+	"cirrus":             true,
+	"cirrus-qemu":        true,
+	"vboxvideo":          true,
+	"vmwgfx":             true,
+	"virtio_gpu":         true,
+	"virtio-pci":         true,
+	"qxl":                true,
+	"hyperv_drm":         true,
+	"xen_drm_front":      true,
+	"ast":                true,
+	"mgag200":            true,
+	"udl":                true,
+	"vkms":               true,
+	"evdi":               true,
+}
+
+func cStrBytes(s string) []byte {
+	b := make([]byte, len(s)+1)
+	copy(b, s)
+	return b
+}
+
+func cPtrStr(p uintptr) string {
+	if p == 0 {
+		return ""
+	}
+	base := *(*unsafe.Pointer)(unsafe.Pointer(&p))
+	n := 0
+	for *(*byte)(unsafe.Add(base, n)) != 0 {
+		n++
+	}
+	return string(unsafe.Slice((*byte)(base), n))
+}
+
+// PrepareLinuxRuntime configures the Linux GTK4 runtime prior to App.Run:
+// on virtualized software-only displays without a hardware Vulkan ICD it selects
+// Cairo rendering cleanly, filters benign GTK3-era user stylesheet stderr warnings,
+// and optionally installs a user .desktop launcher entry.
+func PrepareLinuxRuntime(entry ...LinuxDesktopEntryOptions) {
+	linuxRuntimeOnce.Do(func() {
+		if len(entry) > 0 && strings.TrimSpace(entry[0].Slug) != "" {
+			ensureUserDesktopEntry(entry[0])
+		}
+		if os.Getenv("GSK_RENDERER") == "" && os.Getenv("GDK_DISABLE") == "" && os.Getenv("GDK_DEBUG") == "" {
+			if !hasHardwareVulkanCapableGPU() {
+				_ = os.Setenv("GSK_RENDERER", "cairo")
+				_ = os.Setenv("GDK_DISABLE", "gl,vulkan")
+			}
+		}
+		installLinuxGTKStderrWarningFilter()
+	})
+}
+
+// UseFixedPanelCanvas reports whether the active Linux session runs on Wayland, where
+// xdg_toplevel surfaces recenter vertically on resize unless the OS surface maintains
+// a fixed transparent canvas height paired with dynamic input-region clipping.
+func UseFixedPanelCanvas() bool {
+	if backend := strings.ToLower(strings.TrimSpace(os.Getenv("GDK_BACKEND"))); backend != "" {
+		if strings.HasPrefix(backend, "x11") {
+			return false
+		}
+		if strings.HasPrefix(backend, "wayland") {
+			return true
+		}
+	}
+	return os.Getenv("WAYLAND_DISPLAY") != "" || strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland")
+}
+
+// HasWaylandLayerShell reports whether gtk4-layer-shell (zwlr_layer_shell_v1)
+// is active for panel windows in the current Wayland session.
+func HasWaylandLayerShell() bool {
+	if !UseFixedPanelCanvas() {
+		return false
+	}
+	layerShellOnce.Do(func() {
+		sym, err := purego.Dlsym(purego.RTLD_DEFAULT, "gtk_layer_is_supported")
+		if err != nil || sym == 0 {
+			return
+		}
+		var isSupported func() bool
+		purego.RegisterFunc(&isSupported, sym)
+		layerShellSupported = isSupported()
+	})
+	return layerShellSupported
+}
+
+// NeedsWaylandCompositorMove reports whether panel windows run as Wayland
+// xdg_toplevel surfaces (without gtk4-layer-shell) on a compositor supporting
+// programmatic window placement (KDE Plasma KWin, Hyprland, or Sway).
+func NeedsWaylandCompositorMove() bool {
+	if !UseFixedPanelCanvas() || HasWaylandLayerShell() {
+		return false
+	}
+	compositorMoveOnce.Do(func() {
+		if hasKWinCompositor() || hasHyprlandIPC() || hasSwayIPC() {
+			compositorMoveSupported = true
+		}
+	})
+	return compositorMoveSupported
+}
+
+// RegisterLinuxIconTheme registers iconsRoot with the active GTK4 display icon theme
+// and sets iconName as the default window icon name. Safe to call from any goroutine.
+func RegisterLinuxIconTheme(iconsRoot, iconName string) {
+	RunOnMain(func() {
+		ensureGTK4IconBindings()
+		if iconsRoot != "" && fnGdkDisplayGetDefault != nil && fnGtkIconThemeGetForDisplay != nil && fnGtkIconThemeAddSearchPath != nil {
+			if disp := fnGdkDisplayGetDefault(); disp != 0 {
+				if theme := fnGtkIconThemeGetForDisplay(disp); theme != 0 {
+					pBuf := cStrBytes(iconsRoot)
+					fnGtkIconThemeAddSearchPath(theme, &pBuf[0])
+					runtime.KeepAlive(pBuf)
+				}
+			}
+		}
+		if iconName != "" && fnGtkWindowSetDefaultIcon != nil {
+			nameBuf := cStrBytes(iconName)
+			fnGtkWindowSetDefaultIcon(&nameBuf[0])
+			runtime.KeepAlive(nameBuf)
+		}
+	})
+}
+
+// SetWindowIconName binds a named XDG icon to a top-level GTK4 window on Linux.
+func SetWindowIconName(win *Window, iconName string) {
+	if win == nil || iconName == "" {
+		return
+	}
+	RunOnMain(func() {
+		if win.IsDestroyed() {
+			return
+		}
+		ensureGTK4IconBindings()
+		h := win.NativeHandle()
+		if h != 0 && fnGtkWindowSetIconName != nil {
+			nameBuf := cStrBytes(iconName)
+			fnGtkWindowSetIconName(h, &nameBuf[0])
+			runtime.KeepAlive(nameBuf)
+		}
+	})
+}
+
+func ensureGTK4IconBindings() {
+	gtkIconOnce.Do(func() {
+		lib, err := purego.Dlopen("libgtk-4.so.1", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err != nil || lib == 0 {
+			return
+		}
+		bindOpt := func(fnPtr any, sym string) {
+			if addr, sErr := purego.Dlsym(lib, sym); sErr == nil && addr != 0 {
+				purego.RegisterFunc(fnPtr, addr)
+			}
+		}
+		bindOpt(&fnGdkDisplayGetDefault, "gdk_display_get_default")
+		bindOpt(&fnGtkIconThemeGetForDisplay, "gtk_icon_theme_get_for_display")
+		bindOpt(&fnGtkIconThemeAddSearchPath, "gtk_icon_theme_add_search_path")
+		bindOpt(&fnGtkWindowSetDefaultIcon, "gtk_window_set_default_icon_name")
+		bindOpt(&fnGtkWindowSetIconName, "gtk_window_set_icon_name")
+	})
+}
+
+func ensureGDBusBindings() bool {
+	gdbusOnce.Do(func() {
+		gio, err1 := purego.Dlopen("libgio-2.0.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		glib, err2 := purego.Dlopen("libglib-2.0.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		gobj, err3 := purego.Dlopen("libgobject-2.0.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err1 != nil || err2 != nil || err3 != nil || gio == 0 || glib == 0 || gobj == 0 {
+			return
+		}
+		bindSym := func(lib uintptr, fnPtr any, sym string) bool {
+			addr, err := purego.Dlsym(lib, sym)
+			if err != nil || addr == 0 {
+				return false
+			}
+			purego.RegisterFunc(fnPtr, addr)
+			return true
+		}
+		ok := bindSym(gio, &fnGBusGetSync, "g_bus_get_sync") &&
+			bindSym(gio, &fnGDBusConnGetUniqueName, "g_dbus_connection_get_unique_name") &&
+			bindSym(gio, &fnGDBusConnCallSync, "g_dbus_connection_call_sync") &&
+			bindSym(gio, &fnGDBusConnAddFilter, "g_dbus_connection_add_filter") &&
+			bindSym(gio, &fnGDBusConnSendMessage, "g_dbus_connection_send_message") &&
+			bindSym(gio, &fnGDBusMsgGetType, "g_dbus_message_get_message_type") &&
+			bindSym(gio, &fnGDBusMsgGetPath, "g_dbus_message_get_path") &&
+			bindSym(gio, &fnGDBusMsgGetMember, "g_dbus_message_get_member") &&
+			bindSym(gio, &fnGDBusMsgGetBody, "g_dbus_message_get_body") &&
+			bindSym(gio, &fnGDBusMsgNewMethodReply, "g_dbus_message_new_method_reply") &&
+			bindSym(glib, &fnGVariantNewString, "g_variant_new_string") &&
+			bindSym(glib, &fnGVariantNewTuple, "g_variant_new_tuple") &&
+			bindSym(glib, &fnGVariantGetChildValue, "g_variant_get_child_value") &&
+			bindSym(glib, &fnGVariantGetBoolean, "g_variant_get_boolean") &&
+			bindSym(glib, &fnGVariantGetInt32, "g_variant_get_int32") &&
+			bindSym(glib, &fnGVariantGetString, "g_variant_get_string") &&
+			bindSym(glib, &fnGVariantUnref, "g_variant_unref") &&
+			bindSym(glib, &fnGErrorFree, "g_error_free") &&
+			bindSym(gobj, &fnGObjectUnref, "g_object_unref")
+		if !ok {
+			return
+		}
+		gdbusFilterCB = purego.NewCallback(onGDBusFilterMessage)
+		gdbusOK = true
+	})
+	return gdbusOK
+}
+
+func onGDBusFilterMessage(conn, msg, incoming, _ uintptr) uintptr {
+	if incoming == 0 || msg == 0 {
+		return msg
+	}
+	// G_DBUS_MESSAGE_TYPE_METHOD_CALL == 1
+	if fnGDBusMsgGetType(msg) != 1 {
+		return msg
+	}
+	path := cPtrStr(fnGDBusMsgGetPath(msg))
+	if !strings.HasPrefix(path, "/io/nothing/KWinCb_") {
+		return msg
+	}
+	kwinWaitersMu.Lock()
+	waiter := kwinWaiters[path]
+	kwinWaitersMu.Unlock()
+	if waiter == nil {
+		return msg
+	}
+
+	member := cPtrStr(fnGDBusMsgGetMember(msg))
+	switch member {
+	case "ReportPoint":
+		if body := fnGDBusMsgGetBody(msg); body != 0 {
+			c0 := fnGVariantGetChildValue(body, 0)
+			c1 := fnGVariantGetChildValue(body, 1)
+			var sx, sy string
+			if c0 != 0 {
+				sx = cPtrStr(fnGVariantGetString(c0, 0))
+				fnGVariantUnref(c0)
+			}
+			if c1 != 0 {
+				sy = cPtrStr(fnGVariantGetString(c1, 0))
+				fnGVariantUnref(c1)
+			}
+			px, errX := strconv.Atoi(strings.TrimSpace(sx))
+			py, errY := strconv.Atoi(strings.TrimSpace(sy))
+			if errX == nil && errY == nil {
+				waiter.mu.Lock()
+				waiter.px, waiter.py, waiter.hasPt = px, py, true
+				waiter.mu.Unlock()
+			}
+		}
+		waiter.finish()
+	case "Done":
+		waiter.finish()
+	default:
+		return msg
+	}
+
+	if reply := fnGDBusMsgNewMethodReply(msg); reply != 0 {
+		fnGDBusConnSendMessage(conn, reply, 0, 0, 0)
+		fnGObjectUnref(reply)
+	}
+	fnGObjectUnref(msg)
+	return 0
+}
+
+func gdbusCallStrings(conn uintptr, busName, objPath, iface, method string, args ...string) (uintptr, bool) {
+	var params uintptr
+	var argBufs [][]byte
+	if len(args) > 0 {
+		children := make([]uintptr, len(args))
+		argBufs = make([][]byte, len(args))
+		for i, a := range args {
+			argBufs[i] = cStrBytes(a)
+			children[i] = fnGVariantNewString(&argBufs[i][0])
+		}
+		params = fnGVariantNewTuple(&children[0], uintptr(len(children)))
+		runtime.KeepAlive(children)
+	}
+	bBus := cStrBytes(busName)
+	bPath := cStrBytes(objPath)
+	bIface := cStrBytes(iface)
+	bMethod := cStrBytes(method)
+	var gerr uintptr
+	res := fnGDBusConnCallSync(conn, &bBus[0], &bPath[0], &bIface[0], &bMethod[0], params, 0, 0, 400, 0, uintptr(unsafe.Pointer(&gerr)))
+	runtime.KeepAlive(argBufs)
+	runtime.KeepAlive(bBus)
+	runtime.KeepAlive(bPath)
+	runtime.KeepAlive(bIface)
+	runtime.KeepAlive(bMethod)
+	if gerr != 0 {
+		fnGErrorFree(gerr)
+	}
+	if res == 0 {
+		return 0, false
+	}
+	return res, true
+}
+
+func getKWinGDBus() (conn uintptr, uniqueName string, ok bool) {
+	if !ensureGDBusBindings() {
+		return 0, "", false
+	}
+	gdbusMu.Lock()
+	defer gdbusMu.Unlock()
+
+	if gdbusConn != 0 && kwinHasOwner && gdbusUniqueName != "" {
+		return gdbusConn, gdbusUniqueName, true
+	}
+	if gdbusConn == 0 {
+		var gerr uintptr
+		// G_BUS_TYPE_SESSION == 2
+		c := fnGBusGetSync(2, 0, uintptr(unsafe.Pointer(&gerr)))
+		if gerr != 0 {
+			fnGErrorFree(gerr)
+		}
+		if c == 0 {
+			return 0, "", false
+		}
+		uname := cPtrStr(fnGDBusConnGetUniqueName(c))
+		if uname == "" {
+			fnGObjectUnref(c)
+			return 0, "", false
+		}
+		fnGDBusConnAddFilter(c, gdbusFilterCB, 0, 0)
+		gdbusConn = c
+		gdbusUniqueName = uname
+	}
+
+	res, callOK := gdbusCallStrings(gdbusConn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "org.kde.KWin")
+	if !callOK {
+		return 0, "", false
+	}
+	c0 := fnGVariantGetChildValue(res, 0)
+	has := c0 != 0 && fnGVariantGetBoolean(c0) != 0
+	if c0 != 0 {
+		fnGVariantUnref(c0)
+	}
+	fnGVariantUnref(res)
+	kwinHasOwner = has
+	if !has {
+		return 0, "", false
+	}
+	return gdbusConn, gdbusUniqueName, true
+}
+
+func hasKWinCompositor() bool {
+	_, _, ok := getKWinGDBus()
+	return ok
+}
+
+func hasHyprlandIPC() bool {
+	if os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
+		return false
+	}
+	_, err := exec.LookPath("hyprctl")
+	return err == nil
+}
+
+func hasSwayIPC() bool {
+	if os.Getenv("SWAYSOCK") == "" {
+		return false
+	}
+	_, err := exec.LookPath("swaymsg")
+	return err == nil
+}
+
+// SyncWaylandPlacementRule pre-registers or updates a compositor placement rule so
+// future remaps of windowTitle land directly at (x, y) on frame 0 without center flashing.
+func SyncWaylandPlacementRule(windowTitle string, x, y int, keepAbove bool) {
+	if !NeedsWaylandCompositorMove() || windowTitle == "" {
+		return
+	}
+	go func() {
+		_, _ = applyAndVerifyWaylandPlacement(windowTitle, x, y, keepAbove)
+	}()
+}
+
+// PlaceWaylandWindowAsync ensures windowTitle's compositor placement rule and mapped
+// surface coordinates are positioned at (x, y) before invoking onReady.
+func PlaceWaylandWindowAsync(windowTitle string, x, y int, keepAbove bool, onReady func()) {
+	if !NeedsWaylandCompositorMove() || windowTitle == "" {
+		if onReady != nil {
+			onReady()
+		}
+		return
+	}
+
+	waylandPlaceMu.Lock()
+	waylandPlaceSeq[windowTitle]++
+	seq := waylandPlaceSeq[windowTitle]
+	waylandPlaceMu.Unlock()
+
+	isCurrent := func() bool {
+		waylandPlaceMu.Lock()
+		cur := waylandPlaceSeq[windowTitle]
+		waylandPlaceMu.Unlock()
+		return cur == seq
+	}
+
+	go func() {
+		for attempt := 0; attempt < 5; attempt++ {
+			if !isCurrent() {
+				return
+			}
+			placed, ok := applyAndVerifyWaylandPlacement(windowTitle, x, y, keepAbove)
+			if !ok || placed {
+				break
+			}
+			time.Sleep(8 * time.Millisecond)
+		}
+		if isCurrent() && onReady != nil {
+			onReady()
+		}
+	}()
+}
+
+// CleanupWaylandPlacement unloads any persistent compositor placement scripts registered
+// by this process before application shutdown.
+func CleanupWaylandPlacement() {
+	kwinRuleMu.Lock()
+	plugins := make([]string, 0, len(kwinRules))
+	for k, entry := range kwinRules {
+		if entry.pluginName != "" {
+			plugins = append(plugins, entry.pluginName)
+		}
+		delete(kwinRules, k)
+	}
+	kwinRuleMu.Unlock()
+
+	if len(plugins) == 0 {
+		return
+	}
+	if conn, _, ok := getKWinGDBus(); ok && conn != 0 {
+		for _, p := range plugins {
+			if res, cOK := gdbusCallStrings(conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", p); cOK && res != 0 {
+				fnGVariantUnref(res)
+			}
+		}
+	}
+}
+
+func applyAndVerifyWaylandPlacement(windowTitle string, x, y int, keepAbove bool) (placed bool, ok bool) {
+	if placed, ok := installOrVerifyKWinPlacement(windowTitle, x, y, keepAbove); ok {
+		return placed, true
+	}
+	if hasHyprlandIPC() {
+		bin, err := exec.LookPath("hyprctl")
+		if err != nil {
+			return false, false
+		}
+		esc := regexpEscape(windowTitle)
+		batch := fmt.Sprintf(
+			"keyword windowrulev2 float,title:^%s$ ; keyword windowrulev2 move exact %d %d,title:^%s$",
+			esc, x, y, esc,
+		)
+		if keepAbove {
+			batch += fmt.Sprintf(" ; keyword windowrulev2 pin,title:^%s$", esc)
+		}
+		batch += fmt.Sprintf(" ; dispatch movewindowpixel exact %d %d,title:^%s$", x, y, esc)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		_ = exec.CommandContext(ctx, bin, "--batch", batch).Run()
+		cancel()
+		_, _, found := queryHyprlandWindowPos(bin, windowTitle)
+		return found, true
+	}
+	if hasSwayIPC() {
+		bin, err := exec.LookPath("swaymsg")
+		if err != nil {
+			return false, false
+		}
+		stickyMode := "disable"
+		if keepAbove {
+			stickyMode = "enable"
+		}
+		ruleCmd := fmt.Sprintf(`for_window [title=%q] floating enable, sticky %s, move position %d px %d px`, windowTitle, stickyMode, x, y)
+		ctx1, cancel1 := context.WithTimeout(context.Background(), 180*time.Millisecond)
+		_ = exec.CommandContext(ctx1, bin, ruleCmd).Run()
+		cancel1()
+
+		moveCmd := fmt.Sprintf(`[title=%q] floating enable, sticky %s, move position %d px %d px`, windowTitle, stickyMode, x, y)
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 180*time.Millisecond)
+		err = exec.CommandContext(ctx2, bin, moveCmd).Run()
+		cancel2()
+		return err == nil, true
+	}
+	return false, false
+}
+
+// SetWaylandWindowKeepAbove applies compositor-level always-on-top ("keepAbove" / "pin")
+// on Wayland compositors (KDE Plasma KWin 5/6, Hyprland, Sway) when gtk4-layer-shell is absent.
+func SetWaylandWindowKeepAbove(windowTitle string, keepAbove bool) {
+	if !NeedsWaylandCompositorMove() || windowTitle == "" {
+		return
+	}
+	go func() {
+		if setKWinKeepAbove(windowTitle, keepAbove) {
+			return
+		}
+		if hasHyprlandIPC() {
+			if bin, err := exec.LookPath("hyprctl"); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+				defer cancel()
+				_ = exec.CommandContext(ctx, bin, "dispatch", "pin", "title:^"+regexpEscape(windowTitle)+"$").Run()
+				return
+			}
+		}
+		if hasSwayIPC() {
+			if bin, err := exec.LookPath("swaymsg"); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+				defer cancel()
+				mode := "disable"
+				if keepAbove {
+					mode = "enable"
+					_ = exec.CommandContext(ctx, bin, fmt.Sprintf(`[title=%q] floating enable`, windowTitle)).Run()
+				}
+				_ = exec.CommandContext(ctx, bin, fmt.Sprintf(`[title=%q] sticky %s`, windowTitle, mode)).Run()
+			}
+		}
+	}()
+}
+
+// MoveWaylandWindow moves a mapped Wayland xdg_toplevel window to global screen coordinates (x, y)
+// on KDE Plasma KWin 5/6, Hyprland, and Sway when gtk4-layer-shell is not active.
+func MoveWaylandWindow(windowTitle string, x, y int) {
+	if !NeedsWaylandCompositorMove() || windowTitle == "" {
+		return
+	}
+	waylandMoveMu.Lock()
+	waylandMoveTitle = windowTitle
+	waylandMoveX = x
+	waylandMoveY = y
+	waylandMovePending = true
+	if waylandMoveRunning {
+		waylandMoveMu.Unlock()
+		return
+	}
+	waylandMoveRunning = true
+	waylandMoveMu.Unlock()
+
+	go func() {
+		for {
+			waylandMoveMu.Lock()
+			if !waylandMovePending {
+				waylandMoveRunning = false
+				waylandMoveMu.Unlock()
+				return
+			}
+			title := waylandMoveTitle
+			tx, ty := waylandMoveX, waylandMoveY
+			waylandMovePending = false
+			waylandMoveMu.Unlock()
+
+			_, _ = applyAndVerifyWaylandPlacement(title, tx, ty, true)
+		}
+	}()
+}
+
+// QueryWaylandWindowPos reads the current global screen coordinates of a Wayland xdg_toplevel
+// window after an interactive compositor move.
+func QueryWaylandWindowPos(windowTitle string) (int, int, bool) {
+	if !NeedsWaylandCompositorMove() || windowTitle == "" {
+		return 0, 0, false
+	}
+	if x, y, ok := queryKWinWindowPos(windowTitle); ok {
+		return x, y, true
+	}
+	if hasHyprlandIPC() {
+		if bin, err := exec.LookPath("hyprctl"); err == nil {
+			if x, y, ok := queryHyprlandWindowPos(bin, windowTitle); ok {
+				return x, y, true
+			}
+		}
+	}
+	if hasSwayIPC() {
+		if bin, err := exec.LookPath("swaymsg"); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 220*time.Millisecond)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, bin, "-t", "get_tree").Output()
+			if err == nil {
+				var root swayTreeNode
+				if json.Unmarshal(out, &root) == nil {
+					if x, y, ok := findSwayWindowPos(&root, os.Getpid(), windowTitle); ok {
+						return x, y, true
+					}
+				}
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func queryHyprlandWindowPos(bin, windowTitle string) (int, int, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 220*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "clients", "-j").Output()
+	if err != nil {
+		return 0, 0, false
+	}
+	var clients []struct {
+		PID   int    `json:"pid"`
+		Title string `json:"title"`
+		At    [2]int `json:"at"`
+	}
+	if json.Unmarshal(out, &clients) != nil {
+		return 0, 0, false
+	}
+	selfPID := os.Getpid()
+	for _, cl := range clients {
+		if (cl.PID == 0 || cl.PID == selfPID) && cl.Title == windowTitle {
+			return cl.At[0], cl.At[1], true
+		}
+	}
+	return 0, 0, false
+}
+
+// QueryWaylandCursorPos queries the global pointer position from the Wayland compositor,
+// caching results briefly so rapid layout passes stay fast.
+func QueryWaylandCursorPos() (int, int, bool) {
+	if !UseFixedPanelCanvas() {
+		return 0, 0, false
+	}
+	cursorCacheMu.Lock()
+	if !cursorCacheAt.IsZero() && time.Since(cursorCacheAt) < 75*time.Millisecond {
+		x, y, ok := cursorCacheX, cursorCacheY, cursorCacheOK
+		cursorCacheMu.Unlock()
+		return x, y, ok
+	}
+	cursorCacheMu.Unlock()
+
+	x, y, ok := queryWaylandCursorPosUncached()
+
+	cursorCacheMu.Lock()
+	cursorCacheX, cursorCacheY, cursorCacheOK = x, y, ok
+	cursorCacheAt = time.Now()
+	cursorCacheMu.Unlock()
+	return x, y, ok
+}
+
+func queryWaylandCursorPosUncached() (int, int, bool) {
+	if x, y, ok := queryKWinCursorPos(); ok {
+		return x, y, true
+	}
+	if hasHyprlandIPC() {
+		if bin, err := exec.LookPath("hyprctl"); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 180*time.Millisecond)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, bin, "cursorpos").Output()
+			if err == nil {
+				parts := strings.Split(strings.TrimSpace(string(out)), ",")
+				if len(parts) == 2 {
+					px, errX := strconv.Atoi(strings.TrimSpace(parts[0]))
+					py, errY := strconv.Atoi(strings.TrimSpace(parts[1]))
+					if errX == nil && errY == nil {
+						return px, py, true
+					}
+				}
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+type swayTreeNode struct {
+	PID           int            `json:"pid"`
+	Name          string         `json:"name"`
+	Rect          swayRect       `json:"rect"`
+	Nodes         []swayTreeNode `json:"nodes"`
+	FloatingNodes []swayTreeNode `json:"floating_nodes"`
+}
+
+type swayRect struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+func findSwayWindowPos(n *swayTreeNode, pid int, title string) (int, int, bool) {
+	if n == nil {
+		return 0, 0, false
+	}
+	if (n.PID == pid || (n.PID == 0 && len(n.Nodes) == 0 && len(n.FloatingNodes) == 0)) && n.Name == title {
+		return n.Rect.X, n.Rect.Y, true
+	}
+	for i := range n.FloatingNodes {
+		if x, y, ok := findSwayWindowPos(&n.FloatingNodes[i], pid, title); ok {
+			return x, y, true
+		}
+	}
+	for i := range n.Nodes {
+		if x, y, ok := findSwayWindowPos(&n.Nodes[i], pid, title); ok {
+			return x, y, true
+		}
+	}
+	return 0, 0, false
+}
+
+const kwinKeepAboveJSTemplate = `(function () {
+  var SERVICE = %q;
+  var PATH = %q;
+  var IFACE = %q;
+  var SELF_PID = %d;
+  var TARGET_TITLE = %q;
+  var KEEP_ABOVE = %v;
+  var list = workspace.stackingOrder;
+  if (!list) {
+    list = workspace.windowList ? workspace.windowList() : (workspace.clientList ? workspace.clientList() : []);
+  }
+  for (var i = list.length - 1; i >= 0; i--) {
+    var w = list[i];
+    if (!w || w.deleted) continue;
+    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
+    var cap = String(w.caption || "");
+    if (cap === TARGET_TITLE || cap.indexOf(TARGET_TITLE) === 0) {
+      try {
+        w.keepAbove = KEEP_ABOVE;
+      } catch (e) {}
+      break;
+    }
+  }
+  callDBus(SERVICE, PATH, IFACE, "Done");
+})();
+`
+
+const kwinPersistentRuleJSTemplate = `(function () {
+  var SERVICE = %q;
+  var PATH = %q;
+  var IFACE = %q;
+  var SELF_PID = %d;
+  var TARGET_TITLE = %q;
+  var TARGET_X = %d;
+  var TARGET_Y = %d;
+  var KEEP_ABOVE = %v;
+  function place(w) {
+    if (!w || w.deleted) return false;
+    if (w.moveable === false || w.specialWindow === true) return false;
+    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) return false;
+    if (String(w.caption || "") !== TARGET_TITLE) return false;
+    try {
+      var fg = w.frameGeometry || w.geometry;
+      if (fg) {
+        var rect = { x: TARGET_X, y: TARGET_Y, width: fg.width, height: fg.height };
+        try {
+          w.frameGeometry = rect;
+        } catch (e1) {
+          w.geometry = rect;
+        }
+      }
+      if (KEEP_ABOVE) {
+        w.keepAbove = true;
+      }
+    } catch (e) {}
+    return true;
+  }
+  var placed = 0;
+  var list = workspace.stackingOrder;
+  if (!list) {
+    list = workspace.windowList ? workspace.windowList() : (workspace.clientList ? workspace.clientList() : []);
+  }
+  for (var i = list.length - 1; i >= 0; i--) {
+    if (place(list[i])) {
+      placed = 1;
+      break;
+    }
+  }
+  var onAdded = function (w) {
+    if (!w || w.deleted) return;
+    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) return;
+    if (place(w)) return;
+    if (w.captionChanged && w.captionChanged.connect) {
+      w.captionChanged.connect(function () { place(w); });
+    }
+  };
+  if (workspace.windowAdded && workspace.windowAdded.connect) {
+    workspace.windowAdded.connect(onAdded);
+  } else if (workspace.clientAdded && workspace.clientAdded.connect) {
+    workspace.clientAdded.connect(onAdded);
+  }
+  callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(placed), "0");
+})();
+`
+
+const kwinMoveVerifyJSTemplate = `(function () {
+  var SERVICE = %q;
+  var PATH = %q;
+  var IFACE = %q;
+  var SELF_PID = %d;
+  var TARGET_TITLE = %q;
+  var TARGET_X = %d;
+  var TARGET_Y = %d;
+  var KEEP_ABOVE = %v;
+  var placed = 0;
+  var list = workspace.stackingOrder;
+  if (!list) {
+    list = workspace.windowList ? workspace.windowList() : (workspace.clientList ? workspace.clientList() : []);
+  }
+  for (var i = list.length - 1; i >= 0; i--) {
+    var w = list[i];
+    if (!w || w.deleted) continue;
+    if (w.moveable === false || w.specialWindow === true) continue;
+    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
+    if (String(w.caption || "") === TARGET_TITLE) {
+      try {
+        var fg = w.frameGeometry || w.geometry;
+        if (fg) {
+          if (Math.round(fg.x) !== TARGET_X || Math.round(fg.y) !== TARGET_Y) {
+            var rect = { x: TARGET_X, y: TARGET_Y, width: fg.width, height: fg.height };
+            try {
+              w.frameGeometry = rect;
+            } catch (e1) {
+              w.geometry = rect;
+            }
+          }
+        }
+        if (KEEP_ABOVE) {
+          w.keepAbove = true;
+        }
+      } catch (e) {}
+      placed = 1;
+      break;
+    }
+  }
+  callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(placed), "0");
+})();
+`
+
+const kwinQueryWindowPosJSTemplate = `(function () {
+  var SERVICE = %q;
+  var PATH = %q;
+  var IFACE = %q;
+  var SELF_PID = %d;
+  var TARGET_TITLE = %q;
+  var list = workspace.stackingOrder;
+  if (!list) {
+    list = workspace.windowList ? workspace.windowList() : (workspace.clientList ? workspace.clientList() : []);
+  }
+  for (var i = list.length - 1; i >= 0; i--) {
+    var w = list[i];
+    if (!w || w.deleted) continue;
+    if (w.moveable === false || w.specialWindow === true) continue;
+    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
+    var cap = String(w.caption || "");
+    if (cap === TARGET_TITLE) {
+      var fg = w.frameGeometry || w.geometry;
+      if (fg && typeof fg.x === "number" && typeof fg.y === "number") {
+        callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(Math.round(fg.x)), String(Math.round(fg.y)));
+        return;
+      }
+      break;
+    }
+  }
+  callDBus(SERVICE, PATH, IFACE, "Done");
+})();
+`
+
+const kwinQueryCursorPosJSTemplate = `(function () {
+  var SERVICE = %q;
+  var PATH = %q;
+  var IFACE = %q;
+  var p = workspace.cursorPos;
+  if (p && typeof p.x === "number" && typeof p.y === "number") {
+    callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(Math.round(p.x)), String(Math.round(p.y)));
+    return;
+  }
+  callDBus(SERVICE, PATH, IFACE, "Done");
+})();
+`
+
+func execKWinScript(pluginName string, unloadAfter bool, unloadPrev string, buildJS func(service, path, iface string) string) (x, y int, hasPoint bool, ok bool) {
+	conn, uniqueName, hasKWin := getKWinGDBus()
+	if !hasKWin || conn == 0 || uniqueName == "" {
+		return 0, 0, false, false
+	}
+
+	if unloadPrev != "" {
+		if res, cOK := gdbusCallStrings(conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", unloadPrev); cOK && res != 0 {
+			fnGVariantUnref(res)
+		}
+	}
+
+	seq := kwinScriptSeq.Add(1)
+	cbPath := fmt.Sprintf("/io/nothing/KWinCb_%d", seq)
+	const cbIface = "io.nothing.KWinCallback"
+	if pluginName == "" {
+		pluginName = fmt.Sprintf("nothing_tmp_%d_%d", os.Getpid(), seq)
+	}
+
+	waiter := &kwinWaiter{doneCh: make(chan struct{}, 1)}
+	kwinWaitersMu.Lock()
+	kwinWaiters[cbPath] = waiter
+	kwinWaitersMu.Unlock()
+	defer func() {
+		kwinWaitersMu.Lock()
+		delete(kwinWaiters, cbPath)
+		kwinWaitersMu.Unlock()
+	}()
+
+	js := buildJS(uniqueName, cbPath, cbIface)
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	f, err := os.CreateTemp(dir, "nothing-kwin-*.js")
+	if err != nil {
+		f, err = os.CreateTemp(os.TempDir(), "nothing-kwin-*.js")
+		if err != nil {
+			return 0, 0, false, false
+		}
+	}
+	scriptPath := f.Name()
+	_, _ = f.WriteString(js)
+	_ = f.Close()
+	defer os.Remove(scriptPath)
+
+	res, loadOK := gdbusCallStrings(conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", scriptPath, pluginName)
+	if !loadOK || res == 0 {
+		return 0, 0, false, false
+	}
+	c0 := fnGVariantGetChildValue(res, 0)
+	var scriptID int32 = -1
+	if c0 != 0 {
+		scriptID = fnGVariantGetInt32(c0)
+		fnGVariantUnref(c0)
+	}
+	fnGVariantUnref(res)
+	if scriptID < 0 {
+		return 0, 0, false, false
+	}
+
+	if unloadAfter {
+		defer func() {
+			if uRes, uOK := gdbusCallStrings(conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", pluginName); uOK && uRes != 0 {
+				fnGVariantUnref(uRes)
+			}
+		}()
+	}
+
+	runRes, runOK := gdbusCallStrings(conn, "org.kde.KWin", fmt.Sprintf("/Scripting/Script%d", scriptID), "org.kde.kwin.Script", "run")
+	if !runOK {
+		runRes, runOK = gdbusCallStrings(conn, "org.kde.KWin", fmt.Sprintf("/%d", scriptID), "org.kde.kwin.Script", "run")
+	}
+	if runRes != 0 {
+		fnGVariantUnref(runRes)
+	}
+	if !runOK {
+		if !unloadAfter {
+			if uRes, uOK := gdbusCallStrings(conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", pluginName); uOK && uRes != 0 {
+				fnGVariantUnref(uRes)
+			}
+		}
+		return 0, 0, false, false
+	}
+
+	select {
+	case <-waiter.doneCh:
+	case <-time.After(180 * time.Millisecond):
+	}
+	waiter.mu.Lock()
+	px, py, got := waiter.px, waiter.py, waiter.hasPt
+	waiter.mu.Unlock()
+	return px, py, got, true
+}
+
+func runKWinScript(tag string, buildJS func(service, path, iface string) string) (x, y int, hasPoint bool, ok bool) {
+	plugin := fmt.Sprintf("nothing_%s_%d_%d", tag, os.Getpid(), kwinScriptSeq.Add(1))
+	return execKWinScript(plugin, true, "", buildJS)
+}
+
+func installOrVerifyKWinPlacement(windowTitle string, x, y int, keepAbove bool) (placed bool, ok bool) {
+	kwinRuleMu.Lock()
+	cur, exists := kwinRules[windowTitle]
+	if exists && cur.pluginName != "" && cur.x == x && cur.y == y && cur.keepAbove == keepAbove {
+		kwinRuleMu.Unlock()
+		px, _, got, runOK := runKWinScript("verify", func(service, path, iface string) string {
+			return fmt.Sprintf(kwinMoveVerifyJSTemplate, service, path, iface, os.Getpid(), windowTitle, x, y, keepAbove)
+		})
+		return got && px == 1, runOK
+	}
+
+	prevPlugin := cur.pluginName
+	newPlugin := fmt.Sprintf("nothing_rule_%d_%d", os.Getpid(), kwinScriptSeq.Add(1))
+	px, _, got, runOK := execKWinScript(newPlugin, false, prevPlugin, func(service, path, iface string) string {
+		return fmt.Sprintf(kwinPersistentRuleJSTemplate, service, path, iface, os.Getpid(), windowTitle, x, y, keepAbove)
+	})
+	if runOK {
+		kwinRules[windowTitle] = kwinRuleEntry{
+			pluginName: newPlugin,
+			x:          x,
+			y:          y,
+			keepAbove:  keepAbove,
+		}
+	} else {
+		delete(kwinRules, windowTitle)
+	}
+	kwinRuleMu.Unlock()
+	return got && px == 1, runOK
+}
+
+func setKWinKeepAbove(windowTitle string, keepAbove bool) bool {
+	_, _, _, ok := runKWinScript("pin", func(service, path, iface string) string {
+		return fmt.Sprintf(kwinKeepAboveJSTemplate, service, path, iface, os.Getpid(), windowTitle, keepAbove)
+	})
+	return ok
+}
+
+func queryKWinWindowPos(windowTitle string) (int, int, bool) {
+	px, py, got, _ := runKWinScript("wpos", func(service, path, iface string) string {
+		return fmt.Sprintf(kwinQueryWindowPosJSTemplate, service, path, iface, os.Getpid(), windowTitle)
+	})
+	return px, py, got
+}
+
+func queryKWinCursorPos() (int, int, bool) {
+	px, py, got, _ := runKWinScript("cpos", func(service, path, iface string) string {
+		return fmt.Sprintf(kwinQueryCursorPosJSTemplate, service, path, iface)
+	})
+	return px, py, got
+}
+
+func regexpEscape(s string) string {
+	var out []byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '\\', '.', '+', '*', '?', '(', ')', '|', '[', ']', '{', '}', '^', '$':
+			out = append(out, '\\', c)
+		default:
+			out = append(out, c)
+		}
+	}
+	return string(out)
+}
+
+func hasHardwareVulkanCapableGPU() bool {
+	if os.Getenv("MYGO_GPU") == "0" {
+		return false
+	}
+	var hwDrivers []string
+	if m, _ := filepath.Glob("/dev/nvidia*"); len(m) > 0 {
+		hwDrivers = append(hwDrivers, "nvidia")
+	}
+	nodes, _ := filepath.Glob("/sys/class/drm/renderD*")
+	for _, node := range nodes {
+		target, err := os.Readlink(filepath.Join(node, "device", "driver"))
+		if err != nil {
+			continue
+		}
+		drv := strings.ToLower(filepath.Base(target))
+		if drv == "" || virtualOrDisplayOnlyDRMDrivers[drv] {
+			continue
+		}
+		hwDrivers = append(hwDrivers, drv)
+	}
+	if _, err := os.Stat("/dev/dxg"); err == nil && os.Getenv("GALLIUM_DRIVER") == "d3d12" {
+		hwDrivers = append(hwDrivers, "d3d12")
+	}
+	if len(hwDrivers) == 0 {
+		return false
+	}
+	return hasInstalledHardwareVulkanICD(hwDrivers)
+}
+
+func hasInstalledHardwareVulkanICD(hwDrivers []string) bool {
+	for _, envKey := range []string{"VK_DRIVER_FILES", "VK_ICD_FILENAMES"} {
+		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+			for _, p := range filepath.SplitList(v) {
+				if p != "" && !strings.Contains(strings.ToLower(filepath.Base(p)), "lvp") {
+					if _, err := os.Stat(p); err == nil {
+						return true
+					}
+				}
+			}
+		}
+	}
+	icdDirs := []string{
+		"/usr/share/vulkan/icd.d",
+		"/etc/vulkan/icd.d",
+		"/usr/local/share/vulkan/icd.d",
+	}
+	var icdNames []string
+	for _, dir := range icdDirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+				continue
+			}
+			lower := strings.ToLower(e.Name())
+			if strings.Contains(lower, "lvp") || strings.Contains(lower, "lavapipe") {
+				continue
+			}
+			icdNames = append(icdNames, lower)
+		}
+	}
+	if len(icdNames) == 0 {
+		return false
+	}
+	for _, drv := range hwDrivers {
+		for _, icd := range icdNames {
+			switch {
+			case drv == "nvidia" && strings.Contains(icd, "nvidia"):
+				return true
+			case (drv == "i915" || drv == "xe") && strings.Contains(icd, "intel"):
+				return true
+			case (drv == "amdgpu" || drv == "radeon") && (strings.Contains(icd, "radeon") || strings.Contains(icd, "amd")):
+				return true
+			case drv == "nouveau" && (strings.Contains(icd, "nouveau") || strings.Contains(icd, "nvk")):
+				return true
+			case drv == "d3d12" && strings.Contains(icd, "dzn"):
+				return true
+			case !strings.Contains(icd, "intel") && !strings.Contains(icd, "radeon") && !strings.Contains(icd, "nvidia"):
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isBenignLinuxGTKStartupWarning(line string) bool {
+	return strings.Contains(line, `No property named "-gtk-icon-effect"`) ||
+		strings.Contains(line, `No property named "-gtk-icon-source"`) ||
+		strings.Contains(line, `No property named "-gtk-icon-shadow"`) ||
+		strings.Contains(line, `No property named "-gtk-outline-radius"`)
+}
+
+func installLinuxGTKStderrWarningFilter() {
+	if os.Getenv("NOTHING_RAW_GTK_STDERR") == "1" {
+		return
+	}
+	origFD, err := unix.Dup(2)
+	if err != nil || origFD < 0 {
+		return
+	}
+	rPipe, wPipe, err := os.Pipe()
+	if err != nil {
+		_ = unix.Close(origFD)
+		return
+	}
+	if err := unix.Dup2(int(wPipe.Fd()), 2); err != nil {
+		_ = rPipe.Close()
+		_ = wPipe.Close()
+		_ = unix.Close(origFD)
+		return
+	}
+	_ = wPipe.Close()
+	origOut := os.NewFile(uintptr(origFD), "stderr-real")
+
+	go func() {
+		defer origOut.Close()
+		defer rPipe.Close()
+		br := bufio.NewReaderSize(rPipe, 16*1024)
+		skipBlank := false
+		for {
+			line, rErr := br.ReadString('\n')
+			if len(line) > 0 {
+				if isBenignLinuxGTKStartupWarning(line) {
+					skipBlank = true
+				} else if skipBlank && strings.TrimSpace(line) == "" {
+					skipBlank = false
+				} else {
+					skipBlank = false
+					_, _ = io.WriteString(origOut, line)
+				}
+			}
+			if rErr != nil {
+				return
+			}
+		}
+	}()
+}
+
+func sanitizeSingleLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 || (r < 0x20 && r != '\t') {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func quoteExecPath(execPath, fallback string) string {
+	clean := sanitizeSingleLine(strings.TrimSpace(execPath))
+	if clean == "" {
+		return fallback
+	}
+	pct := strings.ReplaceAll(clean, "%", "%%")
+	const reserved = " \t\"'\\><~|&;$*?#()`"
+	if !strings.ContainsAny(clean, reserved) {
+		return pct
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`).Replace(pct)
+	return `"` + escaped + `"`
+}
+
+func ensureUserDesktopEntry(opts LinuxDesktopEntryOptions) {
+	slug := sanitizeSingleLine(strings.TrimSpace(opts.Slug))
+	if slug == "" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return
+	}
+	if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil && resolved != "" {
+		exe = resolved
+	}
+	base := filepath.Base(exe)
+	if base == "" || strings.HasSuffix(base, ".test") {
+		return
+	}
+	dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	if dataHome == "" {
+		home, hErr := os.UserHomeDir()
+		if hErr != nil || home == "" {
+			return
+		}
+		dataHome = filepath.Join(home, ".local", "share")
+	}
+	appsDir := filepath.Join(dataHome, "applications")
+	if err := os.MkdirAll(appsDir, 0o755); err != nil {
+		return
+	}
+	name := sanitizeSingleLine(strings.TrimSpace(opts.Name))
+	if name == "" {
+		name = slug
+	}
+	cats := sanitizeSingleLine(strings.TrimSpace(opts.Categories))
+	if cats == "" {
+		cats = "Utility;"
+	}
+	lines := []string{
+		"[Desktop Entry]",
+		"Type=Application",
+		"Version=1.0",
+		"Name=" + name,
+	}
+	if gen := sanitizeSingleLine(strings.TrimSpace(opts.GenericName)); gen != "" {
+		lines = append(lines, "GenericName="+gen)
+	}
+	if com := sanitizeSingleLine(strings.TrimSpace(opts.Comment)); com != "" {
+		lines = append(lines, "Comment="+com)
+	}
+	lines = append(lines,
+		"Exec="+quoteExecPath(exe, slug),
+		"Icon="+slug,
+		"Terminal=false",
+		"Categories="+cats,
+		"StartupWMClass="+base,
+		"",
+	)
+	content := []byte(strings.Join(lines, "\n"))
+	writeIfChanged := func(p string) {
+		if existing, rErr := os.ReadFile(p); rErr == nil && bytes.Equal(existing, content) {
+			return
+		}
+		_ = os.WriteFile(p, content, 0o644)
+	}
+	writeIfChanged(filepath.Join(appsDir, slug+".desktop"))
+	if base != slug {
+		writeIfChanged(filepath.Join(appsDir, base+".desktop"))
+	}
+}

@@ -12,16 +12,24 @@ import (
 	"testing"
 
 	"github.com/scriptk1d/nothing"
+	"github.com/scriptk1d/nothing/button"
+	"github.com/scriptk1d/nothing/card"
+	"github.com/scriptk1d/nothing/code"
+	"github.com/scriptk1d/nothing/desktop"
 	"github.com/scriptk1d/nothing/form"
+	"github.com/scriptk1d/nothing/input"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/loading"
 	"github.com/scriptk1d/nothing/palette"
+	s "github.com/scriptk1d/nothing/style"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/transfer"
+	"github.com/scriptk1d/nothing/ui"
 	"github.com/scriptk1d/nothing/window"
+	"github.com/scriptk1d/nothing/zoom"
 )
 
-// AtomicPackages enumerates all 34 standalone atomic packages in nothing.
+// AtomicPackages enumerates all 37 standalone atomic packages in nothing.
 // None of these packages may import any other github.com/scriptk1d/nothing/* package.
 var AtomicPackages = []string{
 	"autostart",
@@ -33,6 +41,7 @@ var AtomicPackages = []string{
 	"colorpicker",
 	"conflict",
 	"datetime",
+	"desktop",
 	"dialog",
 	"explorer",
 	"feedback",
@@ -49,11 +58,13 @@ var AtomicPackages = []string{
 	"markdown",
 	"palette",
 	"panel",
+	"style",
 	"table",
 	"theme",
 	"topology",
 	"transfer",
 	"tree",
+	"ui",
 	"updater",
 	"window",
 	"workbench",
@@ -61,8 +72,8 @@ var AtomicPackages = []string{
 }
 
 func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
-	if len(AtomicPackages) != 34 {
-		t.Fatalf("expected 34 atomic packages, got %d", len(AtomicPackages))
+	if len(AtomicPackages) != 37 {
+		t.Fatalf("expected 37 atomic packages, got %d", len(AtomicPackages))
 	}
 	fset := token.NewFileSet()
 	for _, pkgDir := range AtomicPackages {
@@ -95,9 +106,65 @@ func TestAtomicPackagesZeroSiblingCoupling(t *testing.T) {
 	}
 }
 
+func TestNothingOnlyEndToEndInteroperability(t *testing.T) {
+	// Verify downstream applications can build complete views, dialogs, editors,
+	// diffs, command palettes, and window configs importing ONLY github.com/scriptk1d/nothing/*.
+	tm := theme.NewManager("Catppuccin Mocha")
+	zc := zoom.New(100)
+	enabled := ui.NewSignal(true)
+	buf := code.NewBuffer("{\"ok\": true}\n")
+	buf.SetLanguage(code.LanguageFor("payload.json"))
+	edSt := &code.State{Buffer: buf, Theme: &code.Theme{Transparent: true}}
+	diffSt := &code.DiffState{
+		Old:    code.NewBuffer("a\n"),
+		New:    code.NewBuffer("b\n"),
+		Layout: code.DiffSplit,
+	}
+	palCtrl := palette.NewController()
+	pageOpts := zoom.BuildPageOptions(false)
+	winOpts := desktop.WindowOptions{
+		Title: "Nothing SDK Test",
+		Width: 800,
+		Page:  pageOpts,
+	}
+	if winOpts.Width != 800 {
+		t.Fatalf("unexpected winOpts width: %d", winOpts.Width)
+	}
+
+	tester := ui.NewTester(func() {
+		nothing.BindThemeAndZoom(tm, zc)
+		palette.Mount(palCtrl, func() []palette.Entry {
+			return []palette.Entry{
+				{
+					ID:       "toggle",
+					Title:    "Toggle Switch",
+					Shortcut: palette.Shortcut{Mods: ui.Cmd, Key: ui.KeyK},
+					OnSelect: func() { enabled.Set(!enabled.Peek()) },
+				},
+			}
+		}, nil)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			card.Card(func() {
+				input.Switch(enabled, "Enable Feature", nil)
+				button.Primary("Flip", func() { enabled.Set(!enabled.Peek()) })
+			})
+			code.View(edSt).Style(s.Width(s.Fill), s.Height(80))
+			code.DiffView(diffSt).Style(s.Width(s.Fill), s.Height(80))
+		})
+	}, 720, 480)
+	defer tester.Close()
+
+	if err := tester.Click("Flip"); err != nil {
+		t.Fatalf("Flip button click failed: %v", err)
+	}
+	if enabled.Peek() {
+		t.Fatal("expected enabled signal toggled to false")
+	}
+}
+
 func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
-	if nothing.Version != "v0.6.0" {
-		t.Fatalf("expected nothing.Version v0.6.0, got %q", nothing.Version)
+	if nothing.Version != "v0.8.0" {
+		t.Fatalf("expected nothing.Version v0.8.0, got %q", nothing.Version)
 	}
 	if len(loading.All()) != 12 {
 		t.Fatalf("expected 12 loading animation specs, got %d", len(loading.All()))

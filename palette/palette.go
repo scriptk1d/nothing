@@ -10,6 +10,20 @@ import (
 	"github.com/egoist/mygo/ui/command"
 )
 
+// Shortcut, State, and Item re-export the underlying command palette primitives
+// so callers never need to import mygo/ui/command directly.
+type (
+	Shortcut = command.Shortcut
+	State    = command.State
+	Item     = command.Item
+)
+
+// Provider is an optional extension interface that dynamically supplies
+// searchable Command Palette entries.
+type Provider interface {
+	PaletteEntries() []Entry
+}
+
 // ThemeSource abstracts any live theme manager (such as *theme.Manager) via structural
 // typing so package palette remains decoupled from package theme and its built-in schemes.
 type ThemeSource interface {
@@ -24,7 +38,7 @@ type Entry struct {
 	Title    string
 	Detail   string
 	Keywords string
-	Shortcut command.Shortcut
+	Shortcut Shortcut
 	OnSelect func()
 }
 
@@ -75,6 +89,19 @@ func (c *Controller) IsOpen() bool {
 		return false
 	}
 	return c.state.Open.Peek()
+}
+
+// MountProviders attaches a reactive Command Palette driven by one or more Providers.
+func MountProviders(ctrl *Controller, onInvoke func(id string), providers ...Provider) {
+	Mount(ctrl, func() []Entry {
+		var all []Entry
+		for _, p := range providers {
+			if p != nil {
+				all = append(all, p.PaletteEntries()...)
+			}
+		}
+		return all
+	}, onInvoke)
 }
 
 // Mount attaches a reactive Command Palette to the current MyGo view.
