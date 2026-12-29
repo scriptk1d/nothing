@@ -79,7 +79,7 @@ func EntryLocation(cfg Config) (string, error) {
 	}
 	switch goos {
 	case "windows":
-		if strings.TrimSpace(cfg.BaseDir) != "" && cfg.WinRegistry == nil && runtime.GOOS != "windows" {
+		if strings.TrimSpace(cfg.BaseDir) != "" && cfg.WinRegistry == nil {
 			return filepath.Join(cfg.BaseDir, "win_hkcu_run.txt"), nil
 		}
 		return `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\` + displayName, nil
@@ -280,11 +280,11 @@ func resolveWinBackend(cfg Config) WinRegistryBackend {
 	if cfg.WinRegistry != nil {
 		return cfg.WinRegistry
 	}
-	if runtime.GOOS == "windows" {
-		return regExeBackend{}
-	}
 	if strings.TrimSpace(cfg.BaseDir) != "" {
 		return fileMockRegBackend{path: filepath.Join(cfg.BaseDir, "win_hkcu_run.txt")}
+	}
+	if runtime.GOOS == "windows" {
+		return regExeBackend{}
 	}
 	return nil
 }
