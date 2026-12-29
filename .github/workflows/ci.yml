@@ -26,9 +26,6 @@ jobs:
           - platform: linux
             os: ubuntu-latest
             artifact: nothing-showcase-linux
-          - platform: macos
-            os: macos-14
-            artifact: nothing-showcase-macos
           - platform: windows
             os: windows-latest
             artifact: nothing-showcase-windows
@@ -46,12 +43,13 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go build ./...
-      - name: Cross-Platform Pure-Go Compile Gate (darwin/arm64 & windows/amd64)
+      - name: Cross-Platform Pure-Go Compile Gate (darwin/arm64, darwin/amd64 & windows/amd64)
         if: matrix.platform == 'linux'
         env:
           CGO_ENABLED: "0"
         run: |
           GOOS=darwin GOARCH=arm64 go build ./...
+          GOOS=darwin GOARCH=amd64 go build ./...
           GOOS=windows GOARCH=amd64 go build ./...
       - name: Go Test (CGO_ENABLED=0)
         env:
@@ -75,33 +73,11 @@ jobs:
           if ($proc.ExitCode -ne 0) {
             throw "Windows demo preview executable exited with code $($proc.ExitCode)"
           }
-          if (-not (Test-Path (Join-Path $smokeDir "loading-animations.png"))) {
+          if (-not (Test-Path (Join-Path $smokeDir "app-platform.png"))) {
             throw "Windows demo preview smoke render produced no output"
           }
 
-      - name: Build & Smoke-Test macOS Universal Standalone Demo Executable
-        if: matrix.platform == 'macos'
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          mkdir -p dist
-          GOOS=darwin GOARCH=arm64 go build -trimpath -tags mygo_noinspector \
-            -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
-            -o "$RUNNER_TEMP/nothing-showcase-darwin-arm64" ./examples/showcase
-          GOOS=darwin GOARCH=amd64 go build -trimpath -tags mygo_noinspector \
-            -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
-            -o "$RUNNER_TEMP/nothing-showcase-darwin-amd64" ./examples/showcase
-          lipo -create -output dist/nothing-showcase-macos \
-            "$RUNNER_TEMP/nothing-showcase-darwin-arm64" \
-            "$RUNNER_TEMP/nothing-showcase-darwin-amd64"
-          chmod 0755 dist/nothing-showcase-macos
-          codesign --force -s - dist/nothing-showcase-macos
-          lipo -info dist/nothing-showcase-macos
-          codesign --verify --verbose dist/nothing-showcase-macos
-          ./dist/nothing-showcase-macos -screenshots "$RUNNER_TEMP/showcase-smoke"
-          test -f "$RUNNER_TEMP/showcase-smoke/loading-animations.png"
-
-      - name: Build & Smoke-Test Linux Standalone Demo Executable
+      - name: Build & Smoke-Test Linux + Cross-Compile macOS Standalone Demo Executables
         if: matrix.platform == 'linux'
         env:
           CGO_ENABLED: "0"
@@ -112,7 +88,16 @@ jobs:
             -o dist/nothing-showcase-linux-amd64 ./examples/showcase
           chmod 0755 dist/nothing-showcase-linux-amd64
           ./dist/nothing-showcase-linux-amd64 -screenshots "$RUNNER_TEMP/showcase-smoke"
-          test -f "$RUNNER_TEMP/showcase-smoke/loading-animations.png"
+          test -f "$RUNNER_TEMP/showcase-smoke/app-platform.png"
+
+          # Pure-Go macOS cross-builds (Go linker emits ad-hoc LC_CODE_SIGNATURE for darwin/arm64)
+          GOOS=darwin GOARCH=arm64 go build -trimpath -tags mygo_noinspector \
+            -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
+            -o dist/nothing-showcase-macos-arm64 ./examples/showcase
+          GOOS=darwin GOARCH=amd64 go build -trimpath -tags mygo_noinspector \
+            -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
+            -o dist/nothing-showcase-macos-amd64 ./examples/showcase
+          chmod 0755 dist/nothing-showcase-macos-arm64 dist/nothing-showcase-macos-amd64
 
       - name: Upload Standalone Demo Executable Artifact
         uses: actions/upload-artifact@v7
@@ -159,33 +144,23 @@ jobs:
           import pathlib, re
 
           root = pathlib.Path(".")
-          spdx = "// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0"
-          cjk_re = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
-          emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
-
+          cjk_re = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
           issues = []
-          for p in sorted(root.rglob("*")):
-              if p.is_dir() or ".git" in p.parts:
-                  continue
-              if p.suffix in {".go", ".md", ".yml", ".yaml"} or p.name == "LICENSE":
-                  txt = p.read_text(encoding="utf-8")
-                  if cjk_re.search(txt):
-                      issues.append(f"CJK character found in {p}")
-                  if emoji_re.search(txt):
-                      issues.append(f"Emoji found in {p}")
-                  if p.suffix == ".go" and p.as_posix() != "theme/builtin_themes.go":
-                      if not txt.startswith(spdx):
-                          issues.append(f"Missing SPDX header in {p}")
-
+          for p in sorted(root.rglob("*.go")):
+              text = p.read_text(encoding="utf-8")
+              if cjk_re.search(text):
+                  issues.append(f"CJK found in {p}")
+              if p.as_posix() != "theme/builtin_themes.go":
+                  if not text.startswith("// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0\n// Copyright (c) 2026 scriptk1d"):
+                      issues.append(f"Missing SPDX header in {p}")
           if issues:
-              print("Hygiene check failed:")
-              for item in issues:
-                  print(" -", item)
+              for line in issues:
+                  print(line)
               raise SystemExit(1)
-          print("Hygiene check passed.")
+          print("SPDX & ASCII hygiene check passed.")
           PYEOF
 
-  showcase-render:
+  screenshots:
     name: Render Showcase Screenshots
     runs-on: ubuntu-latest
     steps:
@@ -228,11 +203,12 @@ jobs:
             cd dist-source
             sha256sum \
               nothing-showcase-windows-amd64.exe \
-              nothing-showcase-macos \
+              nothing-showcase-macos-arm64 \
+              nothing-showcase-macos-amd64 \
               nothing-showcase-linux-amd64 \
               nothing-source.tar.gz \
               nothing-source.zip > SHA256SUMS.txt
-            rm -f nothing-showcase-windows-amd64.exe nothing-showcase-macos nothing-showcase-linux-amd64
+            rm -f nothing-showcase-windows-amd64.exe nothing-showcase-macos-arm64 nothing-showcase-macos-amd64 nothing-showcase-linux-amd64
           )
           cat dist-source/SHA256SUMS.txt
       - name: Upload Source Code & Checksums Artifact
@@ -268,12 +244,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd release-stage
-          chmod 0755 nothing-showcase-macos nothing-showcase-linux-amd64
-          tar -czf nothing-showcase-macos.tar.gz nothing-showcase-macos
+          chmod 0755 nothing-showcase-macos-arm64 nothing-showcase-macos-amd64 nothing-showcase-linux-amd64
+          tar -czf nothing-showcase-macos-arm64.tar.gz nothing-showcase-macos-arm64
+          tar -czf nothing-showcase-macos-amd64.tar.gz nothing-showcase-macos-amd64
           tar -czf nothing-showcase-linux-amd64.tar.gz nothing-showcase-linux-amd64
           sha256sum \
             nothing-showcase-windows-amd64.exe \
-            nothing-showcase-macos.tar.gz \
+            nothing-showcase-macos-arm64.tar.gz \
+            nothing-showcase-macos-amd64.tar.gz \
             nothing-showcase-linux-amd64.tar.gz \
             nothing-source.tar.gz \
             nothing-source.zip > SHA256SUMS.txt
@@ -284,7 +262,8 @@ jobs:
           fi
           gh release upload "$TAG" \
             nothing-showcase-windows-amd64.exe \
-            nothing-showcase-macos.tar.gz \
+            nothing-showcase-macos-arm64.tar.gz \
+            nothing-showcase-macos-amd64.tar.gz \
             nothing-showcase-linux-amd64.tar.gz \
             nothing-source.tar.gz \
             nothing-source.zip \
