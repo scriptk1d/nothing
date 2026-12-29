@@ -5,7 +5,7 @@
 // (CGO_ENABLED=0) MyGo GPU UI component library.
 //
 // Every UI primitive and studio in nothing is engineered for atomic, zero-coupled
-// imports — each of the 29 atomic subpackages imports zero other nothing/* packages:
+// imports — each of the 34 atomic subpackages imports zero other nothing/* packages:
 //   - github.com/scriptk1d/nothing/button      (3-tier 28px/24px/21px buttons, loading state, chips & ghost icons)
 //   - github.com/scriptk1d/nothing/badge       (Status badges, tinted pills & initials avatars)
 //   - github.com/scriptk1d/nothing/card        (Surface cards, section headers, KPI metrics & dividers)
@@ -35,27 +35,36 @@
 //   - github.com/scriptk1d/nothing/transfer    (File transfer & background task queue with throughput, ETA & lifecycle controls)
 //   - github.com/scriptk1d/nothing/hexview     (Virtualized 16-byte/row Hex + ASCII inspector & Little/Big-Endian interpreter)
 //   - github.com/scriptk1d/nothing/topology    (ReactFlow-aligned Sugiyama DAG diagram editor, SVG exporter & Inspector)
+//   - github.com/scriptk1d/nothing/updater     (Online GitHub Release updater, SHA-256/Ed25519 downloader, atomic installer & GPU UI)
+//   - github.com/scriptk1d/nothing/workbench   (Modular 5-zone app shell, type-safe capability kernel, scoped store & task tracker)
+//   - github.com/scriptk1d/nothing/lockscreen  (Pure-Go PBKDF2-HMAC-SHA256 privacy lock screen, cooldown & idle timeout overlay)
+//   - github.com/scriptk1d/nothing/conflict    (File transfer collision resolver, BatchSession policy & interactive GPU modal)
+//   - github.com/scriptk1d/nothing/autostart   (Pure-Go cross-platform Launch-at-Login manager for Linux, macOS & Windows)
 package nothing
 
 import (
 	"github.com/scriptk1d/nothing/code"
+	"github.com/scriptk1d/nothing/conflict"
 	"github.com/scriptk1d/nothing/explorer"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/form"
 	"github.com/scriptk1d/nothing/hexview"
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
+	"github.com/scriptk1d/nothing/lockscreen"
 	"github.com/scriptk1d/nothing/markdown"
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/topology"
 	"github.com/scriptk1d/nothing/transfer"
+	"github.com/scriptk1d/nothing/updater"
 	"github.com/scriptk1d/nothing/window"
+	"github.com/scriptk1d/nothing/workbench"
 	"github.com/scriptk1d/nothing/zoom"
 )
 
 // Version is the semantic release version of the nothing UI component library.
-const Version = "v0.5.1"
+const Version = "v0.6.0"
 
 // NewThemeManager creates a reactive theme manager initialized with initialThemeName
 // (defaults to "Catppuccin Mocha" when empty or unknown).
@@ -151,4 +160,24 @@ func NewToastManager(maxVisible int) *feedback.ToastManager {
 func BindThemeAndZoom(themeMgr *theme.Manager, zoomCtrl *zoom.Controller) {
 	theme.Bind(themeMgr)
 	zoom.Bind(zoomCtrl)
+}
+
+// NewUpdaterController creates a reactive online GitHub Release update controller.
+func NewUpdaterController(currentVersion string, cfg updater.Config) *updater.Controller {
+	return updater.NewController(currentVersion, cfg)
+}
+
+// NewWorkbenchKernel builds a modular application shell kernel from spec.
+func NewWorkbenchKernel(spec workbench.AppSpec) (*workbench.Kernel, error) {
+	return workbench.NewKernel(spec)
+}
+
+// NewLockScreenState initializes a pure-Go PBKDF2-HMAC-SHA256 privacy lock screen controller.
+func NewLockScreenState() *lockscreen.State {
+	return lockscreen.NewState()
+}
+
+// NewConflictModalState initializes reactive signals for interactive file collision resolution.
+func NewConflictModalState() *conflict.ModalState {
+	return conflict.NewModalState()
 }

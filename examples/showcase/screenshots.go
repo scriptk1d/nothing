@@ -33,7 +33,15 @@ func captureAllScreenshots(outDir string) error {
 			Section:  "overview",
 			Theme:    "Catppuccin Mocha",
 			Prepare: func(app *showcaseState) {
-				app.statusToast.Set("Overview Dashboard (Catppuccin Mocha) - 29 zero-coupled atomic packages")
+				app.statusToast.Set("Overview Dashboard (Catppuccin Mocha) - 34 zero-coupled atomic packages")
+			},
+		},
+		{
+			Filename: "app-platform.png",
+			Section:  "platform",
+			Theme:    "Catppuccin Mocha",
+			Prepare: func(app *showcaseState) {
+				app.statusToast.Set("App Platform: Online Updater, Modular Workbench Kernel, LockScreen, Conflict Modal & Autostart")
 			},
 		},
 		{

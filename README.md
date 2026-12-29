@@ -6,7 +6,7 @@
 
 A **100% pure-Go (`CGO_ENABLED=0`)**, **zero-coupled atomic** desktop UI component library for [MyGo](https://github.com/egoist/mygo).
 
-- **Atomic Imports & Zero Sibling Coupling**: Every one of the **29 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `loading`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `explorer`, `form`, `transfer`, `hexview`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
+- **Atomic Imports & Zero Sibling Coupling**: Every one of the **34 atomic subpackages** (`button`, `badge`, `card`, `input`, `feedback`, `loading`, `dialog`, `table`, `zoom`, `icons`, `theme`, `palette`, `keymap`, `layout`, `tree`, `window`, `datetime`, `chart`, `panel`, `code`, `kanban`, `colorpicker`, `inspector`, `markdown`, `explorer`, `form`, `transfer`, `hexview`, `topology`) imports **zero** other `nothing/*` packages (enforced by AST unit tests and CI). Import a single primitive or studio without pulling 617 color schemes, 79 icons, or unrelated widgets into your binary.
 - **Zero Domain Coupling**: Sole direct dependency is `github.com/egoist/mygo`.
 
 ---
@@ -18,6 +18,10 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 ### Overview Dashboard (`examples/showcase`, Catppuccin Mocha)
 
 ![Overview Dashboard](docs/screenshots/overview-dashboard.png)
+
+### Online Updater, Modular Workbench Shell & App Platform (`updater` · `workbench` · `lockscreen` · `conflict` · `autostart`)
+
+![App Platform](docs/screenshots/app-platform.png)
 
 ### Topology — Dark & Light (`nothing/topology`, Catppuccin Mocha / Catppuccin Latte)
 
@@ -105,7 +109,7 @@ Every screenshot below is rendered directly from [`examples/showcase`](./example
 
 ## Atomic Packages (Zero Sibling Coupling)
 
-All **29 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
+All **34 atomic packages** below depend **only** on `github.com/egoist/mygo` and the Go standard library — never on each other:
 
 | Atomic Import Path | Category | Key Exports |
 | :--- | :--- | :--- |
@@ -138,6 +142,11 @@ All **29 atomic packages** below depend **only** on `github.com/egoist/mygo` and
 | `github.com/scriptk1d/nothing/hexview` | DevTools | `State`, `DecodeAt` (Little/Big-Endian 8/16/32/64-bit, float32/64, binary & UTF-8), `FindPattern`, `ParseOffset`, `Render` (O(visible) 16-byte/row Hex + ASCII inspector) |
 | `github.com/scriptk1d/nothing/inspector` | DevTools | `DiffViewer` (virtualized `Unified` & `Split` LCS diff, `FillHeight`), `JSONTree` (virtualized flattened explorer, `FillHeight`), `PropertyGrid` |
 | `github.com/scriptk1d/nothing/topology` | Visualization | Sugiyama DAG diagram editor: `Graph`, `Node`, `Edge`, `LayoutLR`/`LayoutTB`, auto-framed `VariantGroup` containers, arrow-key nudging, `ExportSVG`, 4-side `PortSide`, SmoothStep/Bezier edges, MiniMap, JSON/SVG modals, `State`, `Render` |
+| `github.com/scriptk1d/nothing/updater` | App Platform | Online GitHub Release checker (`Stable`/`Prerelease`, SemVer 2.0, HTML fallback), `ParseConciseChangelog`, `DetectRuntimeEnvironment`, SHA-256 + Ed25519 streaming `DownloadUpdate`, atomic `ApplyUpdate`, `Controller`, `RenderCard`, `RenderBanner` |
+| `github.com/scriptk1d/nothing/workbench` | App Platform | Modular 5-zone app shell & type-safe capability kernel (`Module`, `Kernel`, `Provide[T]`/`Use[T]`/`UseAll[T]`, `ScopedStore`, `RunTask`, `RequestClose`, `RenderShell`) |
+| `github.com/scriptk1d/nothing/lockscreen` | App Platform | Pure-Go stdlib PBKDF2-HMAC-SHA256 privacy lock screen (`State`, `StageSetup`/`StageLocked`, exponential brute-force cooldown, `CheckIdleTimeout`, `Render`) |
+| `github.com/scriptk1d/nothing/conflict` | App Platform | File transfer collision resolver (`BatchSession`, `SuggestUniqueName`, `ModalState`, `Prompt`/`OpenPrompt`, `RenderModal`) |
+| `github.com/scriptk1d/nothing/autostart` | App Platform | Pure-Go cross-platform Launch-at-Login manager (`EntryLocation`, `IsEnabled`, `Enable`, `Disable`, `SetEnabled` across Linux XDG, macOS LaunchAgent & Windows HKCU Run) |
 
 ### Optional Convenience Barrels
 
@@ -233,7 +242,7 @@ Prebuilt standalone preview executables (no installation required) and source ar
 - **Linux**: `nothing-showcase-linux-amd64` (standalone `x86_64` executable)
 - **Source**: `nothing-source.tar.gz` / `nothing-source.zip` + `SHA256SUMS.txt`
 
-Regenerate all 17 Retina screenshots headlessly:
+Regenerate all 18 Retina screenshots headlessly:
 
 ```bash
 CGO_ENABLED=0 go run ./examples/showcase -screenshots docs/screenshots

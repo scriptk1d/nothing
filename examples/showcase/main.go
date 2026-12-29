@@ -19,6 +19,7 @@ import (
 	"github.com/scriptk1d/nothing"
 	"github.com/scriptk1d/nothing/button"
 	"github.com/scriptk1d/nothing/code"
+	"github.com/scriptk1d/nothing/conflict"
 	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/explorer"
 	"github.com/scriptk1d/nothing/feedback"
@@ -30,6 +31,7 @@ import (
 	"github.com/scriptk1d/nothing/keymap"
 	"github.com/scriptk1d/nothing/layout"
 	"github.com/scriptk1d/nothing/loading"
+	"github.com/scriptk1d/nothing/lockscreen"
 	"github.com/scriptk1d/nothing/markdown"
 	"github.com/scriptk1d/nothing/palette"
 	"github.com/scriptk1d/nothing/panel"
@@ -38,7 +40,9 @@ import (
 	"github.com/scriptk1d/nothing/topology"
 	"github.com/scriptk1d/nothing/transfer"
 	"github.com/scriptk1d/nothing/tree"
+	"github.com/scriptk1d/nothing/updater"
 	"github.com/scriptk1d/nothing/window"
+	"github.com/scriptk1d/nothing/workbench"
 	"github.com/scriptk1d/nothing/zoom"
 )
 
@@ -81,6 +85,10 @@ type showcaseState struct {
 	xferQueue   *transfer.Queue
 	formWizard  *form.State
 	hexState    *hexview.State
+	updCtrl     *updater.Controller
+	wbKernel    *workbench.Kernel
+	lockState   *lockscreen.State
+	conflictSt  *conflict.ModalState
 	mainWin     *mygo.Window
 
 	activeSection *ui.Signal[string]
@@ -145,7 +153,8 @@ type navSection struct {
 }
 
 var sidebarNav = []navSection{
-	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "29", Icon: icons.Home},
+	{ID: "overview", Category: "DASHBOARD", Label: "Overview", Badge: "34", Icon: icons.Home},
+	{ID: "platform", Category: "APP PLATFORM", Label: "Updater & Shell", Badge: "NEW", Icon: icons.Refresh},
 	{ID: "topology", Category: "VISUALIZATION", Label: "Topology", Badge: "SVG", Icon: icons.Globe},
 	{ID: "charts", Category: "VISUALIZATION", Label: "Charts & Metrics", Badge: "GPU", Icon: icons.Cpu},
 	{ID: "windows", Category: "WINDOW & CHROME", Label: "Windows & Tabs", Badge: "FLOAT", Icon: icons.Display},
@@ -165,6 +174,7 @@ var sidebarNav = []navSection{
 
 func newShowcaseState() *showcaseState {
 	vfs := explorer.SampleMemoryProvider()
+	updCtrl, wbKernel, lockSt, conflictSt := newShowcasePlatformState()
 	edOpts := code.DefaultEditorOptions("go")
 	edOpts.Title = "editor_demo.go"
 	edOpts.Height = 200
@@ -185,6 +195,7 @@ func newShowcaseState() *showcaseState {
 
 import (
 	"github.com/scriptk1d/nothing/code"
+	"github.com/scriptk1d/nothing/conflict"
 	"github.com/scriptk1d/nothing/theme"
 )
 
@@ -198,6 +209,10 @@ func configureEditor(tm *theme.Manager) *code.EditorState {
 		xferQueue:  transfer.SampleQueue(),
 		formWizard: form.NewState(form.SampleEndpointSchema()),
 		hexState:   hexview.NewState(hexview.SampleBinaryPayload()),
+		updCtrl:    updCtrl,
+		wbKernel:   wbKernel,
+		lockState:  lockSt,
+		conflictSt: conflictSt,
 		keys: nothing.NewKeymapRegistry([]keymap.ActionSpec{
 			{ID: "command_palette", Label: "Command Palette", Description: "Search components and switch 617 themes", DefaultBinding: "Ctrl+K"},
 			{ID: "tab_overview", Label: "Overview Dashboard", Description: "KPI summary and component directory", DefaultBinding: "Ctrl+1"},
@@ -430,6 +445,8 @@ func (a *showcaseState) renderRootView() {
 							switch a.activeSection.Get() {
 							case "overview":
 								a.renderOverviewDemo()
+							case "platform":
+								a.renderPlatformSection()
 							case "topology":
 								a.renderTopologyDemo()
 							case "charts":
