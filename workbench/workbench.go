@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -182,58 +183,119 @@ type TaskInfo struct {
 	ErrText     string
 }
 
-// ScopedStore provides per-module namespaced JSON persistence on disk.
+// StoreBackend abstracts raw persistence for ScopedStore (local disk, SQLite, encrypted store, or in-memory).
+type StoreBackend interface {
+	Save(namespace, key string, data []byte) error
+	Load(namespace, key string) ([]byte, error)
+}
+
+// ScopedStore provides per-module namespaced JSON persistence via disk or a custom StoreBackend.
 type ScopedStore struct {
 	baseDir string
+	backend StoreBackend
 	mu      sync.Mutex
 }
 
-// NewScopedStore initializes a ScopedStore rooted at baseDir.
+// NewScopedStore initializes a ScopedStore rooted at baseDir on local disk.
 func NewScopedStore(baseDir string) *ScopedStore {
 	return &ScopedStore{baseDir: strings.TrimSpace(baseDir)}
 }
 
+// NewScopedStoreWithBackend initializes a ScopedStore backed by a custom StoreBackend implementation.
+func NewScopedStoreWithBackend(backend StoreBackend) *ScopedStore {
+	return &ScopedStore{backend: backend}
+}
+
 func sanitizeKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "default"
+	}
 	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+	hasUnsafe := false
+	for _, r := range strings.ToLower(trimmed) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
 			b.WriteRune(r)
 		} else {
 			b.WriteByte('_')
+			hasUnsafe = true
 		}
 	}
 	if b.Len() == 0 {
 		return "default"
 	}
+	if hasUnsafe || strings.ToLower(trimmed) != trimmed {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(trimmed))
+		return fmt.Sprintf("%s_%08x", b.String(), h.Sum32())
+	}
 	return b.String()
 }
 
-// SaveJSON writes val as indented JSON under <baseDir>/<namespace>/<key>.json.
+// SaveJSON writes val atomically as indented JSON under <baseDir>/<namespace>/<key>.json (or custom StoreBackend).
 func (st *ScopedStore) SaveJSON(namespace, key string, val any) error {
-	if st == nil || st.baseDir == "" {
+	if st == nil {
 		return nil
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	dir := filepath.Join(st.baseDir, sanitizeKey(namespace))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
 	}
 	raw, err := json.MarshalIndent(val, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, sanitizeKey(key)+".json"), raw, 0o600)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.backend != nil {
+		return st.backend.Save(namespace, key, raw)
+	}
+	if st.baseDir == "" {
+		return nil
+	}
+	dir := filepath.Join(st.baseDir, sanitizeKey(namespace))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	target := filepath.Join(dir, sanitizeKey(key)+".json")
+	tmp, err := os.CreateTemp(dir, ".tmp-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	_ = tmp.Sync()
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	_ = os.Chmod(tmpName, 0o600)
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
-// LoadJSON reads JSON from <baseDir>/<namespace>/<key>.json into dst.
+// LoadJSON reads JSON from <baseDir>/<namespace>/<key>.json (or custom StoreBackend) into dst.
 func (st *ScopedStore) LoadJSON(namespace, key string, dst any) error {
-	if st == nil || st.baseDir == "" {
+	if st == nil {
 		return os.ErrNotExist
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	raw, err := os.ReadFile(filepath.Join(st.baseDir, sanitizeKey(namespace), sanitizeKey(key)+".json"))
+	var (
+		raw []byte
+		err error
+	)
+	if st.backend != nil {
+		raw, err = st.backend.Load(namespace, key)
+	} else {
+		if st.baseDir == "" {
+			return os.ErrNotExist
+		}
+		raw, err = os.ReadFile(filepath.Join(st.baseDir, sanitizeKey(namespace), sanitizeKey(key)+".json"))
+	}
 	if err != nil {
 		return err
 	}
@@ -278,10 +340,13 @@ type Kernel struct {
 	capMu sync.RWMutex
 	caps  map[reflect.Type][]any
 
-	taskMu      sync.Mutex
-	taskCancels map[string]context.CancelFunc
-	seq         atomic.Uint64
-	shutOnce    sync.Once
+	taskMu       sync.Mutex
+	taskCancels  map[string]context.CancelFunc
+	taskWG       sync.WaitGroup
+	shuttingDown bool
+	capRev       atomic.Int64
+	seq          atomic.Uint64
+	shutOnce     sync.Once
 }
 
 // NewKernel constructs a Kernel and registers all modules declared in spec.
@@ -395,7 +460,8 @@ func Provide[T any](k *Kernel, impl T) {
 	k.capMu.Lock()
 	k.caps[key] = append(k.caps[key], impl)
 	k.capMu.Unlock()
-	k.CapabilityRevision.Set(k.CapabilityRevision.Peek() + 1)
+	rev := int(k.capRev.Add(1))
+	k.postUI(func() { k.CapabilityRevision.Set(rev) })
 }
 
 // Use retrieves the first registered implementation of capability interface T.
@@ -607,24 +673,42 @@ func (k *Kernel) ToggleSlot(slot SlotKind) {
 }
 
 // RunTask executes a tracked background job with reactive progress updates in k.Tasks.
+// CancelTask cancels a specific running background task by ID.
+func (k *Kernel) CancelTask(id string) {
+	k.taskMu.Lock()
+	cancel := k.taskCancels[id]
+	k.taskMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func (k *Kernel) RunTask(parent context.Context, moduleID, title string, fn func(ctx context.Context, report func(pct int, detail string)) error) string {
 	if parent == nil {
 		parent = context.Background()
 	}
+	k.taskMu.Lock()
+	if k.shuttingDown {
+		k.taskMu.Unlock()
+		return ""
+	}
 	ctx, cancel := context.WithCancel(parent)
 	id := fmt.Sprintf("task-%d", k.seq.Add(1))
-
-	k.taskMu.Lock()
 	k.taskCancels[id] = cancel
+	k.taskWG.Add(1)
 	k.taskMu.Unlock()
 
 	k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, Status: TaskRunning})
 
 	go func() {
 		defer func() {
+			if rec := recover(); rec != nil {
+				k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, Status: TaskFailed, ErrText: fmt.Sprintf("panic: %v", rec)})
+			}
 			k.taskMu.Lock()
 			delete(k.taskCancels, id)
 			k.taskMu.Unlock()
+			k.taskWG.Done()
 		}()
 		err := fn(ctx, func(pct int, detail string) {
 			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, ProgressPct: pct, Detail: detail, Status: TaskRunning})
@@ -691,13 +775,27 @@ func (k *Kernel) RequestClose() bool {
 
 // Shutdown cancels all running background tasks and runs all OnShutdown hooks once.
 func (k *Kernel) Shutdown(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	k.shutOnce.Do(func() {
 		k.taskMu.Lock()
+		k.shuttingDown = true
 		for _, cancel := range k.taskCancels {
 			cancel()
 		}
 		k.taskCancels = make(map[string]context.CancelFunc)
 		k.taskMu.Unlock()
+
+		done := make(chan struct{})
+		go func() {
+			k.taskWG.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
 
 		k.mu.RLock()
 		hooks := append([]LifecycleSpec(nil), k.lifecycles...)
@@ -842,7 +940,10 @@ func RenderShell(k *Kernel, opts ShellOptions) {
 							}
 							ui.Text(welcome).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
-								for _, l := range k.launchers {
+								k.mu.RLock()
+								launchers := append([]LauncherSpec(nil), k.launchers...)
+								k.mu.RUnlock()
+								for _, l := range launchers {
 									lItem := l
 									ui.Button(k.T(lItem.TitleKey, lItem.FallbackTitle)).Style(
 										s.Height(28), s.Padding(0, 12), rad(4), s.FontSize(11.5), s.FontWeight(s.Medium),
@@ -934,7 +1035,10 @@ func renderSlotToggle(k *Kernel, label string, slot SlotKind, openSig *ui.Signal
 
 func renderDockSlot(k *Kernel, slot SlotKind, activeSig *ui.Signal[string], w, h float32) {
 	var panels []PanelSpec
-	for _, p := range k.panels {
+	k.mu.RLock()
+	allPanels := append([]PanelSpec(nil), k.panels...)
+	k.mu.RUnlock()
+	for _, p := range allPanels {
 		if p.Slot == slot {
 			panels = append(panels, p)
 		}

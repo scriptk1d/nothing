@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -371,19 +372,32 @@ func TokenizeLine(line, lang string) []Token {
 
 		if line[i] >= '0' && line[i] <= '9' {
 			j := i + 1
-			for j < n && ((line[j] >= '0' && line[j] <= '9') || line[j] == '.' || line[j] == 'x' || line[j] == '_') {
+			isHex := line[i] == '0' && j < n && (line[j] == 'x' || line[j] == 'X')
+			if isHex {
 				j++
+				for j < n && ((line[j] >= '0' && line[j] <= '9') || (line[j] >= 'a' && line[j] <= 'f') || (line[j] >= 'A' && line[j] <= 'F') || line[j] == '_') {
+					j++
+				}
+			} else {
+				for j < n && ((line[j] >= '0' && line[j] <= '9') || line[j] == '.' || line[j] == '_') {
+					j++
+				}
 			}
 			emit(line[i:j], TokenNumber)
 			i = j
 			continue
 		}
 
-		r := rune(line[i])
+		r, rSize := utf8.DecodeRuneInString(line[i:])
 		if unicode.IsLetter(r) || r == '_' {
-			j := i + 1
-			for j < n && (unicode.IsLetter(rune(line[j])) || unicode.IsDigit(rune(line[j])) || line[j] == '_' || line[j] == '-') {
-				j++
+			j := i + rSize
+			for j < n {
+				nr, ns := utf8.DecodeRuneInString(line[j:])
+				if unicode.IsLetter(nr) || unicode.IsDigit(nr) || nr == '_' || nr == '-' {
+					j += ns
+				} else {
+					break
+				}
 			}
 			word := line[i:j]
 			k := j
@@ -453,6 +467,11 @@ func tokenColor(kind TokenKind) s.Color {
 }
 
 // CodeBlockOptions configures a virtualized syntax-highlighted CodeBlock viewer.
+// Highlighter abstracts custom syntax tokenization for CodeBlock.
+type Highlighter interface {
+	TokenizeLine(line, lang string) []Token
+}
+
 type CodeBlockOptions struct {
 	Language    string
 	Title       string
@@ -461,6 +480,7 @@ type CodeBlockOptions struct {
 	FillHeight  bool
 	HideCopy    bool
 	OnCopy      func(code string)
+	Highlighter Highlighter
 }
 
 type virtualCodeLine struct {

@@ -42,7 +42,15 @@ func rad(base float32) s.Attr {
 }
 
 // ErrCancelled indicates the user cancelled the remaining transfer batch from the conflict dialog.
-var ErrCancelled = errors.New("conflict: transfer cancelled by user")
+var (
+	ErrCancelled  = errors.New("conflict: transfer cancelled by user")
+	ErrPromptBusy = errors.New("conflict: another conflict prompt is already active")
+)
+
+// Resolver abstracts file-collision resolution (interactive modal, headless policy, or test stub).
+type Resolver interface {
+	ResolveConflict(ctx context.Context, req Request) (Decision, error)
+}
 
 // Action enumerates how a destination filename collision should be resolved.
 type Action string
@@ -78,6 +86,8 @@ type Request struct {
 	ExistingNames []string
 	CaseSensitive bool
 	ShowApplyAll  bool
+	// NameValidator optionally overrides or augments filename validation, returning an error message or "".
+	NameValidator func(name string) string
 }
 
 // Decision captures the user's choice from RenderModal.
@@ -139,6 +149,10 @@ func (b *BatchSession) IsCancelled() bool {
 func SuggestUniqueName(name string, existing map[string]bool, caseSensitive bool) string {
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
+	if stem == "" && strings.HasPrefix(name, ".") {
+		stem = name
+		ext = ""
+	}
 	check := func(cand string) bool {
 		if existing == nil {
 			return false
@@ -173,6 +187,7 @@ type ModalState struct {
 	mu            sync.Mutex
 	existingSet   map[string]bool
 	caseSensitive bool
+	nameValidator func(string) string
 	onDecision    func(Decision)
 	replyCh       chan Decision
 }
@@ -216,6 +231,7 @@ func (st *ModalState) populate(req Request) {
 	st.mu.Lock()
 	st.existingSet = existingSet
 	st.caseSensitive = req.CaseSensitive
+	st.nameValidator = req.NameValidator
 	st.mu.Unlock()
 
 	st.FileName.Set(req.Incoming.Name)
@@ -241,9 +257,35 @@ func (st *ModalState) OpenPrompt(req Request, onDecision func(Decision)) {
 
 // Prompt opens the modal and blocks a worker goroutine until the user decides or ctx is cancelled.
 // Pass postUI (such as uiCtx.Post) when invoking from a non-UI goroutine.
+func (st *ModalState) cancelIfPending() {
+	st.mu.Lock()
+	ch := st.replyCh
+	cb := st.onDecision
+	st.replyCh = nil
+	st.onDecision = nil
+	st.mu.Unlock()
+	dec := Decision{Action: ActionCancel}
+	if ch != nil {
+		select {
+		case ch <- dec:
+		default:
+		}
+	}
+	if cb != nil {
+		cb(dec)
+	}
+}
+
 func (st *ModalState) Prompt(ctx context.Context, req Request, postUI func(func())) (Decision, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ch := make(chan Decision, 1)
 	st.mu.Lock()
+	if st.replyCh != nil || st.onDecision != nil {
+		st.mu.Unlock()
+		return Decision{Action: ActionCancel}, ErrPromptBusy
+	}
 	st.onDecision = nil
 	st.replyCh = ch
 	st.mu.Unlock()
@@ -261,6 +303,11 @@ func (st *ModalState) Prompt(ctx context.Context, req Request, postUI func(func(
 		}
 		return dec, nil
 	case <-ctx.Done():
+		st.mu.Lock()
+		if st.replyCh == ch {
+			st.replyCh = nil
+		}
+		st.mu.Unlock()
 		if postUI != nil {
 			postUI(func() { st.Open.Set(false) })
 		} else {
@@ -275,17 +322,24 @@ func (st *ModalState) Resolve(action Action) bool {
 	var newName string
 	if action == ActionRenameNew || action == ActionRenameExisting {
 		cand := strings.TrimSpace(st.RenameInput.Peek())
-		if cand == "" || strings.ContainsAny(cand, `/\`) {
-			st.ValidationErr.Set("Enter a valid filename without path separators")
+		if errMsg := ValidateFileName(cand); errMsg != "" {
+			st.ValidationErr.Set(errMsg)
 			return false
 		}
 		st.mu.Lock()
+		validator := st.nameValidator
 		key := cand
 		if !st.caseSensitive {
 			key = strings.ToLower(cand)
 		}
 		exists := st.existingSet[key]
 		st.mu.Unlock()
+		if validator != nil {
+			if errMsg := strings.TrimSpace(validator(cand)); errMsg != "" {
+				st.ValidationErr.Set(errMsg)
+				return false
+			}
+		}
 		if exists {
 			st.ValidationErr.Set("A file with that name already exists")
 			return false
@@ -321,10 +375,45 @@ func (st *ModalState) Resolve(action Action) bool {
 }
 
 // RenderModal mounts the centered File Conflict Resolution modal using ui.DialogBase (with Esc cancel).
+var winReservedNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true,
+	"COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true,
+	"LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+// ValidateFileName checks cross-platform safety for a target filename (rejecting traversal,
+// NUL bytes, path separators, Windows reserved characters/device names, and trailing dots).
+func ValidateFileName(name string) string {
+	if name == "" || name == "." || name == ".." {
+		return "Enter a valid filename"
+	}
+	if strings.ContainsAny(name, `/\:*?"<>|`+string(rune(0))) {
+		return "Filename contains invalid characters"
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return "Filename cannot end with a dot or space"
+	}
+	base := name
+	if dot := strings.IndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	if winReservedNames[strings.ToUpper(base)] {
+		return "Filename uses a reserved system name"
+	}
+	return ""
+}
+
 func RenderModal(st *ModalState) {
 	if st == nil {
 		return
 	}
+	ui.Effect(func() {
+		if !st.Open.Get() {
+			st.cancelIfPending()
+		}
+	})
 	ui.DialogBase(st.Open, func(backdrop, panel ui.Element) {
 		backdrop.Style(
 			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),

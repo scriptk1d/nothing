@@ -130,8 +130,12 @@ type Column[T any] struct {
 
 // Config configures a generic reactive DataTable rendered via Render.
 type Config[T any] struct {
-	Columns      []Column[T]
-	Rows         []T
+	Columns []Column[T]
+	Rows    []T
+	// RowsFunc optionally supplies reactive or dynamically loaded rows instead of static Rows.
+	RowsFunc func() []T
+	// OnSortChange is invoked whenever the active sort column or direction changes.
+	OnSortChange func(colID string, desc bool)
 	SortBy       *ui.Signal[string]
 	SortDesc     *ui.Signal[bool]
 	RowKey       func(row T) string

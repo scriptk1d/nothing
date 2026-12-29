@@ -225,9 +225,14 @@ func DetectRuntimeEnvironmentWithProbe(p EnvProbe) RuntimeEnv {
 		lowExe := strings.ToLower(strings.ReplaceAll(exe, "/", `\`))
 		for _, pf := range p.ProgramFilesDirs {
 			pfNorm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(pf), "/", `\`))
-			if pfNorm != "" && strings.HasPrefix(lowExe, pfNorm) {
-				env.Method = InstallWinSetup
-				return env
+			if pfNorm != "" {
+				if !strings.HasSuffix(pfNorm, `\`) {
+					pfNorm += `\`
+				}
+				if strings.HasPrefix(lowExe, pfNorm) {
+					env.Method = InstallWinSetup
+					return env
+				}
 			}
 		}
 		if p.FileExistsFn != nil && targetDir != "" {

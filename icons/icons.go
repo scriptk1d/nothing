@@ -3,7 +3,12 @@
 
 package icons
 
-import "github.com/egoist/mygo/ui"
+import (
+	"strings"
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // Crisp 16x16 pure-path vector SVG icons parsed once at startup for toolbars,
 // protocol badges, file operations, layout controls, and topology studios.
@@ -193,4 +198,32 @@ func All() []*ui.SVG {
 		Lock, Terminal, Share, Star, Globe, Relay, Eye, EyeOff, History,
 		Settings, Shield, Edit, Pin, Sort, Note, Cpu, Link, Key, Crypto, Warning, Swap,
 	}
+}
+
+var (
+	customMu    sync.RWMutex
+	customIcons = map[string]*ui.SVG{}
+)
+
+// Register registers a named custom SVG icon for runtime lookup via Lookup.
+func Register(name string, icon *ui.SVG) {
+	k := strings.ToLower(strings.TrimSpace(name))
+	if k == "" || icon == nil {
+		return
+	}
+	customMu.Lock()
+	customIcons[k] = icon
+	customMu.Unlock()
+}
+
+// Lookup resolves a custom registered icon by case-insensitive name.
+func Lookup(name string) (*ui.SVG, bool) {
+	k := strings.ToLower(strings.TrimSpace(name))
+	if k == "" {
+		return nil, false
+	}
+	customMu.RLock()
+	ic, ok := customIcons[k]
+	customMu.RUnlock()
+	return ic, ok
 }

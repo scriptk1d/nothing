@@ -17,6 +17,14 @@ import (
 	"strings"
 )
 
+// Backend abstracts cross-platform Launch-at-Login storage across Linux, macOS, Windows, or tests.
+type Backend interface {
+	Location() (string, error)
+	IsEnabled() (bool, error)
+	Enable() error
+	Disable() error
+}
+
 // WinRegistryBackend abstracts Windows HKCU Run registry operations for deterministic testing.
 type WinRegistryBackend interface {
 	GetRunValue(name string) (string, bool, error)
@@ -34,6 +42,7 @@ type Config struct {
 	GOOS           string
 	BaseDir        string // Optional override for autostart directory in tests
 	WinRegistry    WinRegistryBackend
+	Backend        Backend
 }
 
 func (c Config) normalized() (goos, appID, displayName, exe string, args []string, err error) {
@@ -51,6 +60,9 @@ func (c Config) normalized() (goos, appID, displayName, exe string, args []strin
 	}
 	if appID == "" {
 		return "", "", "", "", nil, errors.New("autostart: AppID or DisplayName is required")
+	}
+	if strings.ContainsAny(appID, `/\`) || strings.Contains(appID, "..") {
+		return "", "", "", "", nil, errors.New("autostart: AppID cannot contain path separators or traversal")
 	}
 	exe = strings.TrimSpace(c.ExecutablePath)
 	if exe == "" {
@@ -73,6 +85,9 @@ func (c Config) normalized() (goos, appID, displayName, exe string, args []strin
 
 // EntryLocation returns the OS-native autostart file path (Linux/macOS) or registry key (Windows).
 func EntryLocation(cfg Config) (string, error) {
+	if cfg.Backend != nil {
+		return cfg.Backend.Location()
+	}
 	goos, appID, displayName, _, _, err := cfg.normalized()
 	if err != nil {
 		return "", err
@@ -100,6 +115,9 @@ func EntryLocation(cfg Config) (string, error) {
 
 // IsEnabled reports whether the application is currently registered for Launch-at-Login.
 func IsEnabled(cfg Config) (bool, error) {
+	if cfg.Backend != nil {
+		return cfg.Backend.IsEnabled()
+	}
 	goos, _, displayName, _, _, err := cfg.normalized()
 	if err != nil {
 		return false, err
@@ -130,6 +148,9 @@ func IsEnabled(cfg Config) (bool, error) {
 
 // Enable registers the application for Launch-at-Login.
 func Enable(cfg Config) error {
+	if cfg.Backend != nil {
+		return cfg.Backend.Enable()
+	}
 	goos, appID, displayName, exe, args, err := cfg.normalized()
 	if err != nil {
 		return err
@@ -173,6 +194,9 @@ func Enable(cfg Config) error {
 
 // Disable removes the application's Launch-at-Login registration.
 func Disable(cfg Config) error {
+	if cfg.Backend != nil {
+		return cfg.Backend.Disable()
+	}
 	goos, _, displayName, _, _, err := cfg.normalized()
 	if err != nil {
 		return err
@@ -229,19 +253,28 @@ func resolveMacLaunchAgentsDir(baseDir string) (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents"), nil
 }
 
+func sanitizeDesktopValue(v string) string {
+	v = strings.ReplaceAll(v, "\r", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
+}
+
 func buildLinuxDesktop(name, desc, exe string, args []string) string {
 	execParts := []string{quoteDesktopArg(exe)}
 	for _, a := range args {
 		execParts = append(execParts, quoteDesktopArg(a))
 	}
 	return fmt.Sprintf("[Desktop Entry]\nType=Application\nVersion=1.0\nName=%s\nComment=%s\nExec=%s\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
-		name, desc, strings.Join(execParts, " "))
+		sanitizeDesktopValue(name), sanitizeDesktopValue(desc), strings.Join(execParts, " "))
 }
 
 func quoteDesktopArg(s string) string {
-	if strings.ContainsAny(s, " \t\"\\") {
+	s = strings.ReplaceAll(s, "%", "%%")
+	if strings.ContainsAny(s, " \t\"\\$`") {
 		esc := strings.ReplaceAll(s, `\`, `\\`)
 		esc = strings.ReplaceAll(esc, `"`, `\"`)
+		esc = strings.ReplaceAll(esc, "$", `\$`)
+		esc = strings.ReplaceAll(esc, "`", "\\`")
 		return `"` + esc + `"`
 	}
 	return s
@@ -264,11 +297,40 @@ func buildMacOSPlist(label, exe string, args []string) string {
 	return b.String()
 }
 
+func quoteWinArg(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	bs := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			bs++
+		case '"':
+			for j := 0; j < bs*2+1; j++ {
+				b.WriteByte('\\')
+			}
+			b.WriteByte('"')
+			bs = 0
+		default:
+			for j := 0; j < bs; j++ {
+				b.WriteByte('\\')
+			}
+			bs = 0
+			b.WriteByte(s[i])
+		}
+	}
+	for j := 0; j < bs*2; j++ {
+		b.WriteByte('\\')
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 func formatWinCommand(exe string, args []string) string {
-	parts := []string{`"` + strings.ReplaceAll(exe, `"`, `\"`) + `"`}
+	parts := []string{quoteWinArg(exe)}
 	for _, a := range args {
-		if strings.ContainsAny(a, " \t\"") {
-			parts = append(parts, `"`+strings.ReplaceAll(a, `"`, `\"`)+`"`)
+		if a == "" || strings.ContainsAny(a, " \t\"") {
+			parts = append(parts, quoteWinArg(a))
 		} else {
 			parts = append(parts, a)
 		}
@@ -293,20 +355,45 @@ type regExeBackend struct{}
 
 const hkcuRunKey = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 
+func parseRegQueryValue(output, name string) (string, bool) {
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || !strings.HasPrefix(strings.ToLower(line), strings.ToLower(name)) {
+			continue
+		}
+		if idx := strings.Index(line, "REG_SZ"); idx >= 0 {
+			val := strings.TrimSpace(line[idx+len("REG_SZ"):])
+			return val, val != ""
+		}
+		if idx := strings.Index(line, "REG_EXPAND_SZ"); idx >= 0 {
+			val := strings.TrimSpace(line[idx+len("REG_EXPAND_SZ"):])
+			return val, val != ""
+		}
+	}
+	return "", false
+}
+
 func (regExeBackend) GetRunValue(name string) (string, bool, error) {
-	out, err := exec.Command("reg.exe", "query", hkcuRunKey, "/v", name).CombinedOutput()
+	cmd := exec.Command("reg.exe", "query", hkcuRunKey, "/v", name)
+	hideConsoleWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", false, nil
 	}
-	return strings.TrimSpace(string(out)), true, nil
+	val, ok := parseRegQueryValue(string(out), name)
+	return val, ok, nil
 }
 
 func (regExeBackend) SetRunValue(name, command string) error {
-	return exec.Command("reg.exe", "add", hkcuRunKey, "/v", name, "/t", "REG_SZ", "/d", command, "/f").Run()
+	cmd := exec.Command("reg.exe", "add", hkcuRunKey, "/v", name, "/t", "REG_SZ", "/d", command, "/f")
+	hideConsoleWindow(cmd)
+	return cmd.Run()
 }
 
 func (regExeBackend) DeleteRunValue(name string) error {
-	_ = exec.Command("reg.exe", "delete", hkcuRunKey, "/v", name, "/f").Run()
+	cmd := exec.Command("reg.exe", "delete", hkcuRunKey, "/v", name, "/f")
+	hideConsoleWindow(cmd)
+	_ = cmd.Run()
 	return nil
 }
 

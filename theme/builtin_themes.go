@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
 /**
  * @file builtin_themes.go
  * @brief Pure-Go Native GPU Virtual Terminal component (builtin_themes.go).

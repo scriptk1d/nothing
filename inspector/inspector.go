@@ -433,6 +433,12 @@ type flatJSONNode struct {
 	Expanded    bool
 }
 
+var jsonKeyEscaper = strings.NewReplacer("~", "~0", ".", "~1", "[", "~2", "]", "~3")
+
+func escapeJSONKey(k string) string {
+	return jsonKeyEscaper.Replace(k)
+}
+
 func flattenJSONTree(path, keyLabel string, val any, depth int, openMap map[string]bool, out *[]flatJSONNode) {
 	switch node := val.(type) {
 	case map[string]any:
@@ -453,7 +459,7 @@ func flattenJSONTree(path, keyLabel string, val any, depth int, openMap map[stri
 		})
 		if isOpen {
 			for _, k := range keys {
-				flattenJSONTree(path+"."+k, fmt.Sprintf("%q", k), node[k], depth+1, openMap, out)
+				flattenJSONTree(path+"."+escapeJSONKey(k), fmt.Sprintf("%q", k), node[k], depth+1, openMap, out)
 			}
 		}
 	case []any:
@@ -527,7 +533,7 @@ func JSONTree(rawJSON string, opts JSONTreeOptions) ui.Element {
 	initOpen := map[string]bool{"$": true}
 	if obj, ok := parsed.(map[string]any); ok {
 		for k := range obj {
-			initOpen["$."+k] = true
+			initOpen["$."+escapeJSONKey(k)] = true
 		}
 	}
 	openSig := ui.NewSignalFunc(initOpen, nil)

@@ -128,6 +128,13 @@ type Toast struct {
 }
 
 // ToastManager maintains a reactive bounded stack of floating toast notifications.
+// Notifier abstracts toast/notification delivery so business logic stays decoupled from UI state.
+type Notifier interface {
+	Push(tone Tone, title, detail string) int
+	Dismiss(id int)
+	Clear()
+}
+
 type ToastManager struct {
 	Items      *ui.Signal[[]Toast]
 	MaxVisible int
@@ -150,6 +157,12 @@ func (m *ToastManager) Push(title, message string, tone Tone) string {
 }
 
 // PushWithAction appends an interactive toast notification with an inline action button.
+func (m *ToastManager) ensureInit() {
+	if m.Items == nil {
+		m.Items = ui.NewSignalFunc([]Toast{}, nil)
+	}
+}
+
 func (m *ToastManager) PushWithAction(title, message string, tone Tone, actionLabel string, onAction func()) string {
 	if m == nil {
 		return ""
@@ -167,8 +180,12 @@ func (m *ToastManager) PushWithAction(title, message string, tone Tone, actionLa
 	next := make([]Toast, 0, len(cur)+1)
 	next = append(next, cur...)
 	next = append(next, t)
-	if len(next) > m.MaxVisible {
-		next = next[len(next)-m.MaxVisible:]
+	maxVis := m.MaxVisible
+	if maxVis <= 0 {
+		maxVis = 4
+	}
+	if len(next) > maxVis {
+		next = next[len(next)-maxVis:]
 	}
 	m.Items.Set(next)
 	return id
@@ -198,7 +215,7 @@ func (m *ToastManager) Clear() {
 
 // RenderToastViewport mounts a non-blocking bottom-right toast stack inside a Relative container.
 func RenderToastViewport(mgr *ToastManager) {
-	if mgr == nil {
+	if mgr == nil || mgr.Items == nil {
 		return
 	}
 	ui.Dynamic(func() {
@@ -212,7 +229,7 @@ func RenderToastViewport(mgr *ToastManager) {
 				s.Position(s.Absolute),
 				s.Right(16),
 				s.Bottom(34),
-				s.Width(320),
+				s.Width(320), s.MaxWidth(s.Percent(95)),
 				s.Gap(8),
 				s.Align(s.End),
 			).

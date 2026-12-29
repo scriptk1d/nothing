@@ -196,7 +196,9 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 					}
 					if cfg.OnDetachTab != nil && !t.Pinned {
 						tabRow.OnDragMissed(func(at ui.Point) {
-							if absF32(at.Y-pressWinY) > 26 {
+							if !tearTriggered && absF32(at.Y-pressWinY) > 26 {
+								tearTriggered = true
+								tearArmed = false
 								cfg.OnDetachTab(t.ID)
 							}
 						})

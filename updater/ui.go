@@ -6,6 +6,8 @@ package updater
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,6 +64,7 @@ type Controller struct {
 	uiCtx       *ui.Context
 	checkCancel context.CancelFunc
 	checkGen    atomic.Uint64
+	dlGen       atomic.Uint64
 	dlCancel    context.CancelFunc
 }
 
@@ -125,7 +128,9 @@ func (c *Controller) ApplyCheckResult(res Result) {
 func (c *Controller) SetChannel(ch Channel, triggerCheck bool) {
 	norm := NormalizeChannel(string(ch))
 	c.Channel.Set(norm)
+	c.mu.Lock()
 	c.Config.Channel = norm
+	c.mu.Unlock()
 	c.CancelDownload()
 	c.Downloaded.Set(nil)
 	if triggerCheck {
@@ -167,6 +172,7 @@ func (c *Controller) CheckAsync() {
 
 // CancelDownload aborts any active update download.
 func (c *Controller) CancelDownload() {
+	c.dlGen.Add(1)
 	c.mu.Lock()
 	if c.dlCancel != nil {
 		c.dlCancel()
@@ -193,22 +199,42 @@ func (c *Controller) DownloadAsync() {
 	c.dlCancel = cancel
 	client := c.Config.Client
 	pubHex := c.Config.Ed25519PubKeyHex
+	verifier := c.Config.Verifier
 	c.mu.Unlock()
 
+	dlGen := c.dlGen.Add(1)
 	c.Downloading.Set(true)
 	c.DownloadError.Set("")
 	c.DownloadProgress.Set(DownloadProgress{Total: cand.Asset.Size})
 
 	go func() {
 		dl, err := DownloadUpdate(ctx, res, cand, client, pubHex, func(p DownloadProgress) {
+			if c.dlGen.Load() != dlGen {
+				return
+			}
 			c.postUI(func() {
+				if c.dlGen.Load() != dlGen {
+					return
+				}
 				c.DownloadProgress.Set(p)
 			})
 		})
-		if ctx.Err() != nil {
+		if err == nil && verifier != nil {
+			ok, vErr := verifier.Verify(ctx, dl.LocalPath, cand.Asset.Name, dl.SHA256Hex, res)
+			if vErr != nil {
+				_ = os.RemoveAll(filepath.Dir(dl.LocalPath))
+				err = vErr
+			} else {
+				dl.SHA256Verified = ok
+			}
+		}
+		if ctx.Err() != nil || c.dlGen.Load() != dlGen {
 			return
 		}
 		c.postUI(func() {
+			if c.dlGen.Load() != dlGen {
+				return
+			}
 			c.Downloading.Set(false)
 			if err != nil {
 				c.DownloadError.Set(err.Error())
@@ -232,12 +258,17 @@ func (c *Controller) ApplyAsync(opts ApplyOptions) {
 		c.ApplyError.Set("No downloaded package ready to install")
 		return
 	}
+	c.mu.Lock()
 	if opts.BinaryName == "" {
 		opts.BinaryName = c.Config.resolvedBinaryName()
 	}
 	if opts.PrivilegedRunner == nil {
 		opts.PrivilegedRunner = c.PrivilegedRunner
 	}
+	applyOverride := c.ApplyOverride
+	onRestartReady := c.OnRestartReady
+	c.mu.Unlock()
+
 	c.Applying.Set(true)
 	c.ApplyError.Set("")
 
@@ -246,8 +277,8 @@ func (c *Controller) ApplyAsync(opts ApplyOptions) {
 			res ApplyResult
 			err error
 		)
-		if c.ApplyOverride != nil {
-			res, err = c.ApplyOverride(context.Background(), *dl, opts)
+		if applyOverride != nil {
+			res, err = applyOverride(context.Background(), *dl, opts)
 		} else {
 			res, err = ApplyUpdate(context.Background(), *dl, opts)
 		}
@@ -257,8 +288,8 @@ func (c *Controller) ApplyAsync(opts ApplyOptions) {
 				c.ApplyError.Set(err.Error())
 				return
 			}
-			if c.OnRestartReady != nil {
-				c.OnRestartReady(res)
+			if onRestartReady != nil {
+				onRestartReady(res)
 			}
 		})
 	}()

@@ -1606,8 +1606,11 @@ func Dropzone(files *ui.Signal[[]string], opts DropzoneOptions) ui.Element {
 		cur := files.Peek()
 		changed := false
 		for _, p := range incoming {
-			base := filepath.Base(strings.TrimSpace(p))
-			if next, ok := AppendUniqueTag(cur, base); ok {
+			trimmed := strings.TrimSpace(p)
+			if trimmed == "" {
+				continue
+			}
+			if next, ok := AppendUniqueTag(cur, trimmed); ok {
 				cur = next
 				changed = true
 			}
@@ -1682,9 +1685,16 @@ func Dropzone(files *ui.Signal[[]string], opts DropzoneOptions) ui.Element {
 						s.Background(s.Palette.Surface),
 						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 					).Children(func() {
-						ui.Text(fn).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Text))
+						disp := filepath.Base(fn)
+						if disp == "" || disp == "." {
+							disp = fn
+						}
+						lbl := ui.Text(disp).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Text))
+						if disp != fn {
+							lbl.Tooltip(fn)
+						}
 						ui.ButtonBase().
-							Label("Remove "+fn).
+							Label("Remove "+disp).
 							OnClick(func() {
 								cur := files.Peek()
 								if i < len(cur) {

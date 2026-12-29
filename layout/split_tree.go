@@ -347,7 +347,16 @@ func (t *SplitTree) ImportJSON(data []byte) error {
 	}
 	t.ActivePaneID.Set(active)
 	if len(leaves) >= 2 {
-		t.ZoomedPaneID.Set(payload.ZoomedPaneID)
+		zoomID := ""
+		if payload.ZoomedPaneID != "" {
+			for _, lid := range leaves {
+				if lid == payload.ZoomedPaneID {
+					zoomID = payload.ZoomedPaneID
+					break
+				}
+			}
+		}
+		t.ZoomedPaneID.Set(zoomID)
 	} else {
 		t.ZoomedPaneID.Set("")
 	}

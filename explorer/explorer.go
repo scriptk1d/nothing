@@ -7,6 +7,7 @@
 package explorer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -80,6 +81,14 @@ type Provider interface {
 	Mkdir(dir, name string) error
 	Delete(targetPath string) error
 	Copy(srcPath, dstDir string) error
+}
+
+// ContextProvider is an optional extended filesystem interface for context-aware async backends
+// (SFTP, cloud object stores, archives, or cancellable OS scans).
+type ContextProvider interface {
+	Provider
+	ListContext(ctx context.Context, dir string) ([]Entry, error)
+	Rename(oldPath, newPath string) error
 }
 
 // MemoryProvider is a thread-safe in-memory virtual filesystem ideal for previews, sandboxes, and tests.
@@ -206,13 +215,16 @@ func (m *MemoryProvider) Copy(srcPath, dstDir string) error {
 	if d, okD := m.entries[dstCleanDir]; !okD || !d.IsDir {
 		return errors.New("destination directory not found")
 	}
+	if srcEnt.IsDir && (dstCleanDir == srcClean || strings.HasPrefix(dstCleanDir, srcClean+"/")) {
+		return errors.New("cannot copy directory into itself or a descendant")
+	}
 	dstTarget := cleanVPath(path.Join(dstCleanDir, srcEnt.Name))
 	if dstTarget == srcClean {
 		return nil
 	}
 	cp := srcEnt
 	cp.Path = dstTarget
-	m.entries[dstTarget] = cp
+	var copiedChildren []Entry
 	if srcEnt.IsDir {
 		prefix := srcClean + "/"
 		for k, child := range m.entries {
@@ -220,9 +232,13 @@ func (m *MemoryProvider) Copy(srcPath, dstDir string) error {
 				rel := strings.TrimPrefix(k, prefix)
 				cCopy := child
 				cCopy.Path = cleanVPath(path.Join(dstTarget, rel))
-				m.entries[cCopy.Path] = cCopy
+				copiedChildren = append(copiedChildren, cCopy)
 			}
 		}
+	}
+	m.entries[dstTarget] = cp
+	for _, cCopy := range copiedChildren {
+		m.entries[cCopy.Path] = cCopy
 	}
 	return nil
 }
@@ -550,6 +566,8 @@ func (st *State) VisibleEntries() ([]Entry, error) {
 			case a.Size > b.Size:
 				cmp = 1
 			}
+		case "perms":
+			cmp = strings.Compare(a.Permissions, b.Permissions)
 		case "modified":
 			switch {
 			case a.ModTime.Before(b.ModTime):

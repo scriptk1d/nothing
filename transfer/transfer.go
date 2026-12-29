@@ -9,6 +9,8 @@ package transfer
 import (
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -143,21 +145,42 @@ type Summary struct {
 	OverallPct float32
 }
 
-// Queue manages a reactive list of transfer/task jobs and UI filter state.
+// JobController abstracts authoritative transfer engine actions so UI controls can delegate
+// Pause/Resume/Cancel/Retry/ClearCompleted to a real backend instead of only mutating local state.
+type JobController interface {
+	Pause(id string) error
+	Resume(id string) error
+	Cancel(id string) error
+	Retry(id string) error
+	ClearCompleted() error
+}
+
+// Queue manages a thread-safe reactive list of transfer/task jobs and UI filter state.
 type Queue struct {
 	Jobs   *ui.Signal[[]Job]
 	Filter *ui.Signal[string] // "all", "active", "completed", "failed"
-	seq    int
+	mu     sync.Mutex
+	seq    atomic.Int64
 }
 
 // NewQueue creates an empty reactive transfer Queue.
 func NewQueue(initial ...Job) *Queue {
 	cp := make([]Job, len(initial))
 	copy(cp, initial)
-	return &Queue{
+	q := &Queue{
 		Jobs:   ui.NewSignalFunc(cp, nil),
 		Filter: ui.NewSignal("all"),
-		seq:    len(cp) + 1,
+	}
+	q.seq.Store(int64(len(cp) + 1))
+	return q
+}
+
+func (q *Queue) ensureInitLocked() {
+	if q.Jobs == nil {
+		q.Jobs = ui.NewSignalFunc([]Job{}, nil)
+	}
+	if q.Filter == nil {
+		q.Filter = ui.NewSignal("all")
 	}
 }
 
@@ -167,8 +190,7 @@ func (q *Queue) Enqueue(job Job) string {
 		return ""
 	}
 	if job.ID == "" {
-		q.seq++
-		job.ID = fmt.Sprintf("job-%d", q.seq)
+		job.ID = fmt.Sprintf("job-%d", q.seq.Add(1))
 	}
 	if job.Status == "" {
 		job.Status = StatusQueued
@@ -176,9 +198,12 @@ func (q *Queue) Enqueue(job Job) string {
 	if job.Direction == "" {
 		job.Direction = DirDownload
 	}
+	q.mu.Lock()
+	q.ensureInitLocked()
 	cur := q.Jobs.Peek()
 	next := append(append([]Job{}, cur...), job)
 	q.Jobs.Set(next)
+	q.mu.Unlock()
 	return job.ID
 }
 
@@ -186,6 +211,9 @@ func (q *Queue) mutate(id string, fn func(j *Job)) bool {
 	if q == nil || id == "" {
 		return false
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.ensureInitLocked()
 	cur := q.Jobs.Peek()
 	next := make([]Job, len(cur))
 	copy(next, cur)

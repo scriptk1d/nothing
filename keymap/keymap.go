@@ -235,7 +235,18 @@ func (r *Registry) Dispatch(mods ui.Modifiers, key ui.Key, handler func(actionID
 // BindShortcuts reactively registers all active shortcuts in r into the current MyGo
 // view scope via ui.Shortcut, automatically re-binding whenever user overrides change
 // and pausing shortcut execution while live key recording is active.
+// ShortcutOptions configures conditional gating for BindShortcutsWithOptions
+// (for example suppressing global shortcuts while a lockscreen or modal dialog is open).
+type ShortcutOptions struct {
+	Enabled func() bool
+}
+
 func (r *Registry) BindShortcuts(handler func(actionID string)) {
+	r.BindShortcutsWithOptions(handler, ShortcutOptions{})
+}
+
+// BindShortcutsWithOptions reactively binds all registry shortcuts with an optional Enabled gate.
+func (r *Registry) BindShortcutsWithOptions(handler func(actionID string), opts ShortcutOptions) {
 	if r == nil || handler == nil {
 		return
 	}
@@ -251,18 +262,19 @@ func (r *Registry) BindShortcuts(handler func(actionID string)) {
 			if !ok {
 				continue
 			}
-			ui.Shortcut(mods, key, func() {
-				if r.RecordingID.Peek() == "" {
-					handler(actID)
+			fire := func() {
+				if r.RecordingID.Peek() != "" {
+					return
 				}
-			})
+				if opts.Enabled != nil && !opts.Enabled() {
+					return
+				}
+				handler(actID)
+			}
+			ui.Shortcut(mods, key, fire)
 			if mods&ui.Ctrl != 0 {
 				cmdMods := (mods &^ ui.Ctrl) | ui.Cmd
-				ui.Shortcut(cmdMods, key, func() {
-					if r.RecordingID.Peek() == "" {
-						handler(actID)
-					}
-				})
+				ui.Shortcut(cmdMods, key, fire)
 			}
 		}
 	})
@@ -296,6 +308,11 @@ func Parse(raw string) (ui.Modifiers, ui.Key, bool) {
 	clean := strings.TrimSpace(raw)
 	if clean == "" {
 		return 0, 0, false
+	}
+	if clean == "+" {
+		clean = "plus"
+	} else if strings.HasSuffix(clean, "++") {
+		clean = strings.TrimSuffix(clean, "++") + "+plus"
 	}
 	parts := strings.Split(clean, "+")
 	var mods ui.Modifiers

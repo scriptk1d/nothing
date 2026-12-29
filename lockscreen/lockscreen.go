@@ -52,6 +52,78 @@ const (
 )
 
 // State holds reactive lock-screen signals, salted PBKDF2-HMAC-SHA256 digest, and brute-force cooldown state.
+// CredentialVerifier abstracts lockscreen credential storage and verification
+// (enabling OS keyrings, biometrics, PAM, or custom KDF backends).
+type CredentialVerifier interface {
+	Configured() bool
+	Set(secret string) error
+	Verify(secret string) (bool, error)
+	Clear()
+}
+
+// PBKDF2Verifier is the default pure-Go RFC 2898 PBKDF2-HMAC-SHA256 credential verifier.
+type PBKDF2Verifier struct {
+	Iterations int
+	mu         sync.Mutex
+	salt       []byte
+	hash       []byte
+}
+
+func (v *PBKDF2Verifier) iterCount() int {
+	if v.Iterations > 0 {
+		return v.Iterations
+	}
+	return 60_000
+}
+
+func (v *PBKDF2Verifier) Configured() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return len(v.hash) == 32 && len(v.salt) > 0
+}
+
+func (v *PBKDF2Verifier) Set(secret string) error {
+	if len(secret) < 1 {
+		return errors.New("lockscreen: password cannot be empty")
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	digest := pbkdf2SHA256([]byte(secret), salt, v.iterCount(), 32)
+	v.mu.Lock()
+	v.salt = salt
+	v.hash = digest
+	v.mu.Unlock()
+	return nil
+}
+
+func (v *PBKDF2Verifier) Verify(secret string) (bool, error) {
+	v.mu.Lock()
+	salt := append([]byte(nil), v.salt...)
+	hash := append([]byte(nil), v.hash...)
+	iter := v.iterCount()
+	v.mu.Unlock()
+	if len(hash) != 32 || len(salt) == 0 {
+		return false, nil
+	}
+	candidate := pbkdf2SHA256([]byte(secret), salt, iter, 32)
+	return subtle.ConstantTimeCompare(candidate, hash) == 1, nil
+}
+
+func (v *PBKDF2Verifier) Clear() {
+	v.mu.Lock()
+	for i := range v.salt {
+		v.salt[i] = 0
+	}
+	for i := range v.hash {
+		v.hash[i] = 0
+	}
+	v.salt = nil
+	v.hash = nil
+	v.mu.Unlock()
+}
+
 type State struct {
 	Locked            *ui.Signal[bool]
 	Stage             *ui.Signal[Stage]
@@ -64,10 +136,12 @@ type State struct {
 	ClockText         *ui.Signal[string]
 
 	// Optional callbacks for host applications.
+	Verifier   CredentialVerifier
 	OnLocked   func()
 	OnUnlocked func()
 
 	mu           sync.Mutex
+	unlockMu     sync.Mutex
 	salt         []byte
 	hash         []byte
 	lastActivity time.Time
@@ -99,21 +173,56 @@ func (st *State) now() time.Time {
 	return time.Now()
 }
 
+func (st *State) verifier() CredentialVerifier {
+	if st.Verifier != nil {
+		return st.Verifier
+	}
+	return nil
+}
+
+// Clear zeroes any stored credential material in memory.
+func (st *State) Clear() {
+	if st == nil {
+		return
+	}
+	if v := st.verifier(); v != nil {
+		v.Clear()
+	}
+	st.mu.Lock()
+	for i := range st.salt {
+		st.salt[i] = 0
+	}
+	for i := range st.hash {
+		st.hash[i] = 0
+	}
+	st.salt = nil
+	st.hash = nil
+	st.mu.Unlock()
+}
+
 // HasPassword reports whether a lock password has been configured.
 func (st *State) HasPassword() bool {
 	if st == nil {
 		return false
+	}
+	if v := st.verifier(); v != nil {
+		return v.Configured()
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return len(st.hash) == 32 && len(st.salt) > 0
 }
 
-// SetPassword stores a salted PBKDF2-HMAC-SHA256 digest (60,000 iterations) of pw.
+// SetPassword stores a salted PBKDF2-HMAC-SHA256 digest of pw without altering whitespace.
 func (st *State) SetPassword(pw string) error {
-	pw = strings.TrimSpace(pw)
+	if st == nil {
+		return errors.New("lockscreen: nil state")
+	}
 	if len(pw) < 1 {
 		return errors.New("lockscreen: password cannot be empty")
+	}
+	if v := st.verifier(); v != nil {
+		return v.Set(pw)
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
@@ -127,10 +236,14 @@ func (st *State) SetPassword(pw string) error {
 	return nil
 }
 
-// VerifyPassword checks pw against the stored salted PBKDF2-HMAC-SHA256 digest in constant time.
+// VerifyPassword checks pw against the configured verifier or stored PBKDF2-HMAC-SHA256 digest.
 func (st *State) VerifyPassword(pw string) bool {
 	if st == nil {
 		return false
+	}
+	if v := st.verifier(); v != nil {
+		ok, err := v.Verify(pw)
+		return err == nil && ok
 	}
 	st.mu.Lock()
 	salt := append([]byte(nil), st.salt...)
@@ -150,6 +263,7 @@ func (st *State) Lock() {
 	}
 	st.PasswordInput.Set("")
 	st.ConfirmInput.Set("")
+	st.RevealPassword.Set(false)
 	st.ErrorText.Set("")
 	st.ClockText.Set(st.now().Format("15:04:05"))
 	if st.HasPassword() {
@@ -181,8 +295,8 @@ func (st *State) RemainingCooldownSeconds() int {
 
 // SubmitSetup configures a first-time lock password from PasswordInput + ConfirmInput and engages StageLocked.
 func (st *State) SubmitSetup() bool {
-	pw := strings.TrimSpace(st.PasswordInput.Peek())
-	confirm := strings.TrimSpace(st.ConfirmInput.Peek())
+	pw := st.PasswordInput.Peek()
+	confirm := st.ConfirmInput.Peek()
 	if len(pw) < 4 {
 		st.ErrorText.Set("Password must be at least 4 characters")
 		return false
@@ -207,6 +321,8 @@ func (st *State) Unlock(pw string) bool {
 	if st == nil {
 		return false
 	}
+	st.unlockMu.Lock()
+	defer st.unlockMu.Unlock()
 	if rem := st.RemainingCooldownSeconds(); rem > 0 {
 		st.ErrorText.Set(fmt.Sprintf("Too many attempts. Try again in %ds.", rem))
 		return false
@@ -215,6 +331,7 @@ func (st *State) Unlock(pw string) bool {
 		st.FailedAttempts.Set(0)
 		st.CooldownUntilUnix.Set(0)
 		st.PasswordInput.Set("")
+		st.RevealPassword.Set(false)
 		st.ErrorText.Set("")
 		st.Locked.Set(false)
 		st.TouchActivity()
@@ -254,17 +371,18 @@ func (st *State) TouchActivity() {
 
 // CheckIdleTimeout engages Lock() if timeout > 0 and elapsed inactivity exceeds timeout.
 func (st *State) CheckIdleTimeout(timeout time.Duration) bool {
-	if st == nil || timeout <= 0 || st.Locked.Peek() {
+	if st == nil || timeout <= 0 {
 		return false
 	}
 	st.mu.Lock()
-	idle := st.now().Sub(st.lastActivity)
-	st.mu.Unlock()
-	if idle >= timeout {
-		st.Lock()
-		return true
+	if st.Locked.Peek() || st.now().Sub(st.lastActivity) < timeout {
+		st.mu.Unlock()
+		return false
 	}
-	return false
+	st.lastActivity = st.now()
+	st.mu.Unlock()
+	st.Lock()
+	return true
 }
 
 // Options customizes the visual appearance of Render.
@@ -287,75 +405,88 @@ func Render(st *State, opts Options) {
 		subtitle = "Enter your passphrase to resume."
 	}
 
-	ui.Show(st.Locked.Get, func() {
-		ui.Column().Style(
+	dialogOpen := ui.NewSignal(st.Locked.Peek())
+	ui.Effect(func() {
+		locked := st.Locked.Get()
+		if dialogOpen.Peek() != locked {
+			dialogOpen.Set(locked)
+		}
+	})
+	ui.Effect(func() {
+		// Re-assert modal dialog whenever Escape/backdrop attempts to dismiss while still locked.
+		if !dialogOpen.Get() && st.Locked.Peek() {
+			dialogOpen.Set(true)
+		}
+	})
+
+	ui.DialogBase(dialogOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(
 			s.Position(s.Absolute),
 			s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
-			s.ZIndex(9000),
+			s.ZIndex(9500),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Background(s.Palette.Background.Alpha(0.96)),
+			s.Background(s.Palette.Background),
+		)
+		panel.Role(ui.RoleDialog).Style(
+			s.Width(360),
+			s.Padding(22, 24),
+			s.Gap(12),
+			rad(8),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.BorderStrong),
+			s.Align(s.Center),
 		).Children(func() {
-			ui.Column().Style(
-				s.Width(360),
-				s.Padding(22, 24),
-				s.Gap(12),
-				rad(8),
-				s.Background(s.Palette.Surface),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.BorderStrong),
-				s.Align(s.Center),
-			).Children(func() {
-				ui.Dynamic(func() {
-					ui.Text(st.ClockText.Get()).Style(
-						s.Font("monospace"), s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent),
+			ui.Dynamic(func() {
+				ui.Text(st.ClockText.Get()).Style(
+					s.Font("monospace"), s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent),
+				)
+			})
+			ui.Text(title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+
+			ui.Dynamic(func() {
+				stage := st.Stage.Get()
+				if stage == StageSetup {
+					ui.Text("Set a lock passphrase (min 4 characters).").Style(
+						s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center),
 					)
-				})
-				ui.Text(title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-
-				ui.Dynamic(func() {
-					stage := st.Stage.Get()
-					if stage == StageSetup {
-						ui.Text("Set a lock passphrase (min 4 characters).").Style(
-							s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center),
-						)
-						renderPassInput(st.PasswordInput, st.RevealPassword, "New passphrase", "lock-setup-pw", func() {
-							st.SubmitSetup()
-						})
-						renderPassInput(st.ConfirmInput, st.RevealPassword, "Confirm passphrase", "lock-setup-confirm", func() {
-							st.SubmitSetup()
-						})
-						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-							ui.Button("Cancel").Style(
-								s.Height(28), s.Padding(0, 12), rad(4), s.FontSize(11.5),
-								s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-								s.TextColor(s.Palette.Text), s.Cursor(s.CursorPointer),
-							).OnClick(func() { st.Locked.Set(false) })
-							ui.Button("Set & Lock").Style(
-								s.Height(28), s.Padding(0, 14), rad(4), s.FontSize(11.5), s.FontWeight(s.Semibold),
-								s.Background(s.Palette.Accent), s.TextColor(s.Hex("#FFFFFF")), s.Cursor(s.CursorPointer),
-							).OnClick(func() { st.SubmitSetup() })
-						})
-					} else {
-						ui.Text(subtitle).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
-						renderPassInput(st.PasswordInput, st.RevealPassword, "Passphrase", "lock-unlock-pw", func() {
-							st.Unlock(st.PasswordInput.Peek())
-						})
-						ui.Button("Unlock").Style(
-							s.Width(s.Fill), s.Height(30), rad(4), s.FontSize(12), s.FontWeight(s.Semibold),
+					renderPassInput(st.PasswordInput, st.RevealPassword, "New passphrase", "lock-setup-pw", func() {
+						st.SubmitSetup()
+					})
+					renderPassInput(st.ConfirmInput, st.RevealPassword, "Confirm passphrase", "lock-setup-confirm", func() {
+						st.SubmitSetup()
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
+						ui.Button("Cancel").Style(
+							s.Height(28), s.Padding(0, 12), rad(4), s.FontSize(11.5),
+							s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							s.TextColor(s.Palette.Text), s.Cursor(s.CursorPointer),
+						).OnClick(func() { st.Locked.Set(false); st.TouchActivity() })
+						ui.Button("Set & Lock").Style(
+							s.Height(28), s.Padding(0, 14), rad(4), s.FontSize(11.5), s.FontWeight(s.Semibold),
 							s.Background(s.Palette.Accent), s.TextColor(s.Hex("#FFFFFF")), s.Cursor(s.CursorPointer),
-						).OnClick(func() {
-							st.Unlock(st.PasswordInput.Peek())
-						})
-					}
-				})
+						).OnClick(func() { st.SubmitSetup() })
+					})
+				} else {
+					ui.Text(subtitle).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
+					renderPassInput(st.PasswordInput, st.RevealPassword, "Passphrase", "lock-unlock-pw", func() {
+						st.Unlock(st.PasswordInput.Peek())
+					})
+					ui.Button("Unlock").Style(
+						s.Width(s.Fill), s.Height(30), rad(4), s.FontSize(12), s.FontWeight(s.Semibold),
+						s.Background(s.Palette.Accent), s.TextColor(s.Hex("#FFFFFF")), s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						st.Unlock(st.PasswordInput.Peek())
+					})
+				}
+			})
 
-				ui.Dynamic(func() {
-					errMsg := st.ErrorText.Get()
-					if errMsg != "" {
-						ui.Text(errMsg).Style(s.FontSize(11), s.TextColor(s.Hex("#EF4444")), s.TextAlign(s.Center))
-					}
-				})
+			ui.Dynamic(func() {
+				errMsg := st.ErrorText.Get()
+				if errMsg != "" {
+					ui.Text(errMsg).Style(s.FontSize(11), s.TextColor(s.Hex("#EF4444")), s.TextAlign(s.Center))
+				}
 			})
 		})
 	})
@@ -375,7 +506,12 @@ func renderPassInput(val *ui.Signal[string], reveal *ui.Signal[bool], placeholde
 				s.Width(0), s.Grow(1), s.Height(26), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.Text),
 			)
 		})
-		ui.Button("Show").KeepFocus().Style(
+		ui.Button(func() string {
+			if reveal.Get() {
+				return "Hide"
+			}
+			return "Show"
+		}).KeepFocus().Style(
 			s.Height(22), s.Padding(0, 6), rad(3), s.FontSize(10),
 			s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
 		).OnClick(func() {

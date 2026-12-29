@@ -141,73 +141,77 @@ func Accordion(items []AccordionItem, openKeys *ui.Signal[map[string]bool], opts
 		s.BorderColor(s.Palette.Border),
 		s.Overflow(s.Clip),
 	).Children(func() {
-		ui.Dynamic(func() {
-			openMap := openKeys.Get()
-			for idx, entry := range items {
-				it := entry
-				isOpen := openMap[it.ID]
-				isLast := idx == len(items)-1
+		for idx, entry := range items {
+			it := entry
+			isLast := idx == len(items)-1
+			isItemOpen := func() bool {
+				return openKeys.Get()[it.ID]
+			}
 
-				borderBot := float32(1)
-				if isLast && !isOpen {
-					borderBot = 0
-				}
-
-				ui.ButtonBase().
-					Label(it.Title).
-					OnClick(func() {
-						nowOpen := ToggleAccordionKey(openKeys, it.ID, opts.SingleExpand)
-						if opts.OnToggle != nil {
-							opts.OnToggle(it.ID, nowOpen)
+			ui.ButtonBase().
+				Label(it.Title).
+				OnClick(func() {
+					nowOpen := ToggleAccordionKey(openKeys, it.ID, opts.SingleExpand)
+					if opts.OnToggle != nil {
+						opts.OnToggle(it.ID, nowOpen)
+					}
+				}).
+				Style(
+					s.Width(s.Fill),
+					s.Padding(10, 12),
+					s.Gap(8),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Background(s.Palette.Surface),
+					s.Dynamic(func() s.Attr {
+						borderBot := float32(1)
+						if isLast && !isItemOpen() {
+							borderBot = 0
 						}
-					}).
-					Style(
-						s.Width(s.Fill),
-						s.Padding(10, 12),
-						s.Gap(8),
-						s.Align(s.Center),
-						s.Justify(s.SpaceBetween),
-						s.Background(s.Palette.Surface),
-						s.BorderWidth(0, 0, borderBot, 0),
-						s.BorderColor(s.Palette.Border),
-						s.Hover(s.Background(s.Palette.SurfaceHover)),
-						s.Cursor(s.CursorPointer),
-					).
-					Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0), s.Grow(1)).Children(func() {
+						return s.BorderWidth(0, 0, borderBot, 0)
+					}),
+					s.BorderColor(s.Palette.Border),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+					s.Cursor(s.CursorPointer),
+				).
+				Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0), s.Grow(1)).Children(func() {
+						ui.Dynamic(func() {
 							chev := svgChevronRight
-							if isOpen {
+							if isItemOpen() {
 								chev = svgChevronDown
 							}
 							ui.Icon(chev).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
-							if it.Icon != nil {
-								ui.Icon(it.Icon).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent), s.Shrink(0))
-							}
-							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
-								ui.Text(it.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
-								if it.Subtitle != "" {
-									ui.Text(it.Subtitle).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-								}
-							})
 						})
-						if it.Badge != "" {
-							ui.Text(it.Badge).Style(
-								s.FontSize(9.5),
-								s.FontWeight(s.Semibold),
-								s.TextColor(s.Palette.Accent),
-								s.Background(s.Palette.Accent.Alpha(0.14)),
-								s.Padding(1, 6),
-								rad(4),
-								s.Shrink(0),
-							)
+						if it.Icon != nil {
+							ui.Icon(it.Icon).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent), s.Shrink(0))
 						}
+						ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
+							ui.Text(it.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
+							if it.Subtitle != "" {
+								ui.Text(it.Subtitle).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							}
+						})
 					})
-
-				if isOpen && it.Body != nil {
-					bodyBorder := float32(1)
-					if isLast {
-						bodyBorder = 0
+					if it.Badge != "" {
+						ui.Text(it.Badge).Style(
+							s.FontSize(9.5),
+							s.FontWeight(s.Semibold),
+							s.TextColor(s.Palette.Accent),
+							s.Background(s.Palette.Accent.Alpha(0.14)),
+							s.Padding(1, 6),
+							rad(4),
+							s.Shrink(0),
+						)
 					}
+				})
+
+			if it.Body != nil {
+				bodyBorder := float32(1)
+				if isLast {
+					bodyBorder = 0
+				}
+				ui.Show(isItemOpen, func() {
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.Padding(10, 14),
@@ -216,9 +220,9 @@ func Accordion(items []AccordionItem, openKeys *ui.Signal[map[string]bool], opts
 						s.BorderWidth(0, 0, bodyBorder, 0),
 						s.BorderColor(s.Palette.Border),
 					).Children(it.Body)
-				}
+				})
 			}
-		})
+		}
 	})
 }
 

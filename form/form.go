@@ -137,6 +137,8 @@ type FieldSpec struct {
 	VisibleWhen func(values map[string]string) bool
 	// Validate optionally returns a human-readable error message when val is invalid.
 	Validate func(val string, values map[string]string) string
+	// Render optionally replaces the built-in control widget for custom field types.
+	Render func(st *State, f FieldSpec)
 }
 
 // Section groups related FieldSpecs into a card section or a Wizard step.
@@ -195,14 +197,46 @@ func NewState(schema Schema) *State {
 	return st
 }
 
+func (st *State) ensureInit() {
+	if st == nil {
+		return
+	}
+	if st.ActiveStep == nil {
+		st.ActiveStep = ui.NewSignal(0)
+	}
+	if st.SubmittedMsg == nil {
+		st.SubmittedMsg = ui.NewSignal("")
+	}
+	if st.Revision == nil {
+		st.Revision = ui.NewSignal(uint64(1))
+	}
+	if st.fields == nil {
+		st.fields = make(map[string]FieldSpec)
+	}
+	if st.values == nil {
+		st.values = make(map[string]*ui.Signal[string])
+	}
+	if st.errors == nil {
+		st.errors = make(map[string]*ui.Signal[string])
+	}
+	if st.defaults == nil {
+		st.defaults = make(map[string]string)
+	}
+}
+
 func (st *State) bump() {
 	if st != nil {
+		st.ensureInit()
 		st.Revision.Set(st.Revision.Peek() + 1)
 	}
 }
 
 // Signal returns the underlying reactive string signal for key (creating one if unknown).
 func (st *State) Signal(key string) *ui.Signal[string] {
+	if st == nil {
+		return ui.NewSignal("")
+	}
+	st.ensureInit()
 	if sig, ok := st.values[key]; ok {
 		return sig
 	}
@@ -214,6 +248,10 @@ func (st *State) Signal(key string) *ui.Signal[string] {
 
 // ErrorSignal returns the reactive validation error signal for key.
 func (st *State) ErrorSignal(key string) *ui.Signal[string] {
+	if st == nil {
+		return ui.NewSignal("")
+	}
+	st.ensureInit()
 	if sig, ok := st.errors[key]; ok {
 		return sig
 	}
@@ -324,7 +362,12 @@ func (st *State) ValidateField(key string) bool {
 			st.ErrorSignal(key).Set(f.Label + " must be a number")
 			return false
 		}
-		if (f.Min != 0 || f.Max != 0) && (num < f.Min || num > f.Max) {
+		if f.Min != 0 && f.Max == 0 {
+			if num < f.Min {
+				st.ErrorSignal(key).Set(fmt.Sprintf("%s must be at least %.0f", f.Label, f.Min))
+				return false
+			}
+		} else if (f.Min != 0 || f.Max != 0) && (num < f.Min || num > f.Max) {
 			st.ErrorSignal(key).Set(fmt.Sprintf("%s must be between %.0f and %.0f", f.Label, f.Min, f.Max))
 			return false
 		}
@@ -745,6 +788,10 @@ func renderFieldControl(st *State, f FieldSpec) {
 			}
 		})
 
+		if f.Render != nil {
+			f.Render(st, f)
+			return
+		}
 		switch f.Kind {
 		case FieldSegmented:
 			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Wrap(true)).Children(func() {
@@ -922,7 +969,9 @@ func renderFieldControl(st *State, f FieldSpec) {
 					cur = f.Min
 				}
 				next := cur + delta
-				if f.Min != 0 || f.Max != 0 {
+				if f.Min != 0 && f.Max == 0 {
+					next = max(f.Min, next)
+				} else if f.Min != 0 || f.Max != 0 {
 					next = max(f.Min, min(f.Max, next))
 				}
 				var formatted string

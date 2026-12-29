@@ -51,7 +51,7 @@ func ApplyPanelStyle(panel ui.Element, preferredW float32) {
 	}
 	panel.Role(ui.RoleDialog).Style(
 		s.Width(w),
-		s.MinWidth(300),
+		s.MinWidth(0),
 		s.MaxWidth(s.Percent(95)),
 		s.MaxHeight(s.Percent(92)),
 		s.Padding(16, 20),

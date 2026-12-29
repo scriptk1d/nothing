@@ -544,15 +544,29 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 			st.viewportH = r.H
 			if r.W > 100 && r.H > 100 {
 				compact := r.W < 780
-				if st.CompactCanvas.Peek() != compact {
-					st.CompactCanvas.Set(compact)
-				}
+				needCompact := st.CompactCanvas.Peek() != compact
 				dw := math.Abs(float64(r.W - st.lastFittedW))
 				dh := math.Abs(float64(r.H - st.lastFittedH))
-				if !st.userPannedOrZoomed && len(tree.Nodes) > 0 && (prevW <= 0 || prevH <= 0 || dw > 40 || dh > 40) {
+				needFit := !st.userPannedOrZoomed && len(tree.Nodes) > 0 && (prevW <= 0 || prevH <= 0 || dw > 40 || dh > 40)
+				if needFit {
 					st.lastFittedW = r.W
 					st.lastFittedH = r.H
-					st.FitToLayout(tree, cfg.ShowInspector && (st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != ""))
+				}
+				if needCompact || needFit {
+					showInsp := cfg.ShowInspector && (st.SelectedNodeID.Peek() != "" || st.SelectedEdgeID.Peek() != "")
+					applyViewport := func() {
+						if needCompact && st.CompactCanvas.Peek() != compact {
+							st.CompactCanvas.Set(compact)
+						}
+						if needFit {
+							st.FitToLayout(tree, showInsp)
+						}
+					}
+					if hostCtx := ui.Current(); hostCtx != nil {
+						hostCtx.Post(applyViewport)
+					} else {
+						applyViewport()
+					}
 				}
 			}
 

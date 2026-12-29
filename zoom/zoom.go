@@ -193,7 +193,7 @@ func (z *Controller) Reset() int {
 
 // PopulateMenu adds Zoom In / Out / Reset and preset items to a ui.Menu.
 func (z *Controller) PopulateMenu(m *ui.Menu) {
-	if z == nil || m == nil {
+	if z == nil || m == nil || z.Percent == nil {
 		return
 	}
 	cur := z.Percent.Peek()

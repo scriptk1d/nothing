@@ -89,9 +89,32 @@ type Result struct {
 	Candidates           []CandidateAsset
 	NeedsAssetChoice     bool
 	ChecksumsURL         string
+	SignatureURL         string
 	Env                  RuntimeEnv
 	CheckedAt            string
 	ErrorMessage         string
+}
+
+// Release represents a provider-agnostic software release record.
+type Release struct {
+	TagName     string
+	Name        string
+	Body        string
+	Draft       bool
+	Prerelease  bool
+	PublishedAt string
+	HTMLURL     string
+	Assets      []ReleaseAsset
+}
+
+// ReleaseProvider abstracts release discovery (GitHub Releases, GitLab, Gitea, S3/CDN, or custom APIs).
+type ReleaseProvider interface {
+	FetchReleases(ctx context.Context, channel Channel) ([]Release, error)
+}
+
+// ChecksumVerifier abstracts integrity and cryptographic signature verification for downloaded updates.
+type ChecksumVerifier interface {
+	Verify(ctx context.Context, localPath, assetName, sha256Hex string, res Result) (verified bool, err error)
 }
 
 // Config configures the target repository, endpoints, binary identity, and update channel.
@@ -118,6 +141,12 @@ type Config struct {
 	Client         *http.Client
 	// Ed25519PubKeyHex optionally enforces detached Ed25519 signature verification over SHA256SUMS.txt.
 	Ed25519PubKeyHex string
+	// Provider optionally replaces the default GitHub Releases HTTP fetcher.
+	Provider ReleaseProvider
+	// Verifier optionally replaces the default SHA-256 / Ed25519 verification logic.
+	Verifier ChecksumVerifier
+	// MaxDownloadBytes caps streamed update downloads (defaults to 512 MiB when <= 0).
+	MaxDownloadBytes int64
 }
 
 func (c Config) resolvedAppName() string {
@@ -184,7 +213,7 @@ func CheckLatest(ctx context.Context, currentVersion string, cfg Config) Result 
 	curNorm := NormalizeVersion(currentVersion)
 	nowText := time.Now().Format("15:04:05")
 
-	if apiURL == "" {
+	if cfg.Provider == nil && apiURL == "" {
 		return Result{
 			Status:         StatusError,
 			Channel:        ch,
@@ -229,6 +258,35 @@ func CheckLatest(ctx context.Context, currentVersion string, cfg Config) Result 
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultTimeout)
 		defer cancel()
+	}
+
+	if cfg.Provider != nil {
+		customReleases, provErr := cfg.Provider.FetchReleases(ctx, ch)
+		if provErr != nil {
+			return Result{
+				Status:         StatusError,
+				Channel:        ch,
+				CurrentVersion: curNorm,
+				HTMLURL:        releasesURL,
+				Env:            env,
+				CheckedAt:      nowText,
+				ErrorMessage:   provErr.Error(),
+			}
+		}
+		releases := make([]githubReleasePayload, 0, len(customReleases))
+		for _, r := range customReleases {
+			releases = append(releases, githubReleasePayload{
+				TagName:     r.TagName,
+				Name:        r.Name,
+				Body:        r.Body,
+				Draft:       r.Draft,
+				Prerelease:  r.Prerelease,
+				PublishedAt: r.PublishedAt,
+				HTMLURL:     r.HTMLURL,
+				Assets:      r.Assets,
+			})
+		}
+		return selectReleaseForChannel(releases, curNorm, ch, env, releasesURL, nowText, cfg.resolvedAppName())
 	}
 
 	httpClient := cfg.Client

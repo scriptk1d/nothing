@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 const maxPortableExtractBytes = int64(512 << 20) // 512 MiB cap against decompression bombs
@@ -156,6 +157,12 @@ func DownloadUpdate(
 	if err != nil {
 		return DownloadedUpdate{}, fmt.Errorf("updater: create temp dir: %w", err)
 	}
+	success := false
+	defer func() {
+		if !success {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
 	safeName := filepath.Base(strings.TrimSpace(cand.Asset.Name))
 	if safeName == "" || safeName == "." || safeName == "/" {
 		safeName = "update.bin"
@@ -194,6 +201,10 @@ func DownloadUpdate(
 	for {
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
+			if downloaded+int64(n) > maxPortableExtractBytes {
+				_ = f.Close()
+				return DownloadedUpdate{}, fmt.Errorf("updater: download exceeds maximum allowed size (%d bytes)", maxPortableExtractBytes)
+			}
 			if _, wErr := f.Write(buf[:n]); wErr != nil {
 				_ = f.Close()
 				return DownloadedUpdate{}, wErr
@@ -237,6 +248,11 @@ func DownloadUpdate(
 	gotHex := hex.EncodeToString(hasher.Sum(nil))
 	verified := false
 
+	requireSigned := strings.TrimSpace(ed25519PubKeyHex) != ""
+	if requireSigned && strings.TrimSpace(res.ChecksumsURL) == "" {
+		return DownloadedUpdate{}, errors.New("updater: Ed25519 verification is enabled but release has no ChecksumsURL")
+	}
+
 	if strings.TrimSpace(res.ChecksumsURL) != "" {
 		if onProgress != nil {
 			onProgress(DownloadProgress{
@@ -260,8 +276,11 @@ func DownloadUpdate(
 			return DownloadedUpdate{}, fmt.Errorf("updater: checksums fetch failed (HTTP %d)", mResp.StatusCode)
 		}
 
-		if strings.TrimSpace(ed25519PubKeyHex) != "" {
-			sigURL := res.ChecksumsURL + ".sig"
+		if requireSigned {
+			sigURL := strings.TrimSpace(res.SignatureURL)
+			if sigURL == "" {
+				sigURL = res.ChecksumsURL + ".sig"
+			}
 			sReq, sErr := http.NewRequestWithContext(ctx, http.MethodGet, sigURL, nil)
 			if sErr != nil {
 				return DownloadedUpdate{}, sErr
@@ -283,13 +302,15 @@ func DownloadUpdate(
 		sums := ParseSHA256Manifest(string(mBody))
 		if expected, ok := sums[safeName]; ok {
 			if subtle.ConstantTimeCompare([]byte(strings.ToLower(gotHex)), []byte(strings.ToLower(expected))) != 1 {
-				_ = os.Remove(destPath)
 				return DownloadedUpdate{}, fmt.Errorf("updater: SHA-256 mismatch for %s (got %s, expected %s)", safeName, gotHex, expected)
 			}
 			verified = true
+		} else if requireSigned {
+			return DownloadedUpdate{}, fmt.Errorf("updater: asset %q missing from signed SHA-256 manifest", safeName)
 		}
 	}
 
+	success = true
 	return DownloadedUpdate{
 		Version:        res.LatestVersion,
 		Asset:          cand.Asset,
@@ -361,7 +382,7 @@ func ApplyUpdate(ctx context.Context, dl DownloadedUpdate, opts ApplyOptions) (A
 		if opts.PrivilegedRunner == nil {
 			return ApplyResult{}, ErrElevationRequired
 		}
-		script := fmt.Sprintf("dpkg -i %q || apt-get install -f -y", dl.LocalPath)
+		script := fmt.Sprintf("dpkg -i %s || apt-get install -f -y", posixSingleQuote(dl.LocalPath))
 		if _, err := opts.PrivilegedRunner(ctx, script, opts.SudoPassword); err != nil {
 			return ApplyResult{}, err
 		}
@@ -375,7 +396,7 @@ func ApplyUpdate(ctx context.Context, dl DownloadedUpdate, opts ApplyOptions) (A
 		if opts.AllowDowngrade {
 			flag = "-Uvh --oldpackage"
 		}
-		script := fmt.Sprintf("rpm %s %q", flag, dl.LocalPath)
+		script := fmt.Sprintf("rpm %s %s", flag, posixSingleQuote(dl.LocalPath))
 		if _, err := opts.PrivilegedRunner(ctx, script, opts.SudoPassword); err != nil {
 			return ApplyResult{}, err
 		}
@@ -511,11 +532,19 @@ func extractBinaryFromZip(archivePath, preferredName, fallbackBase string) (stri
 
 	outDir := filepath.Dir(archivePath)
 	var firstCandidate string
+	remaining := int64(maxPortableExtractBytes)
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
+		mode := f.Mode()
+		if f.FileInfo().IsDir() || mode&os.ModeSymlink != 0 {
+			continue
+		}
+		if mode&os.ModeType != 0 && !mode.IsRegular() {
 			continue
 		}
 		base := filepath.Base(f.Name)
+		if base == "" || base == "." || base == ".." || base == "/" {
+			continue
+		}
 		match := matchesBinaryCandidate(base, preferredName, fallbackBase)
 		isExec := strings.HasSuffix(strings.ToLower(base), ".exe") || f.Mode()&0o111 != 0
 		if !match && (!isExec || firstCandidate != "") {
@@ -531,7 +560,8 @@ func extractBinaryFromZip(archivePath, preferredName, fallbackBase string) (stri
 			_ = rc.Close()
 			return "", err
 		}
-		_, cpErr := io.Copy(outF, io.LimitReader(rc, maxPortableExtractBytes))
+		nCopied, cpErr := io.Copy(outF, io.LimitReader(rc, remaining))
+		remaining -= nCopied
 		_ = rc.Close()
 		_ = outF.Close()
 		if cpErr != nil {
@@ -561,27 +591,56 @@ func matchesBinaryCandidate(base, preferred, fallback string) bool {
 
 // SpawnDetachedRelaunchAfterPIDExit starts a detached helper that waits briefly for pid to exit
 // and then launches binPath with args.
+func posixSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+func psEncodeUTF16LEBase64(script string) string {
+	u16 := utf16.Encode([]rune(script))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		buf[2*i] = byte(v)
+		buf[2*i+1] = byte(v >> 8)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
+func psDoubleQuoteLiteral(s string) string {
+	// Use base64-decoded UTF-8 strings inside PowerShell so arbitrary paths/args can never break quoting.
+	b64 := base64.StdEncoding.EncodeToString([]byte(s))
+	return fmt.Sprintf("[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('%s'))", b64)
+}
+
 func SpawnDetachedRelaunchAfterPIDExit(pid int, binPath string, args []string) error {
 	if strings.TrimSpace(binPath) == "" {
 		return errors.New("updater: relaunch binary path is empty")
 	}
 	if runtime.GOOS == "windows" {
-		psArgs := []string{
-			"-NoProfile", "-WindowStyle", "Hidden", "-Command",
-			fmt.Sprintf("try { Wait-Process -Id %d -Timeout 15 -ErrorAction SilentlyContinue } catch {}; Start-Process -FilePath '%s'",
-				pid, strings.ReplaceAll(binPath, "'", "''")),
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "try { Wait-Process -Id %d -Timeout 15 -ErrorAction SilentlyContinue } catch {}; ", pid)
+		fmt.Fprintf(&sb, "$bin = %s; ", psDoubleQuoteLiteral(binPath))
+		if len(args) > 0 {
+			sb.WriteString("$argList = @(")
+			for i, a := range args {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				sb.WriteString(psDoubleQuoteLiteral(a))
+			}
+			sb.WriteString("); Start-Process -FilePath $bin -ArgumentList $argList")
+		} else {
+			sb.WriteString("Start-Process -FilePath $bin")
 		}
-		cmd := exec.Command("powershell.exe", psArgs...)
+		encoded := psEncodeUTF16LEBase64(sb.String())
+		cmd := exec.Command("powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded)
 		detachSubprocess(cmd)
 		return cmd.Start()
 	}
-	argStr := ""
-	for _, a := range args {
-		argStr += " '" + strings.ReplaceAll(a, "'", "'\\''") + "'"
-	}
-	script := fmt.Sprintf("i=0; while kill -0 %d 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; exec '%s'%s",
-		pid, strings.ReplaceAll(binPath, "'", "'\\''"), argStr)
-	cmd := exec.Command("/bin/sh", "-c", script)
+	shScript := `pid="$1"; shift; i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; exec "$@"`
+	shArgs := make([]string, 0, 4+len(args))
+	shArgs = append(shArgs, "-c", shScript, "_", strconv.Itoa(pid), binPath)
+	shArgs = append(shArgs, args...)
+	cmd := exec.Command("/bin/sh", shArgs...)
 	detachSubprocess(cmd)
 	return cmd.Start()
 }
