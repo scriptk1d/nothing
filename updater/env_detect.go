@@ -275,10 +275,16 @@ func ClassifyAssetFormat(name string) (goos string, format PackageFormat, arch s
 	case strings.Contains(low, "universal"):
 		isUniversal = true
 		arch = "universal"
+	case strings.Contains(low, "loong64") || strings.Contains(low, "loongarch64"):
+		arch = "loong64"
+	case strings.Contains(low, "riscv64"):
+		arch = "riscv64"
 	case strings.Contains(low, "arm64") || strings.Contains(low, "aarch64"):
 		arch = "arm64"
 	case strings.Contains(low, "amd64") || strings.Contains(low, "x86_64") || strings.Contains(low, "x64"):
 		arch = "amd64"
+	case hasArchToken(low, "386") || hasArchToken(low, "i386") || hasArchToken(low, "i686") || hasArchToken(low, "x86"):
+		arch = "386"
 	}
 
 	switch {
@@ -315,6 +321,17 @@ func ClassifyAssetFormat(name string) (goos string, format PackageFormat, arch s
 		return "", FormatPortableTar, arch, isUniversal
 	}
 	return "", FormatUnknown, arch, isUniversal
+}
+
+func hasArchToken(low, token string) bool {
+	for _, part := range strings.FieldsFunc(low, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.'
+	}) {
+		if part == token {
+			return true
+		}
+	}
+	return false
 }
 
 // RankCandidateAssets filters and ranks release assets compatible with env.GOOS and env.GOARCH.

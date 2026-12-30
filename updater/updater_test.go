@@ -240,3 +240,50 @@ func TestUpdaterHeadlessCardAndBannerUI(t *testing.T) {
 		t.Fatal("expected RenderBanner notification")
 	}
 }
+
+func TestClassifyAndRankStrictArchitectures(t *testing.T) {
+	cases := []struct {
+		name     string
+		wantOS   string
+		wantArch string
+		wantUni  bool
+	}{
+		{"myl4uncher-v0.4.4-linux-loong64.tar.gz", "linux", "loong64", false},
+		{"app-v1.0.0-linux-loongarch64.tar.gz", "linux", "loong64", false},
+		{"app-v1.0.0-linux-riscv64.tar.gz", "linux", "riscv64", false},
+		{"app-v1.0.0-linux-386.tar.gz", "linux", "386", false},
+		{"app-v1.0.0-windows-386-setup.exe", "windows", "386", false},
+		{"app-v1.0.0-windows-i686-portable.zip", "windows", "386", false},
+		{"app-v1.0.0-macos-universal.dmg", "darwin", "universal", true},
+		{"app-v1.386.0-linux-amd64.tar.gz", "linux", "amd64", false},
+	}
+	for _, tc := range cases {
+		goos, _, arch, uni := ClassifyAssetFormat(tc.name)
+		if goos != tc.wantOS || arch != tc.wantArch || uni != tc.wantUni {
+			t.Fatalf("ClassifyAssetFormat(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.name, goos, arch, uni, tc.wantOS, tc.wantArch, tc.wantUni)
+		}
+	}
+
+	assets := []ReleaseAsset{
+		{Name: "app-v1.0.0-linux-amd64.tar.gz"},
+		{Name: "app-v1.0.0-linux-loong64.tar.gz"},
+		{Name: "app-v1.0.0-linux-riscv64.tar.gz"},
+		{Name: "app-v1.0.0-linux-386.tar.gz"},
+		{Name: "app-v1.0.0-linux-universal.tar.gz"},
+	}
+
+	for _, goarch := range []string{"amd64", "loong64", "riscv64", "386"} {
+		cands, _ := RankCandidateAssets(assets, RuntimeEnv{GOOS: "linux", GOARCH: goarch, Method: InstallPortable})
+		if len(cands) != 2 {
+			t.Fatalf("for linux/%s expected 2 candidates (exact + universal), got %d: %+v", goarch, len(cands), cands)
+		}
+		wantTop := "app-v1.0.0-linux-" + goarch + ".tar.gz"
+		if cands[0].Asset.Name != wantTop || !cands[0].Recommended {
+			t.Fatalf("for linux/%s expected top candidate %q, got %+v", goarch, wantTop, cands[0])
+		}
+		if cands[1].Asset.Name != "app-v1.0.0-linux-universal.tar.gz" || !cands[1].IsUniversal {
+			t.Fatalf("for linux/%s expected universal fallback second, got %+v", goarch, cands[1])
+		}
+	}
+}
