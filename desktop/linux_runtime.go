@@ -37,11 +37,33 @@ type LinuxDesktopEntryOptions struct {
 	Categories  string
 }
 
-type kwinRuleEntry struct {
+type waylandTarget struct {
+	x         int
+	y         int
+	width     int
+	height    int
+	keepAbove bool
+	valid     bool
+}
+
+type waylandAppliedRule struct {
 	pluginName string
+	dragPath   string
 	x          int
 	y          int
 	keepAbove  bool
+	valid      bool
+}
+
+type waylandWindowActor struct {
+	title   string
+	mu      sync.Mutex
+	execMu  sync.Mutex
+	desired waylandTarget
+	applied waylandAppliedRule
+	pending bool
+	running bool
+	dragCb  func(x, y int)
 }
 
 type kwinWaiter struct {
@@ -83,18 +105,10 @@ var (
 	kwinWaitersMu sync.Mutex
 	kwinWaiters   = map[string]*kwinWaiter{}
 
-	kwinRuleMu sync.Mutex
-	kwinRules  = map[string]kwinRuleEntry{}
-
-	waylandPlaceMu  sync.Mutex
-	waylandPlaceSeq = map[string]uint64{}
-
-	waylandMoveMu      sync.Mutex
-	waylandMoveTitle   string
-	waylandMoveX       int
-	waylandMoveY       int
-	waylandMovePending bool
-	waylandMoveRunning bool
+	waylandActorsMu   sync.Mutex
+	waylandActors     = map[string]*waylandWindowActor{}
+	kwinDragPathsMu   sync.Mutex
+	kwinDragPathTitle = map[string]string{}
 
 	cursorCacheMu sync.Mutex
 	cursorCacheX  int
@@ -214,10 +228,8 @@ func PrepareLinuxRuntime(entry ...LinuxDesktopEntryOptions) {
 	})
 }
 
-// UseFixedPanelCanvas reports whether the active Linux session runs on Wayland, where
-// xdg_toplevel surfaces recenter vertically on resize unless the OS surface maintains
-// a fixed transparent canvas height paired with dynamic input-region clipping.
-func UseFixedPanelCanvas() bool {
+// IsWaylandSession reports whether the active Linux display session runs on Wayland.
+func IsWaylandSession() bool {
 	if backend := strings.ToLower(strings.TrimSpace(os.Getenv("GDK_BACKEND"))); backend != "" {
 		if strings.HasPrefix(backend, "x11") {
 			return false
@@ -226,13 +238,14 @@ func UseFixedPanelCanvas() bool {
 			return true
 		}
 	}
-	return os.Getenv("WAYLAND_DISPLAY") != "" || strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland")
+	return strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY")) != "" ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("XDG_SESSION_TYPE")), "wayland")
 }
 
 // HasWaylandLayerShell reports whether gtk4-layer-shell (zwlr_layer_shell_v1)
 // is active for panel windows in the current Wayland session.
 func HasWaylandLayerShell() bool {
-	if !UseFixedPanelCanvas() {
+	if !IsWaylandSession() {
 		return false
 	}
 	layerShellOnce.Do(func() {
@@ -249,9 +262,9 @@ func HasWaylandLayerShell() bool {
 
 // NeedsWaylandCompositorMove reports whether panel windows run as Wayland
 // xdg_toplevel surfaces (without gtk4-layer-shell) on a compositor supporting
-// programmatic window placement (KDE Plasma KWin, Hyprland, or Sway).
+// deterministic programmatic placement (KDE Plasma KWin, Hyprland, or Sway).
 func NeedsWaylandCompositorMove() bool {
-	if !UseFixedPanelCanvas() || HasWaylandLayerShell() {
+	if !IsWaylandSession() || HasWaylandLayerShell() {
 		return false
 	}
 	compositorMoveOnce.Do(func() {
@@ -260,6 +273,19 @@ func NeedsWaylandCompositorMove() bool {
 		}
 	})
 	return compositorMoveSupported
+}
+
+// UseFixedPanelCanvas reports whether the active Linux Wayland session lacks both
+// gtk4-layer-shell and compositor placement APIs (such as unmanaged Mutter Wayland),
+// requiring a fixed transparent canvas height paired with input-region clipping.
+func UseFixedPanelCanvas() bool {
+	if !IsWaylandSession() {
+		return false
+	}
+	if HasWaylandLayerShell() || NeedsWaylandCompositorMove() {
+		return false
+	}
+	return true
 }
 
 // RegisterLinuxIconTheme registers iconsRoot with the active GTK4 display icon theme
@@ -381,6 +407,36 @@ func onGDBusFilterMessage(conn, msg, incoming, _ uintptr) uintptr {
 		return msg
 	}
 	path := cPtrStr(fnGDBusMsgGetPath(msg))
+	if strings.HasPrefix(path, "/io/nothing/KWinDrag_") {
+		member := cPtrStr(fnGDBusMsgGetMember(msg))
+		if member == "ReportDrag" {
+			var sx, sy string
+			if body := fnGDBusMsgGetBody(msg); body != 0 {
+				c0 := fnGVariantGetChildValue(body, 0)
+				c1 := fnGVariantGetChildValue(body, 1)
+				if c0 != 0 {
+					sx = cPtrStr(fnGVariantGetString(c0, 0))
+					fnGVariantUnref(c0)
+				}
+				if c1 != 0 {
+					sy = cPtrStr(fnGVariantGetString(c1, 0))
+					fnGVariantUnref(c1)
+				}
+			}
+			if reply := fnGDBusMsgNewMethodReply(msg); reply != 0 {
+				fnGDBusConnSendMessage(conn, reply, 0, 0, 0)
+				fnGObjectUnref(reply)
+			}
+			fnGObjectUnref(msg)
+			px, errX := strconv.Atoi(strings.TrimSpace(sx))
+			py, errY := strconv.Atoi(strings.TrimSpace(sy))
+			if errX == nil && errY == nil {
+				dispatchKWinUserDrag(path, px, py)
+			}
+			return 0
+		}
+		return msg
+	}
 	if !strings.HasPrefix(path, "/io/nothing/KWinCb_") {
 		return msg
 	}
@@ -699,7 +755,7 @@ func cleanupStaleKDEGlobalAccelComponents(canonicalSlug string) {
 // application's own settings UI on Linux Wayland, allowing the subsequent portal
 // BindShortcuts call to apply the new preferred_trigger cleanly.
 func ResetLinuxPortalShortcut(slug, shortcutID string) {
-	if !UseFixedPanelCanvas() {
+	if !IsWaylandSession() {
 		return
 	}
 	slug = strings.ToLower(strings.TrimSpace(slug))
@@ -718,58 +774,188 @@ func ResetLinuxPortalShortcut(slug, shortcutID string) {
 	}
 }
 
-func hasMatchingKWinRule(windowTitle string, x, y int, keepAbove bool) (hasRule bool, matches bool) {
-	kwinRuleMu.Lock()
-	cur, exists := kwinRules[windowTitle]
-	kwinRuleMu.Unlock()
-	if !exists || cur.pluginName == "" {
-		return false, false
+func getWaylandActor(windowTitle string) *waylandWindowActor {
+	waylandActorsMu.Lock()
+	defer waylandActorsMu.Unlock()
+	act := waylandActors[windowTitle]
+	if act == nil {
+		act = &waylandWindowActor{title: windowTitle}
+		waylandActors[windowTitle] = act
 	}
-	return true, cur.x == x && cur.y == y && cur.keepAbove == keepAbove
+	return act
 }
 
-// PrimeWaylandPlacementRule ensures the compositor's persistent windowAdded placement
-// rule matches (x, y, keepAbove) before a hidden panel window maps, avoiding a transient
-// center frame while returning in nanoseconds when the rule already matches.
-func PrimeWaylandPlacementRule(windowTitle string, x, y int, keepAbove bool) {
+func dispatchKWinUserDrag(dragPath string, x, y int) {
+	kwinDragPathsMu.Lock()
+	title, ok := kwinDragPathTitle[dragPath]
+	kwinDragPathsMu.Unlock()
+	if !ok || title == "" {
+		return
+	}
+	act := getWaylandActor(title)
+	act.mu.Lock()
+	if act.applied.dragPath != dragPath {
+		act.mu.Unlock()
+		return
+	}
+	act.applied.x = x
+	act.applied.y = y
+	act.desired.x = x
+	act.desired.y = y
+	cb := act.dragCb
+	act.mu.Unlock()
+	if cb != nil {
+		RunOnMain(func() {
+			cb(x, y)
+		})
+	}
+}
+
+// OnWaylandPanelDragged registers a callback invoked on the main UI thread when the user
+// finishes an interactive window drag on a Wayland compositor-managed panel surface.
+func OnWaylandPanelDragged(windowTitle string, fn func(x, y int)) {
+	if windowTitle == "" {
+		return
+	}
+	act := getWaylandActor(windowTitle)
+	act.mu.Lock()
+	act.dragCb = fn
+	act.mu.Unlock()
+}
+
+// EnsureWaylandPanelRule synchronously guarantees that the Wayland compositor holds an
+// active windowAdded placement rule matching (x, y, keepAbove) BEFORE a hidden panel
+// window maps, returning in nanoseconds when the active rule already matches.
+func EnsureWaylandPanelRule(windowTitle string, x, y, width, height int, keepAbove bool) {
 	if !NeedsWaylandCompositorMove() || windowTitle == "" {
 		return
 	}
-	if _, matches := hasMatchingKWinRule(windowTitle, x, y, keepAbove); matches {
+	act := getWaylandActor(windowTitle)
+	act.mu.Lock()
+	if !act.pending && act.applied.valid && act.applied.x == x && act.applied.y == y && act.applied.keepAbove == keepAbove {
+		act.mu.Unlock()
 		return
 	}
+	target := waylandTarget{
+		x:         x,
+		y:         y,
+		width:     max(width, 1),
+		height:    max(height, 1),
+		keepAbove: keepAbove,
+		valid:     true,
+	}
+	act.desired = target
+	act.pending = false
+	act.mu.Unlock()
+
 	done := make(chan struct{}, 1)
 	go func() {
-		_, _ = applyAndVerifyWaylandPlacement(windowTitle, x, y, keepAbove)
+		act.execMu.Lock()
+		act.applyTargetLocked(target)
+		act.execMu.Unlock()
 		done <- struct{}{}
 	}()
 	select {
 	case <-done:
-	case <-time.After(75 * time.Millisecond):
+	case <-time.After(350 * time.Millisecond):
 	}
 }
 
-// SyncWaylandPlacementRule pre-registers or updates a compositor placement rule so
-// future remaps of windowTitle land directly at (x, y) on frame 0 without center flashing.
-func SyncWaylandPlacementRule(windowTitle string, x, y int, keepAbove bool) {
+// UpdateWaylandPanelPosition coalesces live panel coordinate updates (such as interactive
+// Settings slider drags or position mode switches) through a single ordered worker per
+// window so intermediate ticks never backlog D-Bus or race out of order.
+func UpdateWaylandPanelPosition(windowTitle string, x, y, width, height int, keepAbove bool) {
 	if !NeedsWaylandCompositorMove() || windowTitle == "" {
 		return
 	}
-	hasRule, matches := hasMatchingKWinRule(windowTitle, x, y, keepAbove)
-	if matches {
+	act := getWaylandActor(windowTitle)
+	act.mu.Lock()
+	if !act.pending && !act.running && act.applied.valid && act.applied.x == x && act.applied.y == y && act.applied.keepAbove == keepAbove {
+		act.mu.Unlock()
 		return
 	}
-	if !hasRule {
-		PrimeWaylandPlacementRule(windowTitle, x, y, keepAbove)
+	act.desired = waylandTarget{
+		x:         x,
+		y:         y,
+		width:     max(width, 1),
+		height:    max(height, 1),
+		keepAbove: keepAbove,
+		valid:     true,
+	}
+	act.pending = true
+	if act.running {
+		act.mu.Unlock()
 		return
 	}
+	act.running = true
+	act.mu.Unlock()
+
 	go func() {
-		_, _ = applyAndVerifyWaylandPlacement(windowTitle, x, y, keepAbove)
+		for {
+			act.mu.Lock()
+			if !act.pending {
+				act.running = false
+				act.mu.Unlock()
+				return
+			}
+			target := act.desired
+			act.pending = false
+			act.mu.Unlock()
+
+			act.execMu.Lock()
+			act.applyTargetLocked(target)
+			act.execMu.Unlock()
+		}
 	}()
 }
 
-// PlaceWaylandWindowAsync ensures windowTitle's compositor placement rule and mapped
-// surface coordinates are positioned at (x, y) before invoking onReady.
+func (act *waylandWindowActor) applyTargetLocked(target waylandTarget) {
+	if !target.valid {
+		return
+	}
+	act.mu.Lock()
+	prevPlugin := act.applied.pluginName
+	prevDragPath := act.applied.dragPath
+	act.mu.Unlock()
+
+	if plugin, dragPath, ok := installKWinPanelRule(act.title, prevPlugin, prevDragPath, target); ok {
+		act.mu.Lock()
+		// Only record as applied if a newer EnsureWaylandPanelRule has not already superseded us.
+		act.applied = waylandAppliedRule{
+			pluginName: plugin,
+			dragPath:   dragPath,
+			x:          target.x,
+			y:          target.y,
+			keepAbove:  target.keepAbove,
+			valid:      true,
+		}
+		act.mu.Unlock()
+		return
+	}
+
+	if applyHyprlandPlacement(act.title, target) || applySwayPlacement(act.title, target) {
+		act.mu.Lock()
+		act.applied = waylandAppliedRule{
+			x:         target.x,
+			y:         target.y,
+			keepAbove: target.keepAbove,
+			valid:     true,
+		}
+		act.mu.Unlock()
+	}
+}
+
+// PrimeWaylandPlacementRule synchronously primes the compositor windowAdded rule for (x, y).
+func PrimeWaylandPlacementRule(windowTitle string, x, y int, keepAbove bool) {
+	EnsureWaylandPanelRule(windowTitle, x, y, 720, 56, keepAbove)
+}
+
+// SyncWaylandPlacementRule asynchronously updates or primes the compositor placement rule for (x, y).
+func SyncWaylandPlacementRule(windowTitle string, x, y int, keepAbove bool) {
+	UpdateWaylandPanelPosition(windowTitle, x, y, 720, 56, keepAbove)
+}
+
+// PlaceWaylandWindowAsync updates the compositor placement rule for (x, y) and invokes onReady.
 func PlaceWaylandWindowAsync(windowTitle string, x, y int, keepAbove bool, onReady func()) {
 	if !NeedsWaylandCompositorMove() || windowTitle == "" {
 		if onReady != nil {
@@ -777,48 +963,39 @@ func PlaceWaylandWindowAsync(windowTitle string, x, y int, keepAbove bool, onRea
 		}
 		return
 	}
-
-	waylandPlaceMu.Lock()
-	waylandPlaceSeq[windowTitle]++
-	seq := waylandPlaceSeq[windowTitle]
-	waylandPlaceMu.Unlock()
-
-	isCurrent := func() bool {
-		waylandPlaceMu.Lock()
-		cur := waylandPlaceSeq[windowTitle]
-		waylandPlaceMu.Unlock()
-		return cur == seq
-	}
-
 	go func() {
-		for attempt := 0; attempt < 6; attempt++ {
-			if !isCurrent() {
-				return
-			}
-			placed, ok := applyAndVerifyWaylandPlacement(windowTitle, x, y, keepAbove)
-			if !ok || placed {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if isCurrent() && onReady != nil {
+		EnsureWaylandPanelRule(windowTitle, x, y, 720, 56, keepAbove)
+		if onReady != nil {
 			onReady()
 		}
 	}()
 }
 
+// MoveWaylandWindow moves a mapped Wayland xdg_toplevel window to global screen coordinates (x, y).
+func MoveWaylandWindow(windowTitle string, x, y int) {
+	UpdateWaylandPanelPosition(windowTitle, x, y, 720, 56, true)
+}
+
 // CleanupWaylandPlacement unloads any persistent compositor placement scripts registered
 // by this process before application shutdown.
 func CleanupWaylandPlacement() {
-	kwinRuleMu.Lock()
-	plugins := make([]string, 0, len(kwinRules))
-	for k, entry := range kwinRules {
-		if entry.pluginName != "" {
-			plugins = append(plugins, entry.pluginName)
+	waylandActorsMu.Lock()
+	var plugins []string
+	for k, act := range waylandActors {
+		act.mu.Lock()
+		if act.applied.pluginName != "" {
+			plugins = append(plugins, act.applied.pluginName)
 		}
-		delete(kwinRules, k)
+		if act.applied.dragPath != "" {
+			kwinDragPathsMu.Lock()
+			delete(kwinDragPathTitle, act.applied.dragPath)
+			kwinDragPathsMu.Unlock()
+		}
+		act.applied = waylandAppliedRule{}
+		act.mu.Unlock()
+		delete(waylandActors, k)
 	}
-	kwinRuleMu.Unlock()
+	waylandActorsMu.Unlock()
 
 	if len(plugins) == 0 {
 		return
@@ -832,51 +1009,51 @@ func CleanupWaylandPlacement() {
 	}
 }
 
-func applyAndVerifyWaylandPlacement(windowTitle string, x, y int, keepAbove bool) (placed bool, ok bool) {
-	if placed, ok := installOrVerifyKWinPlacement(windowTitle, x, y, keepAbove); ok {
-		return placed, true
+func applyHyprlandPlacement(windowTitle string, target waylandTarget) bool {
+	if !hasHyprlandIPC() {
+		return false
 	}
-	if hasHyprlandIPC() {
-		bin, err := exec.LookPath("hyprctl")
-		if err != nil {
-			return false, false
-		}
-		esc := regexpEscape(windowTitle)
-		batch := fmt.Sprintf(
-			"keyword windowrulev2 float,title:^%s$ ; keyword windowrulev2 move exact %d %d,title:^%s$",
-			esc, x, y, esc,
-		)
-		if keepAbove {
-			batch += fmt.Sprintf(" ; keyword windowrulev2 pin,title:^%s$", esc)
-		}
-		batch += fmt.Sprintf(" ; dispatch movewindowpixel exact %d %d,title:^%s$", x, y, esc)
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		_ = exec.CommandContext(ctx, bin, "--batch", batch).Run()
-		cancel()
-		_, _, found := queryHyprlandWindowPos(bin, windowTitle)
-		return found, true
+	bin, err := exec.LookPath("hyprctl")
+	if err != nil {
+		return false
 	}
-	if hasSwayIPC() {
-		bin, err := exec.LookPath("swaymsg")
-		if err != nil {
-			return false, false
-		}
-		stickyMode := "disable"
-		if keepAbove {
-			stickyMode = "enable"
-		}
-		ruleCmd := fmt.Sprintf(`for_window [title=%q] floating enable, sticky %s, move position %d px %d px`, windowTitle, stickyMode, x, y)
-		ctx1, cancel1 := context.WithTimeout(context.Background(), 180*time.Millisecond)
-		_ = exec.CommandContext(ctx1, bin, ruleCmd).Run()
-		cancel1()
+	esc := regexpEscape(windowTitle)
+	batch := fmt.Sprintf(
+		"keyword windowrulev2 float,title:^%s$ ; keyword windowrulev2 move exact %d %d,title:^%s$",
+		esc, target.x, target.y, esc,
+	)
+	if target.keepAbove {
+		batch += fmt.Sprintf(" ; keyword windowrulev2 pin,title:^%s$", esc)
+	}
+	batch += fmt.Sprintf(" ; dispatch movewindowpixel exact %d %d,title:^%s$", target.x, target.y, esc)
+	ctx, cancel := context.WithTimeout(context.Background(), 220*time.Millisecond)
+	_ = exec.CommandContext(ctx, bin, "--batch", batch).Run()
+	cancel()
+	return true
+}
 
-		moveCmd := fmt.Sprintf(`[title=%q] floating enable, sticky %s, move position %d px %d px`, windowTitle, stickyMode, x, y)
-		ctx2, cancel2 := context.WithTimeout(context.Background(), 180*time.Millisecond)
-		err = exec.CommandContext(ctx2, bin, moveCmd).Run()
-		cancel2()
-		return err == nil, true
+func applySwayPlacement(windowTitle string, target waylandTarget) bool {
+	if !hasSwayIPC() {
+		return false
 	}
-	return false, false
+	bin, err := exec.LookPath("swaymsg")
+	if err != nil {
+		return false
+	}
+	stickyMode := "disable"
+	if target.keepAbove {
+		stickyMode = "enable"
+	}
+	ruleCmd := fmt.Sprintf(`for_window [title=%q] floating enable, sticky %s, move position %d px %d px`, windowTitle, stickyMode, target.x, target.y)
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 180*time.Millisecond)
+	_ = exec.CommandContext(ctx1, bin, ruleCmd).Run()
+	cancel1()
+
+	moveCmd := fmt.Sprintf(`[title=%q] floating enable, sticky %s, move position %d px %d px`, windowTitle, stickyMode, target.x, target.y)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 180*time.Millisecond)
+	_ = exec.CommandContext(ctx2, bin, moveCmd).Run()
+	cancel2()
+	return true
 }
 
 // SetWaylandWindowKeepAbove applies compositor-level always-on-top ("keepAbove" / "pin")
@@ -908,42 +1085,6 @@ func SetWaylandWindowKeepAbove(windowTitle string, keepAbove bool) {
 				}
 				_ = exec.CommandContext(ctx, bin, fmt.Sprintf(`[title=%q] sticky %s`, windowTitle, mode)).Run()
 			}
-		}
-	}()
-}
-
-// MoveWaylandWindow moves a mapped Wayland xdg_toplevel window to global screen coordinates (x, y)
-// on KDE Plasma KWin 5/6, Hyprland, and Sway when gtk4-layer-shell is not active.
-func MoveWaylandWindow(windowTitle string, x, y int) {
-	if !NeedsWaylandCompositorMove() || windowTitle == "" {
-		return
-	}
-	waylandMoveMu.Lock()
-	waylandMoveTitle = windowTitle
-	waylandMoveX = x
-	waylandMoveY = y
-	waylandMovePending = true
-	if waylandMoveRunning {
-		waylandMoveMu.Unlock()
-		return
-	}
-	waylandMoveRunning = true
-	waylandMoveMu.Unlock()
-
-	go func() {
-		for {
-			waylandMoveMu.Lock()
-			if !waylandMovePending {
-				waylandMoveRunning = false
-				waylandMoveMu.Unlock()
-				return
-			}
-			title := waylandMoveTitle
-			tx, ty := waylandMoveX, waylandMoveY
-			waylandMovePending = false
-			waylandMoveMu.Unlock()
-
-			_, _ = applyAndVerifyWaylandPlacement(title, tx, ty, true)
 		}
 	}()
 }
@@ -1009,19 +1150,26 @@ func queryHyprlandWindowPos(bin, windowTitle string) (int, int, bool) {
 // QueryWaylandCursorPos queries the global pointer position from the Wayland compositor,
 // caching results briefly so rapid layout passes stay fast.
 func QueryWaylandCursorPos() (int, int, bool) {
-	if !UseFixedPanelCanvas() {
+	if !IsWaylandSession() {
 		return 0, 0, false
 	}
 	cursorCacheMu.Lock()
-	if !cursorCacheAt.IsZero() && time.Since(cursorCacheAt) < 75*time.Millisecond {
+	if !cursorCacheAt.IsZero() && time.Since(cursorCacheAt) < 60*time.Millisecond {
 		x, y, ok := cursorCacheX, cursorCacheY, cursorCacheOK
 		cursorCacheMu.Unlock()
 		return x, y, ok
 	}
 	cursorCacheMu.Unlock()
+	return QueryWaylandCursorPosFresh()
+}
 
+// QueryWaylandCursorPosFresh queries the live global pointer position from the Wayland
+// compositor bypassing the short-lived cache, and refreshes the cache with the result.
+func QueryWaylandCursorPosFresh() (int, int, bool) {
+	if !IsWaylandSession() {
+		return 0, 0, false
+	}
 	x, y, ok := queryWaylandCursorPosUncached()
-
 	cursorCacheMu.Lock()
 	cursorCacheX, cursorCacheY, cursorCacheOK = x, y, ok
 	cursorCacheAt = time.Now()
@@ -1102,7 +1250,7 @@ const kwinKeepAboveJSTemplate = `(function () {
     if (!w || w.deleted) continue;
     if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
     var cap = String(w.caption || "");
-    if (cap === TARGET_TITLE || cap.indexOf(TARGET_TITLE) === 0) {
+    if (cap === TARGET_TITLE || cap.indexOf(TARGET_TITLE + " <") === 0) {
       try { w.keepAbove = KEEP_ABOVE; } catch (e) {}
       break;
     }
@@ -1111,37 +1259,40 @@ const kwinKeepAboveJSTemplate = `(function () {
 })();
 `
 
-const kwinPersistentRuleJSTemplate = `(function () {
+const kwinPanelRuleJSTemplate = `(function () {
   var SERVICE = %q;
-  var PATH = %q;
+  var CB_PATH = %q;
+  var DRAG_PATH = %q;
   var IFACE = %q;
   var SELF_PID = %d;
   var TARGET_TITLE = %q;
-  var TARGET_X = %d;
-  var TARGET_Y = %d;
-  var KEEP_ABOVE = %v;
-  function applyPanelFlags(w) {
+  var state = { x: %d, y: %d, w: %d, h: %d, keepAbove: %v };
+
+  function matchesTarget(w) {
+    if (!w || w.deleted) return false;
+    if (w.moveable === false || w.specialWindow === true) return false;
+    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) return false;
+    var cap = String(w.caption || "");
+    return cap === TARGET_TITLE || cap.indexOf(TARGET_TITLE + " <") === 0;
+  }
+
+  function applyFlags(w) {
     try { w.skipTaskbar = true; } catch (e) {}
     try { w.skipPager = true; } catch (e) {}
     try { w.skipSwitcher = true; } catch (e) {}
     try { w.onAllDesktops = true; } catch (e) {}
-    if (KEEP_ABOVE) {
-      try { w.keepAbove = true; } catch (e) {}
-    }
+    try { w.keepAbove = state.keepAbove; } catch (e) {}
   }
-  function place(w) {
-    if (!w || w.deleted) return false;
-    if (w.moveable === false || w.specialWindow === true) return false;
-    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) return false;
-    if (String(w.caption || "") !== TARGET_TITLE) return false;
-    applyPanelFlags(w);
+
+  function snapWindow(w) {
+    applyFlags(w);
     var fg = w.frameGeometry || w.geometry;
-    if (!fg || !(fg.width > 1 && fg.height > 1)) {
-      return false;
-    }
+    var curW = (fg && fg.width > 1) ? fg.width : state.w;
+    var curH = (fg && fg.height > 1) ? fg.height : state.h;
+    if (!(curW > 1 && curH > 1)) return false;
     try {
-      if (Math.round(fg.x) !== TARGET_X || Math.round(fg.y) !== TARGET_Y) {
-        var rect = { x: TARGET_X, y: TARGET_Y, width: fg.width, height: fg.height };
+      if (!fg || Math.round(fg.x) !== state.x || Math.round(fg.y) !== state.y) {
+        var rect = { x: state.x, y: state.y, width: curW, height: curH };
         try {
           w.frameGeometry = rect;
         } catch (e1) {
@@ -1151,89 +1302,94 @@ const kwinPersistentRuleJSTemplate = `(function () {
     } catch (e) {}
     return true;
   }
+
+  function bindDragReporter(w) {
+    if (w.interactiveMoveResizeFinished && w.interactiveMoveResizeFinished.connect) {
+      w.interactiveMoveResizeFinished.connect(function () {
+        if (!w || w.deleted) return;
+        var fg = w.frameGeometry || w.geometry;
+        if (fg && typeof fg.x === "number" && typeof fg.y === "number") {
+          state.x = Math.round(fg.x);
+          state.y = Math.round(fg.y);
+          callDBus(SERVICE, DRAG_PATH, IFACE, "ReportDrag", String(state.x), String(state.y));
+        }
+      });
+    }
+  }
+
   var placed = 0;
   var list = workspace.stackingOrder;
   if (!list) {
     list = workspace.windowList ? workspace.windowList() : (workspace.clientList ? workspace.clientList() : []);
   }
   for (var i = list.length - 1; i >= 0; i--) {
-    if (place(list[i])) {
-      placed = 1;
-      break;
+    var existing = list[i];
+    if (matchesTarget(existing)) {
+      if (snapWindow(existing)) {
+        placed = 1;
+      }
+      bindDragReporter(existing);
     }
   }
+
   var onAdded = function (w) {
     if (!w || w.deleted) return;
     if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) return;
-    var settled = place(w);
-    if (settled) return;
-    var retry = function () {
-      if (settled || !w || w.deleted) return;
-      if (place(w)) {
-        settled = true;
+
+    var guardUntil = Date.now() + 260;
+    var dragging = false;
+    var guarding = false;
+    var dragBound = false;
+
+    var disconnectGuard = function () {
+      try { if (w.frameGeometryChanged && w.frameGeometryChanged.disconnect) w.frameGeometryChanged.disconnect(enforce); } catch (e) {}
+      try { if (w.bufferGeometryChanged && w.bufferGeometryChanged.disconnect) w.bufferGeometryChanged.disconnect(enforce); } catch (e) {}
+      try { if (w.captionChanged && w.captionChanged.disconnect) w.captionChanged.disconnect(enforce); } catch (e) {}
+    };
+
+    var enforce = function () {
+      if (guarding || !w || w.deleted) return;
+      if (dragging || w.move || Date.now() > guardUntil) {
+        disconnectGuard();
+        return;
+      }
+      if (!matchesTarget(w)) return;
+      if (!dragBound) {
+        dragBound = true;
+        if (w.interactiveMoveResizeStarted && w.interactiveMoveResizeStarted.connect) {
+          w.interactiveMoveResizeStarted.connect(function () {
+            dragging = true;
+            disconnectGuard();
+          });
+        }
+        bindDragReporter(w);
+      }
+      guarding = true;
+      try {
+        snapWindow(w);
+      } finally {
+        guarding = false;
       }
     };
-    if (w.captionChanged && w.captionChanged.connect) {
-      w.captionChanged.connect(retry);
-    }
+
     if (w.frameGeometryChanged && w.frameGeometryChanged.connect) {
-      w.frameGeometryChanged.connect(retry);
+      w.frameGeometryChanged.connect(enforce);
     }
+    if (w.bufferGeometryChanged && w.bufferGeometryChanged.connect) {
+      w.bufferGeometryChanged.connect(enforce);
+    }
+    if (w.captionChanged && w.captionChanged.connect) {
+      w.captionChanged.connect(enforce);
+    }
+    enforce();
   };
+
   if (workspace.windowAdded && workspace.windowAdded.connect) {
     workspace.windowAdded.connect(onAdded);
   } else if (workspace.clientAdded && workspace.clientAdded.connect) {
     workspace.clientAdded.connect(onAdded);
   }
-  callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(placed), "0");
-})();
-`
-
-const kwinMoveVerifyJSTemplate = `(function () {
-  var SERVICE = %q;
-  var PATH = %q;
-  var IFACE = %q;
-  var SELF_PID = %d;
-  var TARGET_TITLE = %q;
-  var TARGET_X = %d;
-  var TARGET_Y = %d;
-  var KEEP_ABOVE = %v;
-  var placed = 0;
-  var list = workspace.stackingOrder;
-  if (!list) {
-    list = workspace.windowList ? workspace.windowList() : (workspace.clientList ? workspace.clientList() : []);
-  }
-  for (var i = list.length - 1; i >= 0; i--) {
-    var w = list[i];
-    if (!w || w.deleted) continue;
-    if (w.moveable === false || w.specialWindow === true) continue;
-    if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
-    if (String(w.caption || "") === TARGET_TITLE) {
-      try { w.skipTaskbar = true; } catch (e) {}
-      try { w.skipPager = true; } catch (e) {}
-      try { w.skipSwitcher = true; } catch (e) {}
-      try { w.onAllDesktops = true; } catch (e) {}
-      if (KEEP_ABOVE) {
-        try { w.keepAbove = true; } catch (e) {}
-      }
-      var fg = w.frameGeometry || w.geometry;
-      if (fg && fg.width > 1 && fg.height > 1) {
-        try {
-          if (Math.round(fg.x) !== TARGET_X || Math.round(fg.y) !== TARGET_Y) {
-            var rect = { x: TARGET_X, y: TARGET_Y, width: fg.width, height: fg.height };
-            try {
-              w.frameGeometry = rect;
-            } catch (e1) {
-              w.geometry = rect;
-            }
-          }
-        } catch (e) {}
-        placed = 1;
-        break;
-      }
-    }
-  }
-  callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(placed), "0");
+  callDBus(SERVICE, CB_PATH, IFACE, "ReportPoint", String(placed), "0");
 })();
 `
 
@@ -1253,7 +1409,7 @@ const kwinQueryWindowPosJSTemplate = `(function () {
     if (w.moveable === false || w.specialWindow === true) continue;
     if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
     var cap = String(w.caption || "");
-    if (cap === TARGET_TITLE) {
+    if (cap === TARGET_TITLE || cap.indexOf(TARGET_TITLE + " <") === 0) {
       var fg = w.frameGeometry || w.geometry;
       if (fg && typeof fg.x === "number" && typeof fg.y === "number") {
         callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(Math.round(fg.x)), String(Math.round(fg.y)));
@@ -1366,7 +1522,7 @@ func execKWinScript(pluginName string, unloadAfter bool, unloadPrev string, buil
 
 	select {
 	case <-waiter.doneCh:
-	case <-time.After(180 * time.Millisecond):
+	case <-time.After(220 * time.Millisecond):
 	}
 	waiter.mu.Lock()
 	px, py, got := waiter.px, waiter.py, waiter.hasPt
@@ -1379,34 +1535,33 @@ func runKWinScript(tag string, buildJS func(service, path, iface string) string)
 	return execKWinScript(plugin, true, "", buildJS)
 }
 
-func installOrVerifyKWinPlacement(windowTitle string, x, y int, keepAbove bool) (placed bool, ok bool) {
-	kwinRuleMu.Lock()
-	cur, exists := kwinRules[windowTitle]
-	if exists && cur.pluginName != "" && cur.x == x && cur.y == y && cur.keepAbove == keepAbove {
-		kwinRuleMu.Unlock()
-		px, _, got, runOK := runKWinScript("verify", func(service, path, iface string) string {
-			return fmt.Sprintf(kwinMoveVerifyJSTemplate, service, path, iface, os.Getpid(), windowTitle, x, y, keepAbove)
-		})
-		return got && px == 1, runOK
-	}
+func installKWinPanelRule(windowTitle, prevPlugin, prevDragPath string, target waylandTarget) (pluginName, dragPath string, ok bool) {
+	seq := kwinScriptSeq.Add(1)
+	newPlugin := fmt.Sprintf("nothing_rule_%d_%d", os.Getpid(), seq)
+	newDragPath := fmt.Sprintf("/io/nothing/KWinDrag_%d", seq)
 
-	prevPlugin := cur.pluginName
-	newPlugin := fmt.Sprintf("nothing_rule_%d_%d", os.Getpid(), kwinScriptSeq.Add(1))
-	px, _, got, runOK := execKWinScript(newPlugin, false, prevPlugin, func(service, path, iface string) string {
-		return fmt.Sprintf(kwinPersistentRuleJSTemplate, service, path, iface, os.Getpid(), windowTitle, x, y, keepAbove)
-	})
-	if runOK {
-		kwinRules[windowTitle] = kwinRuleEntry{
-			pluginName: newPlugin,
-			x:          x,
-			y:          y,
-			keepAbove:  keepAbove,
-		}
-	} else {
-		delete(kwinRules, windowTitle)
+	kwinDragPathsMu.Lock()
+	if prevDragPath != "" {
+		delete(kwinDragPathTitle, prevDragPath)
 	}
-	kwinRuleMu.Unlock()
-	return got && px == 1, runOK
+	kwinDragPathTitle[newDragPath] = windowTitle
+	kwinDragPathsMu.Unlock()
+
+	_, _, _, runOK := execKWinScript(newPlugin, false, prevPlugin, func(service, cbPath, iface string) string {
+		return fmt.Sprintf(
+			kwinPanelRuleJSTemplate,
+			service, cbPath, newDragPath, iface,
+			os.Getpid(), windowTitle,
+			target.x, target.y, max(target.width, 1), max(target.height, 1), target.keepAbove,
+		)
+	})
+	if !runOK {
+		kwinDragPathsMu.Lock()
+		delete(kwinDragPathTitle, newDragPath)
+		kwinDragPathsMu.Unlock()
+		return "", "", false
+	}
+	return newPlugin, newDragPath, true
 }
 
 func setKWinKeepAbove(windowTitle string, keepAbove bool) bool {

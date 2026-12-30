@@ -1,0 +1,9 @@
+{
+  "linux": {
+    "recommends": {
+      "deb": ["libgtk4-layer-shell0"],
+      "rpm": ["gtk4-layer-shell"],
+      "arch": ["gtk4-layer-shell: native Wayland overlay panel positioning"]
+    }
+  }
+}

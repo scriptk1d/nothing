@@ -3,14 +3,11 @@
 
 package desktop
 
-import (
-	"sync"
-	"sync/atomic"
-)
+import "sync/atomic"
 
 // TransparentCanvasGTKCSS clears desktop user GTK4 theme backgrounds, borders,
-// shadows, and corner radii on transparent floating panel windows so fixed-canvas
-// Wayland surfaces never paint theme chrome outside the active panel region.
+// shadows, and corner radii on transparent floating panel windows when running
+// on unmanaged Wayland compositors that require a fixed-canvas surface.
 const TransparentCanvasGTKCSS = `
 window.mygo-transparent,
 window.mygo-transparent.background,
@@ -70,9 +67,10 @@ type PanelPresentOptions struct {
 	OnReady   func()
 }
 
-// PanelPresenter coordinates zero-flash, zero-jump summoning, live repositioning,
-// inactive previewing, and hiding for a floating panel window across X11, Wayland
-// (both gtk4-layer-shell and xdg_toplevel compositors), Windows, and macOS.
+// PanelPresenter coordinates deterministic, zero-drift summoning, live repositioning,
+// dynamic height resizing, inactive previewing, and hiding for a floating panel window
+// across X11, Wayland (gtk4-layer-shell, KWin/Hyprland/Sway, and fallback compositors),
+// Windows, and macOS.
 type PanelPresenter struct {
 	win      *Window
 	title    string
@@ -80,9 +78,7 @@ type PanelPresenter struct {
 	showSeq  atomic.Uint64
 }
 
-// NewPanelPresenter creates a zero-flash presenter bound to win.
-// setCloak is retained for backward compatibility and kept uncloaked so GPU
-// graphics-offload surfaces always render on their initial map commit.
+// NewPanelPresenter creates a deterministic panel presenter bound to win.
 func NewPanelPresenter(win *Window, title string, setCloak func(cloaked bool)) *PanelPresenter {
 	if title == "" && win != nil && !win.IsDestroyed() {
 		title = win.Title()
@@ -94,9 +90,10 @@ func NewPanelPresenter(win *Window, title string, setCloak func(cloaked bool)) *
 	}
 }
 
-// Present positions and displays the panel window directly at (opts.X, opts.Y)
-// without transient opacity-0 surface suppression that would break GTK4 Wayland
-// GtkGraphicsOffload scanout.
+// Present positions and displays the panel window directly at (opts.X, opts.Y).
+// On Wayland compositors without gtk4-layer-shell (KDE Plasma KWin, Hyprland, Sway),
+// the compositor placement rule is installed synchronously before mapping so Frame 0
+// always renders directly at (opts.X, opts.Y) without center flashing or post-map drift.
 func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 	if p == nil || p.win == nil || p.win.IsDestroyed() {
 		return
@@ -104,8 +101,8 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 	win := p.win
 	wasVisible := win.IsVisible()
 	fixedCanvas := UseFixedPanelCanvas()
-	compositorMove := fixedCanvas && NeedsWaylandCompositorMove()
-	seq := p.showSeq.Add(1)
+	compositorMove := NeedsWaylandCompositorMove()
+	p.showSeq.Add(1)
 
 	if p.setCloak != nil {
 		p.setCloak(false)
@@ -114,19 +111,25 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 		win.SetOpacity(1)
 	}
 
-	if fixedCanvas {
-		win.SetPosition(opts.X, opts.Y)
-	} else if opts.Width > 0 && opts.Height > 0 {
-		win.SetBounds(Rectangle{X: opts.X, Y: opts.Y, Width: opts.Width, Height: opts.Height})
-	} else {
-		win.SetPosition(opts.X, opts.Y)
+	applyLocalBounds := func() {
+		switch {
+		case fixedCanvas:
+			win.SetPosition(opts.X, opts.Y)
+		case opts.Width > 0 && opts.Height > 0:
+			win.SetBounds(Rectangle{X: opts.X, Y: opts.Y, Width: opts.Width, Height: opts.Height})
+		default:
+			win.SetPosition(opts.X, opts.Y)
+		}
 	}
 
-	// Pre-prime the compositor windowAdded placement rule before mapping so
-	// Wayland compositors place the surface at (opts.X, opts.Y) and hide its
-	// taskbar entry on frame 0 while preserving the active xdg_activation_v1 token.
-	if !wasVisible && compositorMove {
-		PrimeWaylandPlacementRule(p.title, opts.X, opts.Y, opts.KeepAbove)
+	applyLocalBounds()
+
+	if compositorMove {
+		if !wasVisible {
+			EnsureWaylandPanelRule(p.title, opts.X, opts.Y, opts.Width, opts.Height, opts.KeepAbove)
+		} else {
+			UpdateWaylandPanelPosition(p.title, opts.X, opts.Y, opts.Width, opts.Height, opts.KeepAbove)
+		}
 	}
 
 	if opts.Focus {
@@ -137,49 +140,52 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 	}
 	win.Invalidate()
 
-	if compositorMove {
-		if wasVisible {
-			MoveWaylandWindow(p.title, opts.X, opts.Y)
-			if opts.OnReady != nil {
-				opts.OnReady()
-			}
-			return
-		}
-
-		var once sync.Once
-		finish := func() {
-			if win.IsDestroyed() {
-				return
-			}
-			win.Update(func() {
-				if p.showSeq.Load() != seq || win.IsDestroyed() || !win.IsVisible() {
-					return
-				}
-				once.Do(func() {
-					if opts.OnReady != nil {
-						opts.OnReady()
-					}
-				})
-			})
-		}
-
-		PlaceWaylandWindowAsync(p.title, opts.X, opts.Y, opts.KeepAbove, finish)
-		return
-	}
-
-	if !fixedCanvas {
-		if opts.Width > 0 && opts.Height > 0 {
-			win.SetBounds(Rectangle{X: opts.X, Y: opts.Y, Width: opts.Width, Height: opts.Height})
-		} else {
-			win.SetPosition(opts.X, opts.Y)
-		}
+	if !compositorMove && !fixedCanvas {
+		applyLocalBounds()
 	}
 	if opts.OnReady != nil {
 		opts.OnReady()
 	}
 }
 
-// Hide dismisses the panel window and cancels any in-flight async placement callback.
+// MoveAndResize updates the panel's coordinates and/or dimensions without changing
+// focus or visibility. When positionChanged is false on Wayland compositor-managed
+// surfaces, only the client surface size is updated so typing never triggers D-Bus IPC.
+func (p *PanelPresenter) MoveAndResize(x, y, width, height int, keepAbove, positionChanged bool) {
+	if p == nil || p.win == nil || p.win.IsDestroyed() {
+		return
+	}
+	win := p.win
+	if UseFixedPanelCanvas() {
+		if width > 0 && height > 0 {
+			win.SetInputRegion([]Rectangle{{X: 0, Y: 0, Width: width, Height: height}})
+		}
+		if positionChanged {
+			win.SetPosition(x, y)
+		}
+		return
+	}
+	if NeedsWaylandCompositorMove() {
+		if width > 0 && height > 0 {
+			win.SetSize(width, height)
+		}
+		if positionChanged {
+			if win.IsVisible() {
+				UpdateWaylandPanelPosition(p.title, x, y, width, height, keepAbove)
+			} else {
+				UpdateWaylandPanelPosition(p.title, x, y, width, height, keepAbove)
+			}
+		}
+		return
+	}
+	if width > 0 && height > 0 {
+		win.SetBounds(Rectangle{X: x, Y: y, Width: width, Height: height})
+	} else if positionChanged {
+		win.SetPosition(x, y)
+	}
+}
+
+// Hide dismisses the panel window cleanly.
 func (p *PanelPresenter) Hide() {
 	if p == nil {
 		return
@@ -197,7 +203,7 @@ func (p *PanelPresenter) Hide() {
 }
 
 // SyncRule pre-registers or updates the compositor placement rule for (x, y)
-// so future remaps land at (x, y) on frame 0.
+// while the panel is hidden so the next summon maps in 0ns without D-Bus latency.
 func (p *PanelPresenter) SyncRule(x, y int, keepAbove bool) {
 	if p == nil || p.title == "" {
 		return

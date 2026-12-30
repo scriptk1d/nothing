@@ -17,6 +17,9 @@ type LinuxDesktopEntryOptions struct {
 // PrepareLinuxRuntime is a no-op outside desktop Linux.
 func PrepareLinuxRuntime(_ ...LinuxDesktopEntryOptions) {}
 
+// IsWaylandSession reports false outside desktop Linux.
+func IsWaylandSession() bool { return false }
+
 // UseFixedPanelCanvas reports false outside desktop Linux.
 func UseFixedPanelCanvas() bool { return false }
 
@@ -31,6 +34,15 @@ func RegisterLinuxIconTheme(_, _ string) {}
 
 // SetWindowIconName is a no-op outside desktop Linux.
 func SetWindowIconName(_ *Window, _ string) {}
+
+// EnsureWaylandPanelRule is a no-op outside desktop Linux.
+func EnsureWaylandPanelRule(_ string, _, _, _, _ int, _ bool) {}
+
+// UpdateWaylandPanelPosition is a no-op outside desktop Linux.
+func UpdateWaylandPanelPosition(_ string, _, _, _, _ int, _ bool) {}
+
+// OnWaylandPanelDragged is a no-op outside desktop Linux.
+func OnWaylandPanelDragged(_ string, _ func(x, y int)) {}
 
 // SyncWaylandPlacementRule is a no-op outside desktop Linux.
 func SyncWaylandPlacementRule(_ string, _, _ int, _ bool) {}
@@ -59,6 +71,9 @@ func QueryWaylandWindowPos(_ string) (int, int, bool) { return 0, 0, false }
 
 // QueryWaylandCursorPos returns false outside desktop Linux.
 func QueryWaylandCursorPos() (int, int, bool) { return 0, 0, false }
+
+// QueryWaylandCursorPosFresh returns false outside desktop Linux.
+func QueryWaylandCursorPosFresh() (int, int, bool) { return 0, 0, false }
 
 // ResetLinuxPortalShortcut is a no-op outside desktop Linux.
 func ResetLinuxPortalShortcut(_, _ string) {}

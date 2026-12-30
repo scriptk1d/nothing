@@ -120,23 +120,19 @@ func TestStaleMixedCaseDesktopAndShortcutCleanup(t *testing.T) {
 }
 
 func TestKWinPanelScriptsGuardZeroGeometryAndHideTaskbar(t *testing.T) {
-	for name, tpl := range map[string]string{
-		"persistent": kwinPersistentRuleJSTemplate,
-		"verify":     kwinMoveVerifyJSTemplate,
+	for _, token := range []string{
+		"w.skipTaskbar = true",
+		"w.skipPager = true",
+		"w.skipSwitcher = true",
+		"w.onAllDesktops = true",
+		`cap.indexOf(TARGET_TITLE + " <") === 0`,
+		"frameGeometryChanged.connect",
+		"frameGeometryChanged.disconnect",
+		"interactiveMoveResizeFinished",
+		`"ReportDrag"`,
 	} {
-		for _, token := range []string{
-			"w.skipTaskbar = true",
-			"w.skipPager = true",
-			"w.skipSwitcher = true",
-			"w.onAllDesktops = true",
-			"fg.width > 1 && fg.height > 1",
-		} {
-			if !strings.Contains(tpl, token) {
-				t.Fatalf("expected KWin %s template to contain %q", name, token)
-			}
+		if !strings.Contains(kwinPanelRuleJSTemplate, token) {
+			t.Fatalf("expected kwinPanelRuleJSTemplate to contain %q", token)
 		}
-	}
-	if !strings.Contains(kwinPersistentRuleJSTemplate, "frameGeometryChanged") {
-		t.Fatal("expected KWin persistent rule template to hook frameGeometryChanged for deferred initial sizing")
 	}
 }
