@@ -6,7 +6,6 @@ package desktop
 import (
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // TransparentCanvasGTKCSS clears desktop user GTK4 theme backgrounds, borders,
@@ -52,6 +51,8 @@ type PanelWindowOptions struct {
 func NewPanelWindow(opts PanelWindowOptions) *Window {
 	wo := opts.WindowOptions
 	wo.Panel = true
+	wo.SkipTaskbar = true
+	wo.AlwaysOnTop = true
 	pt := Point{X: opts.InitialX, Y: opts.InitialY}
 	wo.Position = &pt
 	return NewWindow(wo)
@@ -80,9 +81,8 @@ type PanelPresenter struct {
 }
 
 // NewPanelPresenter creates a zero-flash presenter bound to win.
-// setCloak (optional) toggles UI-level transparent cloaking in lockstep with OS
-// window opacity while an unmapped Wayland xdg_toplevel surface is relocated to
-// its target coordinates prior to its first visible frame.
+// setCloak is retained for backward compatibility and kept uncloaked so GPU
+// graphics-offload surfaces always render on their initial map commit.
 func NewPanelPresenter(win *Window, title string, setCloak func(cloaked bool)) *PanelPresenter {
 	if title == "" && win != nil && !win.IsDestroyed() {
 		title = win.Title()
@@ -95,7 +95,8 @@ func NewPanelPresenter(win *Window, title string, setCloak func(cloaked bool)) *
 }
 
 // Present positions and displays the panel window directly at (opts.X, opts.Y)
-// without a transient screen-center flash.
+// without transient opacity-0 surface suppression that would break GTK4 Wayland
+// GtkGraphicsOffload scanout.
 func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 	if p == nil || p.win == nil || p.win.IsDestroyed() {
 		return
@@ -106,6 +107,13 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 	compositorMove := fixedCanvas && NeedsWaylandCompositorMove()
 	seq := p.showSeq.Add(1)
 
+	if p.setCloak != nil {
+		p.setCloak(false)
+	}
+	if win.Opacity() < 1 {
+		win.SetOpacity(1)
+	}
+
 	if fixedCanvas {
 		win.SetPosition(opts.X, opts.Y)
 	} else if opts.Width > 0 && opts.Height > 0 {
@@ -114,17 +122,11 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 		win.SetPosition(opts.X, opts.Y)
 	}
 
+	// Pre-prime the compositor windowAdded placement rule before mapping so
+	// Wayland compositors place the surface at (opts.X, opts.Y) and hide its
+	// taskbar entry on frame 0 while preserving the active xdg_activation_v1 token.
 	if !wasVisible && compositorMove {
-		if p.setCloak != nil {
-			p.setCloak(true)
-		}
-		win.SetOpacity(0)
-		win.Invalidate()
-	} else {
-		if p.setCloak != nil {
-			p.setCloak(false)
-		}
-		win.SetOpacity(1)
+		PrimeWaylandPlacementRule(p.title, opts.X, opts.Y, opts.KeepAbove)
 	}
 
 	if opts.Focus {
@@ -133,6 +135,7 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 	} else if !wasVisible {
 		win.ShowInactive()
 	}
+	win.Invalidate()
 
 	if compositorMove {
 		if wasVisible {
@@ -144,7 +147,7 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 		}
 
 		var once sync.Once
-		reveal := func() {
+		finish := func() {
 			if win.IsDestroyed() {
 				return
 			}
@@ -153,10 +156,6 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 					return
 				}
 				once.Do(func() {
-					if p.setCloak != nil {
-						p.setCloak(false)
-					}
-					win.SetOpacity(1)
 					if opts.OnReady != nil {
 						opts.OnReady()
 					}
@@ -164,18 +163,7 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 			})
 		}
 
-		time.AfterFunc(65*time.Millisecond, func() {
-			if p.showSeq.Load() == seq {
-				reveal()
-			}
-		})
-
-		win.Update(func() {
-			if p.showSeq.Load() != seq || win.IsDestroyed() || !win.IsVisible() {
-				return
-			}
-			PlaceWaylandWindowAsync(p.title, opts.X, opts.Y, opts.KeepAbove, reveal)
-		})
+		PlaceWaylandWindowAsync(p.title, opts.X, opts.Y, opts.KeepAbove, finish)
 		return
 	}
 
@@ -191,8 +179,7 @@ func (p *PanelPresenter) Present(opts PanelPresentOptions) {
 	}
 }
 
-// Hide dismisses the panel window, cancels any in-flight async reveal, and
-// restores default uncloaked state for future sessions.
+// Hide dismisses the panel window and cancels any in-flight async placement callback.
 func (p *PanelPresenter) Hide() {
 	if p == nil {
 		return
@@ -203,7 +190,9 @@ func (p *PanelPresenter) Hide() {
 		if p.setCloak != nil {
 			p.setCloak(false)
 		}
-		p.win.SetOpacity(1)
+		if p.win.Opacity() < 1 {
+			p.win.SetOpacity(1)
+		}
 	}
 }
 

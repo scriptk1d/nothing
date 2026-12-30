@@ -28,7 +28,7 @@ import (
 )
 
 // LinuxDesktopEntryOptions optionally configures automatic user .desktop file creation
-// during PrepareLinuxRuntime.
+// and canonical desktop identity registration during PrepareLinuxRuntime.
 type LinuxDesktopEntryOptions struct {
 	Slug        string
 	Name        string
@@ -68,13 +68,17 @@ var (
 	compositorMoveOnce      sync.Once
 	compositorMoveSupported bool
 
-	gdbusOnce       sync.Once
-	gdbusOK         bool
-	gdbusMu         sync.Mutex
-	gdbusConn       uintptr
-	gdbusUniqueName string
-	kwinHasOwner    bool
-	gdbusFilterCB   uintptr
+	glibPrgOnce   sync.Once
+	fnGSetPrgname func(name *byte)
+
+	gdbusOnce        sync.Once
+	gdbusOK          bool
+	gdbusMu          sync.Mutex
+	gdbusConn        uintptr
+	gdbusUniqueName  string
+	kwinOwnerChecked bool
+	kwinHasOwner     bool
+	gdbusFilterCB    uintptr
 
 	kwinWaitersMu sync.Mutex
 	kwinWaiters   = map[string]*kwinWaiter{}
@@ -105,25 +109,29 @@ var (
 	fnGtkWindowSetDefaultIcon   func(name *byte)
 	fnGtkWindowSetIconName      func(win uintptr, name *byte)
 
-	fnGBusGetSync            func(busType int32, cancellable, gerr uintptr) uintptr
-	fnGDBusConnGetUniqueName func(conn uintptr) uintptr
-	fnGDBusConnCallSync      func(conn uintptr, busName, objPath, iface, method *byte, params, replyType uintptr, flags, timeoutMsec int32, cancellable, gerr uintptr) uintptr
-	fnGDBusConnAddFilter     func(conn, filterFn, userData, freeFn uintptr) uint32
-	fnGDBusConnSendMessage   func(conn, msg uintptr, flags int32, outSerial, gerr uintptr) int32
-	fnGDBusMsgGetType        func(msg uintptr) int32
-	fnGDBusMsgGetPath        func(msg uintptr) uintptr
-	fnGDBusMsgGetMember      func(msg uintptr) uintptr
-	fnGDBusMsgGetBody        func(msg uintptr) uintptr
-	fnGDBusMsgNewMethodReply func(msg uintptr) uintptr
-	fnGVariantNewString      func(s *byte) uintptr
-	fnGVariantNewTuple       func(children *uintptr, n uintptr) uintptr
-	fnGVariantGetChildValue  func(v, index uintptr) uintptr
-	fnGVariantGetBoolean     func(v uintptr) int32
-	fnGVariantGetInt32       func(v uintptr) int32
-	fnGVariantGetString      func(v, length uintptr) uintptr
-	fnGVariantUnref          func(v uintptr)
-	fnGErrorFree             func(e uintptr)
-	fnGObjectUnref           func(o uintptr)
+	fnGBusGetSync             func(busType int32, cancellable, gerr uintptr) uintptr
+	fnGDBusAddrGetForBusSync  func(busType int32, cancellable, gerr uintptr) uintptr
+	fnGDBusConnNewForAddrSync func(addr *byte, flags int32, observer, cancellable, gerr uintptr) uintptr
+	fnGDBusConnGetUniqueName  func(conn uintptr) uintptr
+	fnGDBusConnCallSync       func(conn uintptr, busName, objPath, iface, method *byte, params, replyType uintptr, flags, timeoutMsec int32, cancellable, gerr uintptr) uintptr
+	fnGDBusConnAddFilter      func(conn, filterFn, userData, freeFn uintptr) uint32
+	fnGDBusConnSendMessage    func(conn, msg uintptr, flags int32, outSerial, gerr uintptr) int32
+	fnGDBusMsgGetType         func(msg uintptr) int32
+	fnGDBusMsgGetPath         func(msg uintptr) uintptr
+	fnGDBusMsgGetMember       func(msg uintptr) uintptr
+	fnGDBusMsgGetBody         func(msg uintptr) uintptr
+	fnGDBusMsgNewMethodReply  func(msg uintptr) uintptr
+	fnGVariantNewString       func(s *byte) uintptr
+	fnGVariantNewTuple        func(children *uintptr, n uintptr) uintptr
+	fnGVariantNChildren       func(v uintptr) uintptr
+	fnGVariantGetChildValue   func(v, index uintptr) uintptr
+	fnGVariantGetBoolean      func(v uintptr) int32
+	fnGVariantGetInt32        func(v uintptr) int32
+	fnGVariantGetString       func(v, length uintptr) uintptr
+	fnGVariantUnref           func(v uintptr)
+	fnGErrorFree              func(e uintptr)
+	fnGFree                   func(mem uintptr)
+	fnGObjectUnref            func(o uintptr)
 )
 
 var virtualOrDisplayOnlyDRMDrivers = map[string]bool{
@@ -165,10 +173,32 @@ func cPtrStr(p uintptr) string {
 	return string(unsafe.Slice((*byte)(base), n))
 }
 
+func setLinuxPrgname(slug string) {
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return
+	}
+	glibPrgOnce.Do(func() {
+		glib, err := purego.Dlopen("libglib-2.0.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err != nil || glib == 0 {
+			return
+		}
+		if addr, sErr := purego.Dlsym(glib, "g_set_prgname"); sErr == nil && addr != 0 {
+			purego.RegisterFunc(&fnGSetPrgname, addr)
+		}
+	})
+	if fnGSetPrgname != nil {
+		buf := cStrBytes(slug)
+		fnGSetPrgname(&buf[0])
+		runtime.KeepAlive(buf)
+	}
+}
+
 // PrepareLinuxRuntime configures the Linux GTK4 runtime prior to App.Run:
-// on virtualized software-only displays without a hardware Vulkan ICD it selects
-// Cairo rendering cleanly, filters benign GTK3-era user stylesheet stderr warnings,
-// and optionally installs a user .desktop launcher entry.
+// canonicalizes the application's XDG desktop entry identity and cleans up stale
+// mixed-case duplicate shortcut components, selects Cairo rendering cleanly on
+// virtualized software-only displays without a hardware Vulkan ICD, and filters
+// benign GTK3-era user stylesheet stderr warnings.
 func PrepareLinuxRuntime(entry ...LinuxDesktopEntryOptions) {
 	linuxRuntimeOnce.Do(func() {
 		if len(entry) > 0 && strings.TrimSpace(entry[0].Slug) != "" {
@@ -308,6 +338,11 @@ func ensureGDBusBindings() bool {
 			purego.RegisterFunc(fnPtr, addr)
 			return true
 		}
+		// Optional private-connection symbols; fall back to g_bus_get_sync if unavailable.
+		_ = bindSym(gio, &fnGDBusAddrGetForBusSync, "g_dbus_address_get_for_bus_sync")
+		_ = bindSym(gio, &fnGDBusConnNewForAddrSync, "g_dbus_connection_new_for_address_sync")
+		_ = bindSym(glib, &fnGFree, "g_free")
+
 		ok := bindSym(gio, &fnGBusGetSync, "g_bus_get_sync") &&
 			bindSym(gio, &fnGDBusConnGetUniqueName, "g_dbus_connection_get_unique_name") &&
 			bindSym(gio, &fnGDBusConnCallSync, "g_dbus_connection_call_sync") &&
@@ -320,6 +355,7 @@ func ensureGDBusBindings() bool {
 			bindSym(gio, &fnGDBusMsgNewMethodReply, "g_dbus_message_new_method_reply") &&
 			bindSym(glib, &fnGVariantNewString, "g_variant_new_string") &&
 			bindSym(glib, &fnGVariantNewTuple, "g_variant_new_tuple") &&
+			bindSym(glib, &fnGVariantNChildren, "g_variant_n_children") &&
 			bindSym(glib, &fnGVariantGetChildValue, "g_variant_get_child_value") &&
 			bindSym(glib, &fnGVariantGetBoolean, "g_variant_get_boolean") &&
 			bindSym(glib, &fnGVariantGetInt32, "g_variant_get_int32") &&
@@ -426,39 +462,13 @@ func gdbusCallStrings(conn uintptr, busName, objPath, iface, method string, args
 	return res, true
 }
 
-func getKWinGDBus() (conn uintptr, uniqueName string, ok bool) {
-	if !ensureGDBusBindings() {
-		return 0, "", false
+func gdbusHasNameOwner(conn uintptr, serviceName string) bool {
+	if conn == 0 || serviceName == "" {
+		return false
 	}
-	gdbusMu.Lock()
-	defer gdbusMu.Unlock()
-
-	if gdbusConn != 0 && kwinHasOwner && gdbusUniqueName != "" {
-		return gdbusConn, gdbusUniqueName, true
-	}
-	if gdbusConn == 0 {
-		var gerr uintptr
-		// G_BUS_TYPE_SESSION == 2
-		c := fnGBusGetSync(2, 0, uintptr(unsafe.Pointer(&gerr)))
-		if gerr != 0 {
-			fnGErrorFree(gerr)
-		}
-		if c == 0 {
-			return 0, "", false
-		}
-		uname := cPtrStr(fnGDBusConnGetUniqueName(c))
-		if uname == "" {
-			fnGObjectUnref(c)
-			return 0, "", false
-		}
-		fnGDBusConnAddFilter(c, gdbusFilterCB, 0, 0)
-		gdbusConn = c
-		gdbusUniqueName = uname
-	}
-
-	res, callOK := gdbusCallStrings(gdbusConn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "org.kde.KWin")
-	if !callOK {
-		return 0, "", false
+	res, callOK := gdbusCallStrings(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", serviceName)
+	if !callOK || res == 0 {
+		return false
 	}
 	c0 := fnGVariantGetChildValue(res, 0)
 	has := c0 != 0 && fnGVariantGetBoolean(c0) != 0
@@ -466,11 +476,85 @@ func getKWinGDBus() (conn uintptr, uniqueName string, ok bool) {
 		fnGVariantUnref(c0)
 	}
 	fnGVariantUnref(res)
-	kwinHasOwner = has
+	return has
+}
+
+// getSessionGDBus opens or returns a private dedicated GDBusConnection to the session
+// message bus so message filters and synchronous compositor calls remain isolated from
+// the application host's default shared session bus connection.
+func getSessionGDBus() (conn uintptr, uniqueName string, ok bool) {
+	if !ensureGDBusBindings() {
+		return 0, "", false
+	}
+	gdbusMu.Lock()
+	defer gdbusMu.Unlock()
+
+	if gdbusConn != 0 && gdbusUniqueName != "" {
+		return gdbusConn, gdbusUniqueName, true
+	}
+
+	var c uintptr
+	// Prefer a private session bus connection (G_BUS_TYPE_SESSION == 2,
+	// AUTHENTICATION_CLIENT | MESSAGE_BUS_CONNECTION == 3).
+	if fnGDBusAddrGetForBusSync != nil && fnGDBusConnNewForAddrSync != nil {
+		var addrErr uintptr
+		addrPtr := fnGDBusAddrGetForBusSync(2, 0, uintptr(unsafe.Pointer(&addrErr)))
+		if addrErr != 0 {
+			fnGErrorFree(addrErr)
+		}
+		if addrPtr != 0 {
+			addr := cPtrStr(addrPtr)
+			if fnGFree != nil {
+				fnGFree(addrPtr)
+			}
+			if addr != "" {
+				addrBuf := cStrBytes(addr)
+				var connErr uintptr
+				c = fnGDBusConnNewForAddrSync(&addrBuf[0], 3, 0, 0, uintptr(unsafe.Pointer(&connErr)))
+				runtime.KeepAlive(addrBuf)
+				if connErr != 0 {
+					fnGErrorFree(connErr)
+				}
+			}
+		}
+	}
+	if c == 0 {
+		var gerr uintptr
+		c = fnGBusGetSync(2, 0, uintptr(unsafe.Pointer(&gerr)))
+		if gerr != 0 {
+			fnGErrorFree(gerr)
+		}
+	}
+	if c == 0 {
+		return 0, "", false
+	}
+	uname := cPtrStr(fnGDBusConnGetUniqueName(c))
+	if uname == "" {
+		fnGObjectUnref(c)
+		return 0, "", false
+	}
+	fnGDBusConnAddFilter(c, gdbusFilterCB, 0, 0)
+	gdbusConn = c
+	gdbusUniqueName = uname
+	return gdbusConn, gdbusUniqueName, true
+}
+
+func getKWinGDBus() (conn uintptr, uniqueName string, ok bool) {
+	c, uname, sOK := getSessionGDBus()
+	if !sOK || c == 0 {
+		return 0, "", false
+	}
+	gdbusMu.Lock()
+	if !kwinOwnerChecked {
+		kwinHasOwner = gdbusHasNameOwner(c, "org.kde.KWin")
+		kwinOwnerChecked = true
+	}
+	has := kwinHasOwner
+	gdbusMu.Unlock()
 	if !has {
 		return 0, "", false
 	}
-	return gdbusConn, gdbusUniqueName, true
+	return c, uname, true
 }
 
 func hasKWinCompositor() bool {
@@ -494,10 +578,189 @@ func hasSwayIPC() bool {
 	return err == nil
 }
 
+// isStaleMixedCaseComponentID reports whether uniqueName is a non-canonical mixed-case
+// variant of canonicalSlug (or canonicalSlug+".desktop") left behind by an earlier
+// release, while returning false for the canonical lowercase identifiers and all
+// unrelated desktop components.
+func isStaleMixedCaseComponentID(uniqueName, canonicalSlug string) bool {
+	canonicalSlug = strings.ToLower(strings.TrimSpace(canonicalSlug))
+	uniqueName = strings.TrimSpace(uniqueName)
+	if canonicalSlug == "" || uniqueName == "" {
+		return false
+	}
+	canonicalDesktop := canonicalSlug + ".desktop"
+	if uniqueName == canonicalSlug || uniqueName == canonicalDesktop {
+		return false
+	}
+	return strings.EqualFold(uniqueName, canonicalSlug) || strings.EqualFold(uniqueName, canonicalDesktop)
+}
+
+func gvariantTupleString(res uintptr) string {
+	if res == 0 {
+		return ""
+	}
+	c0 := fnGVariantGetChildValue(res, 0)
+	if c0 == 0 {
+		return ""
+	}
+	defer fnGVariantUnref(c0)
+	return cPtrStr(fnGVariantGetString(c0, 0))
+}
+
+// cleanupStaleKDEGlobalAccelComponents removes inactive mixed-case duplicate shortcut
+// components (such as "SampleApp" vs canonical "sampleapp") from org.kde.kglobalaccel
+// so stale entries neither duplicate the application in KDE System Settings nor hold
+// global shortcut chords hostage across upgrades.
+func cleanupStaleKDEGlobalAccelComponents(canonicalSlug string) {
+	canonicalSlug = strings.ToLower(strings.TrimSpace(canonicalSlug))
+	if canonicalSlug == "" {
+		return
+	}
+	conn, _, ok := getSessionGDBus()
+	if !ok || conn == 0 || !gdbusHasNameOwner(conn, "org.kde.kglobalaccel") {
+		return
+	}
+	res, callOK := gdbusCallStrings(conn, "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", "allComponents")
+	if !callOK || res == 0 {
+		return
+	}
+	defer fnGVariantUnref(res)
+
+	arr := fnGVariantGetChildValue(res, 0)
+	if arr == 0 {
+		return
+	}
+	defer fnGVariantUnref(arr)
+
+	pathToken := strings.NewReplacer("-", "_", ".", "_").Replace(canonicalSlug)
+	n := fnGVariantNChildren(arr)
+	for i := uintptr(0); i < n; i++ {
+		elem := fnGVariantGetChildValue(arr, i)
+		if elem == 0 {
+			continue
+		}
+		compPath := cPtrStr(fnGVariantGetString(elem, 0))
+		fnGVariantUnref(elem)
+		if compPath == "" || !strings.Contains(strings.ToLower(compPath), pathToken) {
+			continue
+		}
+
+		uRes, uOK := gdbusCallStrings(conn, "org.kde.kglobalaccel", compPath, "org.kde.kglobalaccel.Component", "uniqueName")
+		if !uOK || uRes == 0 {
+			continue
+		}
+		uniqueName := gvariantTupleString(uRes)
+		fnGVariantUnref(uRes)
+		if !isStaleMixedCaseComponentID(uniqueName, canonicalSlug) {
+			continue
+		}
+
+		if aRes, aOK := gdbusCallStrings(conn, "org.kde.kglobalaccel", compPath, "org.kde.kglobalaccel.Component", "isActive"); aOK && aRes != 0 {
+			c0 := fnGVariantGetChildValue(aRes, 0)
+			active := c0 != 0 && fnGVariantGetBoolean(c0) != 0
+			if c0 != 0 {
+				fnGVariantUnref(c0)
+			}
+			fnGVariantUnref(aRes)
+			if active {
+				continue
+			}
+		}
+
+		if sRes, sOK := gdbusCallStrings(conn, "org.kde.kglobalaccel", compPath, "org.kde.kglobalaccel.Component", "shortcutNames"); sOK && sRes != 0 {
+			if sArr := fnGVariantGetChildValue(sRes, 0); sArr != 0 {
+				sn := fnGVariantNChildren(sArr)
+				for j := uintptr(0); j < sn; j++ {
+					sElem := fnGVariantGetChildValue(sArr, j)
+					if sElem == 0 {
+						continue
+					}
+					scName := cPtrStr(fnGVariantGetString(sElem, 0))
+					fnGVariantUnref(sElem)
+					if scName != "" {
+						if unregRes, unregOK := gdbusCallStrings(conn, "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", "unregister", uniqueName, scName); unregOK && unregRes != 0 {
+							fnGVariantUnref(unregRes)
+						}
+					}
+				}
+				fnGVariantUnref(sArr)
+			}
+			fnGVariantUnref(sRes)
+		}
+
+		if cRes, cOK := gdbusCallStrings(conn, "org.kde.kglobalaccel", compPath, "org.kde.kglobalaccel.Component", "cleanUp"); cOK && cRes != 0 {
+			fnGVariantUnref(cRes)
+		}
+	}
+}
+
+// ResetLinuxPortalShortcut clears a single shortcutID from the desktop's persistent
+// shortcut store when the user explicitly records a replacement chord inside the
+// application's own settings UI on Linux Wayland, allowing the subsequent portal
+// BindShortcuts call to apply the new preferred_trigger cleanly.
+func ResetLinuxPortalShortcut(slug, shortcutID string) {
+	if !UseFixedPanelCanvas() {
+		return
+	}
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	shortcutID = strings.TrimSpace(shortcutID)
+	if slug == "" || shortcutID == "" {
+		return
+	}
+	conn, _, ok := getSessionGDBus()
+	if !ok || conn == 0 || !gdbusHasNameOwner(conn, "org.kde.kglobalaccel") {
+		return
+	}
+	for _, comp := range []string{slug, slug + ".desktop"} {
+		if res, cOK := gdbusCallStrings(conn, "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", "unregister", comp, shortcutID); cOK && res != 0 {
+			fnGVariantUnref(res)
+		}
+	}
+}
+
+func hasMatchingKWinRule(windowTitle string, x, y int, keepAbove bool) (hasRule bool, matches bool) {
+	kwinRuleMu.Lock()
+	cur, exists := kwinRules[windowTitle]
+	kwinRuleMu.Unlock()
+	if !exists || cur.pluginName == "" {
+		return false, false
+	}
+	return true, cur.x == x && cur.y == y && cur.keepAbove == keepAbove
+}
+
+// PrimeWaylandPlacementRule ensures the compositor's persistent windowAdded placement
+// rule matches (x, y, keepAbove) before a hidden panel window maps, avoiding a transient
+// center frame while returning in nanoseconds when the rule already matches.
+func PrimeWaylandPlacementRule(windowTitle string, x, y int, keepAbove bool) {
+	if !NeedsWaylandCompositorMove() || windowTitle == "" {
+		return
+	}
+	if _, matches := hasMatchingKWinRule(windowTitle, x, y, keepAbove); matches {
+		return
+	}
+	done := make(chan struct{}, 1)
+	go func() {
+		_, _ = applyAndVerifyWaylandPlacement(windowTitle, x, y, keepAbove)
+		done <- struct{}{}
+	}()
+	select {
+	case <-done:
+	case <-time.After(75 * time.Millisecond):
+	}
+}
+
 // SyncWaylandPlacementRule pre-registers or updates a compositor placement rule so
 // future remaps of windowTitle land directly at (x, y) on frame 0 without center flashing.
 func SyncWaylandPlacementRule(windowTitle string, x, y int, keepAbove bool) {
 	if !NeedsWaylandCompositorMove() || windowTitle == "" {
+		return
+	}
+	hasRule, matches := hasMatchingKWinRule(windowTitle, x, y, keepAbove)
+	if matches {
+		return
+	}
+	if !hasRule {
+		PrimeWaylandPlacementRule(windowTitle, x, y, keepAbove)
 		return
 	}
 	go func() {
@@ -528,7 +791,7 @@ func PlaceWaylandWindowAsync(windowTitle string, x, y int, keepAbove bool, onRea
 	}
 
 	go func() {
-		for attempt := 0; attempt < 5; attempt++ {
+		for attempt := 0; attempt < 6; attempt++ {
 			if !isCurrent() {
 				return
 			}
@@ -536,7 +799,7 @@ func PlaceWaylandWindowAsync(windowTitle string, x, y int, keepAbove bool, onRea
 			if !ok || placed {
 				break
 			}
-			time.Sleep(8 * time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
 		}
 		if isCurrent() && onReady != nil {
 			onReady()
@@ -840,9 +1103,7 @@ const kwinKeepAboveJSTemplate = `(function () {
     if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
     var cap = String(w.caption || "");
     if (cap === TARGET_TITLE || cap.indexOf(TARGET_TITLE) === 0) {
-      try {
-        w.keepAbove = KEEP_ABOVE;
-      } catch (e) {}
+      try { w.keepAbove = KEEP_ABOVE; } catch (e) {}
       break;
     }
   }
@@ -859,23 +1120,33 @@ const kwinPersistentRuleJSTemplate = `(function () {
   var TARGET_X = %d;
   var TARGET_Y = %d;
   var KEEP_ABOVE = %v;
+  function applyPanelFlags(w) {
+    try { w.skipTaskbar = true; } catch (e) {}
+    try { w.skipPager = true; } catch (e) {}
+    try { w.skipSwitcher = true; } catch (e) {}
+    try { w.onAllDesktops = true; } catch (e) {}
+    if (KEEP_ABOVE) {
+      try { w.keepAbove = true; } catch (e) {}
+    }
+  }
   function place(w) {
     if (!w || w.deleted) return false;
     if (w.moveable === false || w.specialWindow === true) return false;
     if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) return false;
     if (String(w.caption || "") !== TARGET_TITLE) return false;
+    applyPanelFlags(w);
+    var fg = w.frameGeometry || w.geometry;
+    if (!fg || !(fg.width > 1 && fg.height > 1)) {
+      return false;
+    }
     try {
-      var fg = w.frameGeometry || w.geometry;
-      if (fg) {
+      if (Math.round(fg.x) !== TARGET_X || Math.round(fg.y) !== TARGET_Y) {
         var rect = { x: TARGET_X, y: TARGET_Y, width: fg.width, height: fg.height };
         try {
           w.frameGeometry = rect;
         } catch (e1) {
           w.geometry = rect;
         }
-      }
-      if (KEEP_ABOVE) {
-        w.keepAbove = true;
       }
     } catch (e) {}
     return true;
@@ -894,9 +1165,19 @@ const kwinPersistentRuleJSTemplate = `(function () {
   var onAdded = function (w) {
     if (!w || w.deleted) return;
     if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) return;
-    if (place(w)) return;
+    var settled = place(w);
+    if (settled) return;
+    var retry = function () {
+      if (settled || !w || w.deleted) return;
+      if (place(w)) {
+        settled = true;
+      }
+    };
     if (w.captionChanged && w.captionChanged.connect) {
-      w.captionChanged.connect(function () { place(w); });
+      w.captionChanged.connect(retry);
+    }
+    if (w.frameGeometryChanged && w.frameGeometryChanged.connect) {
+      w.frameGeometryChanged.connect(retry);
     }
   };
   if (workspace.windowAdded && workspace.windowAdded.connect) {
@@ -928,9 +1209,16 @@ const kwinMoveVerifyJSTemplate = `(function () {
     if (w.moveable === false || w.specialWindow === true) continue;
     if (typeof w.pid === "number" && w.pid > 0 && w.pid !== SELF_PID) continue;
     if (String(w.caption || "") === TARGET_TITLE) {
-      try {
-        var fg = w.frameGeometry || w.geometry;
-        if (fg) {
+      try { w.skipTaskbar = true; } catch (e) {}
+      try { w.skipPager = true; } catch (e) {}
+      try { w.skipSwitcher = true; } catch (e) {}
+      try { w.onAllDesktops = true; } catch (e) {}
+      if (KEEP_ABOVE) {
+        try { w.keepAbove = true; } catch (e) {}
+      }
+      var fg = w.frameGeometry || w.geometry;
+      if (fg && fg.width > 1 && fg.height > 1) {
+        try {
           if (Math.round(fg.x) !== TARGET_X || Math.round(fg.y) !== TARGET_Y) {
             var rect = { x: TARGET_X, y: TARGET_Y, width: fg.width, height: fg.height };
             try {
@@ -939,13 +1227,10 @@ const kwinMoveVerifyJSTemplate = `(function () {
               w.geometry = rect;
             }
           }
-        }
-        if (KEEP_ABOVE) {
-          w.keepAbove = true;
-        }
-      } catch (e) {}
-      placed = 1;
-      break;
+        } catch (e) {}
+        placed = 1;
+        break;
+      }
     }
   }
   callDBus(SERVICE, PATH, IFACE, "ReportPoint", String(placed), "0");
@@ -1322,34 +1607,86 @@ func quoteExecPath(execPath, fallback string) string {
 	return `"` + escaped + `"`
 }
 
-func ensureUserDesktopEntry(opts LinuxDesktopEntryOptions) {
-	slug := sanitizeSingleLine(strings.TrimSpace(opts.Slug))
-	if slug == "" {
-		return
+func desktopFileMatchesExecutable(desktopPath, exe string) bool {
+	raw, err := os.ReadFile(desktopPath)
+	if err != nil || len(raw) == 0 {
+		return false
 	}
-	exe, err := os.Executable()
-	if err != nil || exe == "" {
-		return
+	quoted := quoteExecPath(exe, "")
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "Exec=") {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimPrefix(line, "Exec="))
+		if val == exe || val == quoted || strings.HasPrefix(val, exe+" ") || strings.HasPrefix(val, quoted+" ") {
+			return true
+		}
 	}
-	if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil && resolved != "" {
-		exe = resolved
+	return false
+}
+
+// syncCanonicalUserDesktopEntry removes stale mixed-case .desktop duplicates in
+// dataHome/applications, avoids shadowing an already-installed system .desktop
+// entry pointing to exe, and otherwise ensures a single canonical <slug>.desktop
+// entry with StartupWMClass=<slug>.
+func syncCanonicalUserDesktopEntry(dataHome, exe string, sysAppsDirs []string, opts LinuxDesktopEntryOptions) string {
+	slug := strings.ToLower(sanitizeSingleLine(strings.TrimSpace(opts.Slug)))
+	if slug == "" || exe == "" {
+		return ""
 	}
 	base := filepath.Base(exe)
 	if base == "" || strings.HasSuffix(base, ".test") {
-		return
+		return ""
 	}
-	dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
-	if dataHome == "" {
-		home, hErr := os.UserHomeDir()
-		if hErr != nil || home == "" {
-			return
+	canonicalFilename := slug + ".desktop"
+
+	appsDir := ""
+	if strings.TrimSpace(dataHome) != "" {
+		appsDir = filepath.Join(strings.TrimSpace(dataHome), "applications")
+	}
+
+	removedAny := false
+	if appsDir != "" {
+		if entries, err := os.ReadDir(appsDir); err == nil {
+			for _, ent := range entries {
+				if ent.IsDir() {
+					continue
+				}
+				entName := ent.Name()
+				if isStaleMixedCaseComponentID(entName, slug) {
+					if os.Remove(filepath.Join(appsDir, entName)) == nil {
+						removedAny = true
+					}
+				}
+			}
 		}
-		dataHome = filepath.Join(home, ".local", "share")
 	}
-	appsDir := filepath.Join(dataHome, "applications")
+
+	for _, sysDir := range sysAppsDirs {
+		sysPath := filepath.Join(sysDir, canonicalFilename)
+		if desktopFileMatchesExecutable(sysPath, exe) {
+			if appsDir != "" {
+				userCopy := filepath.Join(appsDir, canonicalFilename)
+				if os.Remove(userCopy) == nil {
+					removedAny = true
+				}
+				if removedAny {
+					now := time.Now()
+					_ = os.Chtimes(appsDir, now, now)
+				}
+			}
+			return sysPath
+		}
+	}
+
+	if appsDir == "" {
+		return ""
+	}
 	if err := os.MkdirAll(appsDir, 0o755); err != nil {
-		return
+		return ""
 	}
+
 	name := sanitizeSingleLine(strings.TrimSpace(opts.Name))
 	if name == "" {
 		name = slug
@@ -1375,18 +1712,66 @@ func ensureUserDesktopEntry(opts LinuxDesktopEntryOptions) {
 		"Icon="+slug,
 		"Terminal=false",
 		"Categories="+cats,
-		"StartupWMClass="+base,
+		"StartupWMClass="+slug,
 		"",
 	)
 	content := []byte(strings.Join(lines, "\n"))
-	writeIfChanged := func(p string) {
-		if existing, rErr := os.ReadFile(p); rErr == nil && bytes.Equal(existing, content) {
-			return
+	canonicalPath := filepath.Join(appsDir, canonicalFilename)
+	changed := removedAny
+	if existing, rErr := os.ReadFile(canonicalPath); rErr != nil || !bytes.Equal(existing, content) {
+		if os.WriteFile(canonicalPath, content, 0o644) == nil {
+			changed = true
 		}
-		_ = os.WriteFile(p, content, 0o644)
 	}
-	writeIfChanged(filepath.Join(appsDir, slug+".desktop"))
-	if base != slug {
-		writeIfChanged(filepath.Join(appsDir, base+".desktop"))
+	if changed {
+		now := time.Now()
+		_ = os.Chtimes(appsDir, now, now)
 	}
+	return canonicalPath
+}
+
+func shouldOverrideLaunchedDesktopEnv(curEnv, canonicalSlug string) bool {
+	curEnv = strings.TrimSpace(curEnv)
+	if curEnv == "" {
+		return true
+	}
+	if _, err := os.Stat(curEnv); err != nil {
+		return true
+	}
+	return isStaleMixedCaseComponentID(filepath.Base(curEnv), canonicalSlug)
+}
+
+func ensureUserDesktopEntry(opts LinuxDesktopEntryOptions) {
+	slug := strings.ToLower(sanitizeSingleLine(strings.TrimSpace(opts.Slug)))
+	if slug == "" {
+		return
+	}
+	setLinuxPrgname(slug)
+
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return
+	}
+	if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil && resolved != "" {
+		exe = resolved
+	}
+	base := filepath.Base(exe)
+	if base == "" || strings.HasSuffix(base, ".test") {
+		return
+	}
+	dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	if dataHome == "" {
+		if home, hErr := os.UserHomeDir(); hErr == nil && home != "" {
+			dataHome = filepath.Join(home, ".local", "share")
+		}
+	}
+
+	sysDirs := []string{"/usr/share/applications", "/usr/local/share/applications"}
+	canonicalPath := syncCanonicalUserDesktopEntry(dataHome, exe, sysDirs, opts)
+	if canonicalPath != "" && shouldOverrideLaunchedDesktopEnv(os.Getenv("GIO_LAUNCHED_DESKTOP_FILE"), slug) {
+		_ = os.Setenv("GIO_LAUNCHED_DESKTOP_FILE", canonicalPath)
+		_ = os.Setenv("GIO_LAUNCHED_DESKTOP_FILE_PID", strconv.Itoa(os.Getpid()))
+	}
+
+	cleanupStaleKDEGlobalAccelComponents(slug)
 }

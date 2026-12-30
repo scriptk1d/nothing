@@ -163,8 +163,8 @@ func TestNothingOnlyEndToEndInteroperability(t *testing.T) {
 }
 
 func TestFacadeConstructorsAndDecoupledPaletteAdapter(t *testing.T) {
-	if nothing.Version != "v0.8.0" {
-		t.Fatalf("expected nothing.Version v0.8.0, got %q", nothing.Version)
+	if nothing.Version != "v0.8.1" {
+		t.Fatalf("expected nothing.Version v0.8.1, got %q", nothing.Version)
 	}
 	if len(loading.All()) != 12 {
 		t.Fatalf("expected 12 loading animation specs, got %d", len(loading.All()))

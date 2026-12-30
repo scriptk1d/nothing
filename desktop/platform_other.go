@@ -35,6 +35,9 @@ func SetWindowIconName(_ *Window, _ string) {}
 // SyncWaylandPlacementRule is a no-op outside desktop Linux.
 func SyncWaylandPlacementRule(_ string, _, _ int, _ bool) {}
 
+// PrimeWaylandPlacementRule is a no-op outside desktop Linux.
+func PrimeWaylandPlacementRule(_ string, _, _ int, _ bool) {}
+
 // PlaceWaylandWindowAsync invokes onReady immediately outside desktop Linux.
 func PlaceWaylandWindowAsync(_ string, _, _ int, _ bool, onReady func()) {
 	if onReady != nil {
@@ -56,3 +59,6 @@ func QueryWaylandWindowPos(_ string) (int, int, bool) { return 0, 0, false }
 
 // QueryWaylandCursorPos returns false outside desktop Linux.
 func QueryWaylandCursorPos() (int, int, bool) { return 0, 0, false }
+
+// ResetLinuxPortalShortcut is a no-op outside desktop Linux.
+func ResetLinuxPortalShortcut(_, _ string) {}

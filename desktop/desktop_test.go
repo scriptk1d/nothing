@@ -52,6 +52,9 @@ func TestDesktopHostExportsTransferFormatsAndPanelHelpers(t *testing.T) {
 	pres.Present(PanelPresentOptions{X: 100, Y: 24, Focus: true})
 	pres.Hide()
 
+	PrimeWaylandPlacementRule("Launcher", 600, 24, true)
+	ResetLinuxPortalShortcut("sampleapp", "toggle-main-panel")
+
 	called := false
 	if !NeedsWaylandCompositorMove() {
 		PlaceWaylandWindowAsync("Launcher", 600, 24, true, func() {
