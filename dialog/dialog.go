@@ -68,12 +68,13 @@ func ApplyPanelStyle(panel ui.Element, preferredW float32) {
 
 // Config configures a declarative Modal dialog mounted via Render.
 type Config struct {
-	Open     *ui.Signal[bool]
-	Title    string
-	Subtitle string
-	Width    float32
-	Body     func()
-	Footer   func()
+	Open         *ui.Signal[bool]
+	Title        string
+	Subtitle     string
+	CloseTooltip string
+	Width        float32
+	Body         func()
+	Footer       func()
 }
 
 // Render mounts a reactive modal overlay bound to cfg.Open using ui.DialogBase,
@@ -103,9 +104,13 @@ func Render(cfg Config) {
 						ui.Text(cfg.Subtitle).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 					}
 				})
+				closeTip := cfg.CloseTooltip
+				if closeTip == "" {
+					closeTip = "Close (Esc)"
+				}
 				ui.ButtonBase().
-					Label("Close dialog").
-					Tooltip("Close (Esc)").
+					Label(closeTip).
+					Tooltip(closeTip).
 					OnClick(func() { cfg.Open.Set(false) }).
 					Style(
 						s.Width(24), s.Height(24), rad(4),
@@ -148,6 +153,9 @@ type ConfirmConfig struct {
 	Severity               Severity
 	ConfirmLabel           string
 	CancelLabel            string
+	TypedPromptLabel       string
+	TypedDisabledReason    string
+	CloseTooltip           string
 	RequireTypedText       string
 	PreventBackdropDismiss bool
 	Width                  float32
@@ -179,16 +187,34 @@ func Confirm(cfg ConfirmConfig) {
 	}
 	required := strings.TrimSpace(cfg.RequireTypedText)
 	typedSig := ui.NewSignal("")
+	closeTip := cfg.CloseTooltip
+	if closeTip == "" {
+		closeTip = "Close (Esc)"
+	}
 
-	ui.Effect(func() {
-		if !cfg.Open.Get() {
-			typedSig.Set("")
+	explicitClose := false
+	cancelDispatched := false
+	ui.Watch(cfg.Open.Get, func(on, was bool) {
+		if on {
+			explicitClose = false
+			cancelDispatched = false
+			return
+		}
+		typedSig.Set("")
+		if was && !on && !explicitClose && !cancelDispatched {
+			cancelDispatched = true
+			if cfg.OnCancel != nil {
+				cfg.OnCancel()
+			}
 		}
 	})
 
 	dismiss := func() {
+		explicitClose = true
+		already := cancelDispatched
+		cancelDispatched = true
 		cfg.Open.Set(false)
-		if cfg.OnCancel != nil {
+		if !already && cfg.OnCancel != nil {
 			cfg.OnCancel()
 		}
 	}
@@ -206,17 +232,17 @@ func Confirm(cfg ConfirmConfig) {
 		panel.Style(s.Gap(12))
 		ApplyPanelStyle(panel, cfg.Width)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Shrink(0)).Children(func() {
 			titleCol := s.Palette.Text
 			if sev == SeverityDanger {
-				titleCol = s.Hex("#f87171")
+				titleCol = s.Palette.Danger
 			} else if sev == SeverityWarning {
-				titleCol = s.Hex("#fbbf24")
+				titleCol = s.Palette.Warning
 			}
 			ui.Text(cfg.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(titleCol), s.Grow(1), s.MinWidth(0))
 			ui.ButtonBase().
-				Label("Close dialog").
-				Tooltip("Close (Esc)").
+				Label(closeTip).
+				Tooltip(closeTip).
 				OnClick(dismiss).
 				Style(
 					s.Width(24), s.Height(24), rad(4),
@@ -236,21 +262,25 @@ func Confirm(cfg ConfirmConfig) {
 		if cfg.Impact != "" {
 			accent := s.Palette.Accent
 			if sev == SeverityDanger {
-				accent = s.Hex("#f87171")
+				accent = s.Palette.Danger
 			} else if sev == SeverityWarning {
-				accent = s.Hex("#fbbf24")
+				accent = s.Palette.Warning
 			}
 			ui.Box().Style(
 				s.Width(s.Fill), s.Padding(8, 10), rad(5),
-				s.Background(accent.Alpha(0.10)),
-				s.BorderWidth(1), s.BorderColor(accent.Alpha(0.35)),
+				s.Background(accent.Alpha(0.12)),
+				s.BorderWidth(1, 1, 1, 3), s.BorderColor(accent.Alpha(0.55)),
 			).Children(func() {
 				ui.Text(cfg.Impact).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
 			})
 		}
 		if required != "" {
+			promptLbl := cfg.TypedPromptLabel
+			if promptLbl == "" {
+				promptLbl = "Type " + required + " to confirm:"
+			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				ui.Text("Type "+required+" to confirm:").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+				ui.Text(promptLbl).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 				ui.TextInputBase(typedSig).
 					Placeholder(required).
 					Style(
@@ -285,9 +315,9 @@ func Confirm(cfg ConfirmConfig) {
 			ui.Dynamic(func() {
 				ready := required == "" || strings.TrimSpace(typedSig.Get()) == required
 				bg := s.Palette.Accent
-				fg := s.Hex("#ffffff")
+				fg := s.Palette.AccentText
 				if sev == SeverityDanger {
-					bg = s.Hex("#ef4444")
+					bg = s.Hex("#dc2626")
 					fg = s.Hex("#ffffff")
 				} else if sev == SeverityWarning {
 					bg = s.Hex("#d97706")
@@ -297,9 +327,15 @@ func Confirm(cfg ConfirmConfig) {
 					Label(confirmLbl).
 					Disabled(!ready)
 				if !ready {
-					btn.Tooltip("Type " + required + " to enable this action")
+					disTip := cfg.TypedDisabledReason
+					if disTip == "" {
+						disTip = "Type " + required + " to enable this action"
+					}
+					btn.Tooltip(disTip)
 				} else {
 					btn.OnClick(func() {
+						explicitClose = true
+						cancelDispatched = true
 						cfg.Open.Set(false)
 						if cfg.OnConfirm != nil {
 							cfg.OnConfirm()

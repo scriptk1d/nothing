@@ -10,12 +10,53 @@ package feedback
 import (
 	"fmt"
 	"math"
+	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// TruncateRunes truncates str to at most maxRunes Unicode code points without splitting multi-byte UTF-8 sequences.
+func TruncateRunes(str string, maxRunes int) string {
+	if maxRunes <= 0 || str == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(str) <= maxRunes {
+		return str
+	}
+	r := []rune(str)
+	if len(r) <= maxRunes {
+		return str
+	}
+	return string(r[:maxRunes]) + "..."
+}
+
+// SoftWrapTokens inserts zero-width break opportunities into long unbroken tokens (such as URLs or hashes)
+// so compact notification cards never overflow horizontally.
+func SoftWrapTokens(str string, chunk int) string {
+	if chunk <= 0 || len(str) <= chunk {
+		return str
+	}
+	var b strings.Builder
+	b.Grow(len(str) + 16)
+	run := 0
+	for _, r := range str {
+		if r == ' ' || r == '\n' || r == '\t' {
+			run = 0
+		} else {
+			run++
+			if run > chunk && (r == '/' || r == '?' || r == '&' || r == '=' || r == ':' || r == '-' || r == '_' || run >= chunk+14) {
+				b.WriteRune('\u200b')
+				run = 0
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
 
 func radPx(base float32) float32 {
 	c := ui.Current()
@@ -60,25 +101,26 @@ var (
 func toneColor(tone Tone) s.Color {
 	switch tone {
 	case ToneSuccess:
-		return s.Hex("#34d399")
+		return s.Palette.Success
 	case ToneWarning:
-		return s.Hex("#fbbf24")
+		return s.Palette.Warning
 	case ToneDanger:
-		return s.Hex("#f87171")
+		return s.Palette.Danger
 	case ToneAccent:
 		return s.Palette.Accent
 	default:
-		return s.Hex("#94a3b8")
+		return s.Palette.TextMuted
 	}
 }
 
 func closeIconButton(tip string, onClick func()) ui.Element {
 	return ui.ButtonBase().
+		Focusable().
 		Label(tip).
 		Tooltip(tip).
 		OnClick(onClick).
 		Style(
-			s.Width(22), s.Height(22), rad(4),
+			s.Width(24), s.Height(24), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -276,13 +318,24 @@ func (m *ToastManager) PushWithDuration(title, message string, tone Tone, durati
 		maxVis = 4
 	}
 	for len(next) > maxVis {
-		// Prefer evicting non-actionable, non-danger toasts first so Undo/error toasts remain visible.
-		evictIdx := 0
+		// 3-tier eviction priority: (1) normal toasts -> (2) passive danger toasts -> (3) actionable toasts.
+		evictIdx := -1
 		for i := 0; i < len(next)-1; i++ {
 			if next[i].OnAction == nil && next[i].Tone != ToneDanger {
 				evictIdx = i
 				break
 			}
+		}
+		if evictIdx < 0 {
+			for i := 0; i < len(next)-1; i++ {
+				if next[i].OnAction == nil {
+					evictIdx = i
+					break
+				}
+			}
+		}
+		if evictIdx < 0 {
+			evictIdx = 0
 		}
 		ev := next[evictIdx]
 		delete(m.expiries, ev.ID)
@@ -328,6 +381,7 @@ func (m *ToastManager) Dismiss(id string) {
 	}
 	m.ensureInit()
 	delete(m.expiries, id)
+	delete(m.pausedRemain, id)
 	cur := m.Items.Peek()
 	next := make([]Toast, 0, len(cur))
 	changed := false
@@ -350,6 +404,7 @@ func (m *ToastManager) Clear() {
 	}
 	m.ensureInit()
 	clear(m.expiries)
+	clear(m.pausedRemain)
 	m.pendingDismiss = m.pendingDismiss[:0]
 	m.Items.Set([]Toast{})
 }
@@ -454,7 +509,7 @@ func RenderToastViewport(mgr *ToastManager) {
 									ui.Text(t.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(accent), s.SingleLine(true))
 								}
 								if t.Message != "" {
-									ui.Text(t.Message).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
+									ui.Text(SoftWrapTokens(t.Message, 28)).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
 								}
 							})
 							if t.ActionLabel != "" && t.OnAction != nil {
@@ -795,4 +850,25 @@ func Skeleton(width, height, radius float32) ui.Element {
 				}
 			})
 		})
+}
+
+// ToastViewportOptions configures optional labels for toast viewports and top-layer overlays.
+type ToastViewportOptions struct {
+	DismissTooltip string
+}
+
+// RenderToastOverlay mounts the non-blocking toast notification stack inside a top-layer ui.Overlay
+// so notifications remain crisp and interactive above modal dialog backdrops.
+func RenderToastOverlay(mgr *ToastManager, _ ...ToastViewportOptions) {
+	if mgr == nil || mgr.Items == nil {
+		return
+	}
+	ui.Dynamic(func() {
+		if len(mgr.Items.Get()) == 0 {
+			return
+		}
+		ui.Overlay(func() {
+			RenderToastViewport(mgr)
+		})
+	})
 }

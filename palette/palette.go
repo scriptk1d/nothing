@@ -48,9 +48,21 @@ type Controller struct {
 }
 
 // NewController initializes a Command Palette controller.
+// Options configures localized labels and geometry for MountWithOptions.
+type Options struct {
+	Label       func() string
+	Placeholder func() string
+	EmptyText   func() string
+	Width       float32
+	Height      float32
+}
+
 func NewController() *Controller {
+	st := command.NewState()
+	// 336 DIPs fits exactly 7 standard 48 DIP rows without slicing the bottom item in half.
+	st.Height = 336
 	return &Controller{
-		state: command.NewState(),
+		state: st,
 	}
 }
 
@@ -107,9 +119,41 @@ func MountProviders(ctrl *Controller, onInvoke func(id string), providers ...Pro
 // Mount attaches a reactive Command Palette to the current MyGo view.
 // entriesFn is evaluated reactively inside ui.NewMemoFunc so dynamic commands update live.
 // When a user picks an item, Entry.OnSelect (if present) runs first; otherwise onInvoke(id) is called.
+// MountWithOptions attaches a reactive Command Palette with live-updating localized labels and geometry.
+func MountWithOptions(ctrl *Controller, opts Options, entriesFn func() []Entry, onInvoke func(id string)) {
+	if ctrl == nil || ctrl.state == nil || entriesFn == nil {
+		return
+	}
+	if opts.Width > 0 {
+		ctrl.state.Width = opts.Width
+	}
+	if opts.Height > 0 {
+		ctrl.state.Height = opts.Height
+	} else if ctrl.state.Height <= 0 {
+		ctrl.state.Height = 336
+	}
+	if opts.Label != nil || opts.Placeholder != nil || opts.EmptyText != nil {
+		ui.Effect(func() {
+			if opts.Label != nil {
+				ctrl.state.Label = opts.Label()
+			}
+			if opts.Placeholder != nil {
+				ctrl.state.Placeholder = opts.Placeholder()
+			}
+			if opts.EmptyText != nil {
+				ctrl.state.EmptyText = opts.EmptyText()
+			}
+		})
+	}
+	Mount(ctrl, entriesFn, onInvoke)
+}
+
 func Mount(ctrl *Controller, entriesFn func() []Entry, onInvoke func(id string)) {
 	if ctrl == nil || ctrl.state == nil || entriesFn == nil {
 		return
+	}
+	if ctrl.state.Height <= 0 {
+		ctrl.state.Height = 336
 	}
 	callbacks := make(map[string]func())
 	items := ui.NewMemoFunc(func() []command.Item {

@@ -40,3 +40,28 @@ func TestHCIToastActionAndDangerStickyAndHistory(t *testing.T) {
 		t.Fatalf("expected ResumeExpiry to restore expiry deadline")
 	}
 }
+
+func TestActionableToastSurvivesDangerFloodAndPausedDismissClearsMap(t *testing.T) {
+	mgr := NewToastManager(3)
+	actID := mgr.PushWithAction("Upload Interrupted", "68% checkpoint kept", ToneWarning, "Retry", func() {})
+	mgr.Push("Error 1", "Passive danger 1", ToneDanger)
+	mgr.Push("Error 2", "Passive danger 2", ToneDanger)
+	mgr.Push("Error 3", "Passive danger 3", ToneDanger)
+
+	foundAct := false
+	for _, it := range mgr.Items.Peek() {
+		if it.ID == actID {
+			foundAct = true
+		}
+	}
+	if !foundAct {
+		t.Fatal("expected actionable toast to survive passive ToneDanger flood")
+	}
+
+	mgr.expiries[actID] = time.Now().Add(time.Second)
+	mgr.PauseExpiry(actID)
+	mgr.Dismiss(actID)
+	if len(mgr.pausedRemain) != 0 {
+		t.Fatalf("expected Dismiss to purge pausedRemain entry, got %v", mgr.pausedRemain)
+	}
+}
