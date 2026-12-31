@@ -53,3 +53,33 @@ func TestFeedbackPrimitivesRenderHeadlessly(t *testing.T) {
 		t.Fatal("expected 0 toasts after Clear")
 	}
 }
+
+func TestToastAutoDismissesAfterTimeout(t *testing.T) {
+	tm := NewToastManager(4)
+	tm.DefaultDuration = 2 * time.Second
+	id := tm.Push("Theme Applied", "Gruvbox Studio", ToneAccent)
+	stickyID := tm.PushWithDuration("Sticky", "Stays until closed", ToneWarning, -1, "", nil)
+
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(420), s.Height(300)).Children(func() {
+			RenderToastViewport(tm)
+		})
+	}, 420, 300)
+	defer tester.Close()
+
+	// Paint initial frame to register expiry timestamps.
+	_ = tester.Image()
+	if len(tm.Items.Peek()) != 2 {
+		t.Fatalf("expected 2 toasts initially, got %d", len(tm.Items.Peek()))
+	}
+
+	// Advance past the 2s auto-dismiss timeout; RenderToastViewport should dismiss id automatically.
+	tester.Advance(2100 * time.Millisecond)
+	_ = tester.Image()
+
+	items := tm.Items.Peek()
+	if len(items) != 1 || items[0].ID != stickyID {
+		t.Fatalf("expected timed toast %s to auto-dismiss and sticky %s to remain, got %+v", id, stickyID, items)
+	}
+	tm.Clear()
+}

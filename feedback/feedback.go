@@ -117,17 +117,20 @@ func Alert(title, message string, tone Tone, onDismiss func()) ui.Element {
 	})
 }
 
+// DefaultToastDuration is the default auto-dismiss lifetime for floating toast notifications.
+const DefaultToastDuration = 4 * time.Second
+
 // Toast represents one floating notification card managed by ToastManager.
 type Toast struct {
 	ID          string
 	Title       string
 	Message     string
 	Tone        Tone
+	Duration    time.Duration
 	ActionLabel string
 	OnAction    func()
 }
 
-// ToastManager maintains a reactive bounded stack of floating toast notifications.
 // Notifier abstracts toast/notification delivery so business logic stays decoupled from UI state.
 type Notifier interface {
 	Push(tone Tone, title, detail string) int
@@ -135,9 +138,15 @@ type Notifier interface {
 	Clear()
 }
 
+// ToastManager maintains a reactive bounded stack of floating toast notifications
+// with UI-thread auto-dismiss scheduling.
 type ToastManager struct {
-	Items      *ui.Signal[[]Toast]
-	MaxVisible int
+	Items           *ui.Signal[[]Toast]
+	MaxVisible      int
+	DefaultDuration time.Duration
+
+	expiries       map[string]time.Time
+	pendingDismiss []string
 }
 
 // NewToastManager creates a reactive toast notification manager capped at maxVisible items (default 4).
@@ -146,33 +155,62 @@ func NewToastManager(maxVisible int) *ToastManager {
 		maxVisible = 4
 	}
 	return &ToastManager{
-		Items:      ui.NewSignalFunc([]Toast{}, nil),
-		MaxVisible: maxVisible,
+		Items:           ui.NewSignalFunc([]Toast{}, nil),
+		MaxVisible:      maxVisible,
+		DefaultDuration: DefaultToastDuration,
+		expiries:        make(map[string]time.Time),
 	}
 }
 
-// Push appends a new toast notification to the stack, evicting the oldest if over MaxVisible.
-func (m *ToastManager) Push(title, message string, tone Tone) string {
-	return m.PushWithAction(title, message, tone, "", nil)
-}
-
-// PushWithAction appends an interactive toast notification with an inline action button.
 func (m *ToastManager) ensureInit() {
 	if m.Items == nil {
 		m.Items = ui.NewSignalFunc([]Toast{}, nil)
 	}
+	if m.expiries == nil {
+		m.expiries = make(map[string]time.Time)
+	}
 }
 
+func (m *ToastManager) resolveDuration(override time.Duration) time.Duration {
+	if override < 0 {
+		return 0
+	}
+	if override > 0 {
+		return override
+	}
+	if m.DefaultDuration < 0 {
+		return 0
+	}
+	if m.DefaultDuration > 0 {
+		return m.DefaultDuration
+	}
+	return DefaultToastDuration
+}
+
+// Push appends a new toast notification to the stack, evicting the oldest if over MaxVisible.
+func (m *ToastManager) Push(title, message string, tone Tone) string {
+	return m.PushWithDuration(title, message, tone, 0, "", nil)
+}
+
+// PushWithAction appends an interactive toast notification with an inline action button.
 func (m *ToastManager) PushWithAction(title, message string, tone Tone, actionLabel string, onAction func()) string {
+	return m.PushWithDuration(title, message, tone, 0, actionLabel, onAction)
+}
+
+// PushWithDuration appends a toast notification with an explicit auto-dismiss duration
+// (0 uses DefaultDuration / DefaultToastDuration; negative disables auto-dismiss).
+func (m *ToastManager) PushWithDuration(title, message string, tone Tone, duration time.Duration, actionLabel string, onAction func()) string {
 	if m == nil {
 		return ""
 	}
+	m.ensureInit()
 	id := fmt.Sprintf("toast-%d", toastSeq.Add(1))
 	t := Toast{
 		ID:          id,
 		Title:       title,
 		Message:     message,
 		Tone:        tone,
+		Duration:    m.resolveDuration(duration),
 		ActionLabel: actionLabel,
 		OnAction:    onAction,
 	}
@@ -185,6 +223,9 @@ func (m *ToastManager) PushWithAction(title, message string, tone Tone, actionLa
 		maxVis = 4
 	}
 	if len(next) > maxVis {
+		for _, ev := range next[:len(next)-maxVis] {
+			delete(m.expiries, ev.ID)
+		}
 		next = next[len(next)-maxVis:]
 	}
 	m.Items.Set(next)
@@ -196,20 +237,71 @@ func (m *ToastManager) Dismiss(id string) {
 	if m == nil || id == "" {
 		return
 	}
+	m.ensureInit()
+	delete(m.expiries, id)
 	cur := m.Items.Peek()
 	next := make([]Toast, 0, len(cur))
+	changed := false
 	for _, t := range cur {
 		if t.ID != id {
 			next = append(next, t)
+		} else {
+			changed = true
 		}
 	}
-	m.Items.Set(next)
+	if changed {
+		m.Items.Set(next)
+	}
 }
 
 // Clear dismisses all active toast notifications.
 func (m *ToastManager) Clear() {
-	if m != nil {
-		m.Items.Set([]Toast{})
+	if m == nil {
+		return
+	}
+	m.ensureInit()
+	clear(m.expiries)
+	m.pendingDismiss = m.pendingDismiss[:0]
+	m.Items.Set([]Toast{})
+}
+
+func (m *ToastManager) checkExpiries(p *ui.Painter) {
+	m.ensureInit()
+	items := m.Items.Peek()
+	if len(items) == 0 {
+		return
+	}
+	now := p.Now()
+	var minRemain time.Duration
+	for _, t := range items {
+		if t.Duration <= 0 {
+			continue
+		}
+		exp, ok := m.expiries[t.ID]
+		if !ok {
+			exp = now.Add(t.Duration)
+			m.expiries[t.ID] = exp
+		}
+		rem := exp.Sub(now)
+		if rem <= 0 {
+			m.pendingDismiss = append(m.pendingDismiss, t.ID)
+		} else if minRemain == 0 || rem < minRemain {
+			minRemain = rem
+		}
+	}
+	if len(m.pendingDismiss) == 0 && minRemain > 0 {
+		p.RepaintAfter(minRemain)
+	}
+}
+
+func (m *ToastManager) flushExpired() {
+	if len(m.pendingDismiss) == 0 {
+		return
+	}
+	ids := append([]string(nil), m.pendingDismiss...)
+	m.pendingDismiss = m.pendingDismiss[:0]
+	for _, id := range ids {
+		m.Dismiss(id)
 	}
 }
 
@@ -223,6 +315,9 @@ func RenderToastViewport(mgr *ToastManager) {
 		if len(items) == 0 {
 			return
 		}
+		ui.AfterFrame(func() {
+			mgr.flushExpired()
+		})
 		ui.Column().
 			PassThrough(true).
 			Style(
@@ -234,6 +329,9 @@ func RenderToastViewport(mgr *ToastManager) {
 				s.Align(s.End),
 			).
 			Children(func() {
+				ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Width(1), s.Height(1)).Draw(func(p *ui.Painter, _ ui.Rect) {
+					mgr.checkExpiries(p)
+				})
 				for _, item := range items {
 					t := item
 					accent := toneColor(t.Tone)
