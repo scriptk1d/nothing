@@ -142,10 +142,12 @@ type Notifier interface {
 // with UI-thread auto-dismiss scheduling.
 type ToastManager struct {
 	Items           *ui.Signal[[]Toast]
+	History         *ui.Signal[[]Toast]
 	MaxVisible      int
 	DefaultDuration time.Duration
 
 	expiries       map[string]time.Time
+	pausedRemain   map[string]time.Duration
 	pendingDismiss []string
 }
 
@@ -156,9 +158,11 @@ func NewToastManager(maxVisible int) *ToastManager {
 	}
 	return &ToastManager{
 		Items:           ui.NewSignalFunc([]Toast{}, nil),
+		History:         ui.NewSignalFunc([]Toast{}, nil),
 		MaxVisible:      maxVisible,
 		DefaultDuration: DefaultToastDuration,
 		expiries:        make(map[string]time.Time),
+		pausedRemain:    make(map[string]time.Duration),
 	}
 }
 
@@ -166,9 +170,47 @@ func (m *ToastManager) ensureInit() {
 	if m.Items == nil {
 		m.Items = ui.NewSignalFunc([]Toast{}, nil)
 	}
+	if m.History == nil {
+		m.History = ui.NewSignalFunc([]Toast{}, nil)
+	}
 	if m.expiries == nil {
 		m.expiries = make(map[string]time.Time)
 	}
+	if m.pausedRemain == nil {
+		m.pausedRemain = make(map[string]time.Duration)
+	}
+}
+
+func (m *ToastManager) recordHistory(t Toast) {
+	if t.OnAction == nil && t.Tone != ToneDanger {
+		return
+	}
+	cur := m.History.Peek()
+	for _, existing := range cur {
+		if existing.ID == t.ID {
+			return
+		}
+	}
+	next := make([]Toast, 0, len(cur)+1)
+	next = append(next, t)
+	next = append(next, cur...)
+	if len(next) > 20 {
+		next = next[:20]
+	}
+	m.History.Set(next)
+}
+
+// Recent returns recently archived actionable or danger toasts so Undo actions
+// remain reachable even after toast dismissal or viewport eviction (UI3-6).
+func (m *ToastManager) Recent() []Toast {
+	if m == nil {
+		return nil
+	}
+	m.ensureInit()
+	cur := m.History.Peek()
+	out := make([]Toast, len(cur))
+	copy(out, cur)
+	return out
 }
 
 func (m *ToastManager) resolveDuration(override time.Duration) time.Duration {
@@ -192,18 +234,28 @@ func (m *ToastManager) Push(title, message string, tone Tone) string {
 	return m.PushWithDuration(title, message, tone, 0, "", nil)
 }
 
-// PushWithAction appends an interactive toast notification with an inline action button.
+// PushWithAction appends a sticky interactive toast notification with an inline action button.
+// Per UI3-6, actionable toasts do not auto-dismiss by default so display duration never becomes an action deadline.
 func (m *ToastManager) PushWithAction(title, message string, tone Tone, actionLabel string, onAction func()) string {
-	return m.PushWithDuration(title, message, tone, 0, actionLabel, onAction)
+	return m.PushWithDuration(title, message, tone, -1, actionLabel, onAction)
+}
+
+// PushSticky appends a persistent toast notification that stays visible until dismissed or acted upon.
+func (m *ToastManager) PushSticky(title, message string, tone Tone, actionLabel string, onAction func()) string {
+	return m.PushWithDuration(title, message, tone, -1, actionLabel, onAction)
 }
 
 // PushWithDuration appends a toast notification with an explicit auto-dismiss duration
-// (0 uses DefaultDuration / DefaultToastDuration; negative disables auto-dismiss).
+// (0 uses DefaultDuration / DefaultToastDuration, except actionable or ToneDanger toasts which stay sticky;
+// negative disables auto-dismiss).
 func (m *ToastManager) PushWithDuration(title, message string, tone Tone, duration time.Duration, actionLabel string, onAction func()) string {
 	if m == nil {
 		return ""
 	}
 	m.ensureInit()
+	if duration == 0 && (onAction != nil || tone == ToneDanger) {
+		duration = -1
+	}
 	id := fmt.Sprintf("toast-%d", toastSeq.Add(1))
 	t := Toast{
 		ID:          id,
@@ -214,6 +266,7 @@ func (m *ToastManager) PushWithDuration(title, message string, tone Tone, durati
 		ActionLabel: actionLabel,
 		OnAction:    onAction,
 	}
+	m.recordHistory(t)
 	cur := m.Items.Peek()
 	next := make([]Toast, 0, len(cur)+1)
 	next = append(next, cur...)
@@ -222,14 +275,50 @@ func (m *ToastManager) PushWithDuration(title, message string, tone Tone, durati
 	if maxVis <= 0 {
 		maxVis = 4
 	}
-	if len(next) > maxVis {
-		for _, ev := range next[:len(next)-maxVis] {
-			delete(m.expiries, ev.ID)
+	for len(next) > maxVis {
+		// Prefer evicting non-actionable, non-danger toasts first so Undo/error toasts remain visible.
+		evictIdx := 0
+		for i := 0; i < len(next)-1; i++ {
+			if next[i].OnAction == nil && next[i].Tone != ToneDanger {
+				evictIdx = i
+				break
+			}
 		}
-		next = next[len(next)-maxVis:]
+		ev := next[evictIdx]
+		delete(m.expiries, ev.ID)
+		delete(m.pausedRemain, ev.ID)
+		next = append(next[:evictIdx], next[evictIdx+1:]...)
 	}
 	m.Items.Set(next)
 	return id
+}
+
+// PauseExpiry suspends auto-dismiss countdown for id while hovered or focused.
+func (m *ToastManager) PauseExpiry(id string) {
+	if m == nil || id == "" {
+		return
+	}
+	m.ensureInit()
+	if exp, ok := m.expiries[id]; ok {
+		rem := time.Until(exp)
+		if rem < 500*time.Millisecond {
+			rem = 500 * time.Millisecond
+		}
+		m.pausedRemain[id] = rem
+		delete(m.expiries, id)
+	}
+}
+
+// ResumeExpiry resumes auto-dismiss countdown for id after hover/focus leaves.
+func (m *ToastManager) ResumeExpiry(id string) {
+	if m == nil || id == "" {
+		return
+	}
+	m.ensureInit()
+	if rem, ok := m.pausedRemain[id]; ok {
+		m.expiries[id] = time.Now().Add(rem)
+		delete(m.pausedRemain, id)
+	}
 }
 
 // Dismiss removes the toast with id from the stack.
@@ -275,6 +364,9 @@ func (m *ToastManager) checkExpiries(p *ui.Painter) {
 	var minRemain time.Duration
 	for _, t := range items {
 		if t.Duration <= 0 {
+			continue
+		}
+		if _, paused := m.pausedRemain[t.ID]; paused {
 			continue
 		}
 		exp, ok := m.expiries[t.ID]
@@ -337,6 +429,13 @@ func RenderToastViewport(mgr *ToastManager) {
 					accent := toneColor(t.Tone)
 					ui.Row().
 						PassThrough(false).
+						OnHover(func(in bool) {
+							if in {
+								mgr.PauseExpiry(t.ID)
+							} else {
+								mgr.ResumeExpiry(t.ID)
+							}
+						}).
 						Style(
 							s.Width(s.Fill),
 							s.Padding(10, 12),
@@ -366,7 +465,7 @@ func RenderToastViewport(mgr *ToastManager) {
 										mgr.Dismiss(t.ID)
 									}).
 									Style(
-										s.Height(22), s.Padding(0, 8), rad(4),
+										s.Height(24), s.Padding(0, 8), rad(4),
 										s.Align(s.Center), s.Justify(s.Center),
 										s.Background(accent.Alpha(0.16)),
 										s.TextColor(accent),

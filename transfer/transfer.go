@@ -139,8 +139,11 @@ func FormatETA(sec int64) string {
 type Summary struct {
 	Total      int
 	Active     int
+	Queued     int
+	Paused     int
 	Completed  int
 	Failed     int
+	Canceled   int
 	TotalSpeed int64
 	OverallPct float32
 }
@@ -309,12 +312,20 @@ func ComputeSummary(jobs []Job) Summary {
 	var doneSum, totalSum int64
 	for _, j := range jobs {
 		switch j.Status {
-		case StatusRunning, StatusQueued, StatusPaused:
+		case StatusRunning:
 			s.Active++
+		case StatusQueued:
+			s.Active++
+			s.Queued++
+		case StatusPaused:
+			s.Active++
+			s.Paused++
 		case StatusCompleted:
 			s.Completed++
 		case StatusFailed:
 			s.Failed++
+		case StatusCanceled:
+			s.Canceled++
 		}
 		if j.Status == StatusRunning {
 			s.TotalSpeed += j.SpeedBPS
@@ -339,11 +350,12 @@ func min64(a, b int64) int64 {
 
 // Options customizes callbacks for Render.
 type Options struct {
-	Title    string
-	OnPause  func(id string)
-	OnResume func(id string)
-	OnCancel func(id string)
-	OnRetry  func(id string)
+	Title      string
+	Controller JobController
+	OnPause    func(id string)
+	OnResume   func(id string)
+	OnCancel   func(id string)
+	OnRetry    func(id string)
 }
 
 // Render mounts the interactive Transfer & Background Task Queue panel.
@@ -388,6 +400,11 @@ func Render(q *Queue, opts Options) ui.Element {
 						)
 					})
 					xferBtn("Clear Done", "xfer-clear-done", false, func() {
+						if opts.Controller != nil {
+							if err := opts.Controller.ClearCompleted(); err != nil {
+								return
+							}
+						}
 						q.ClearCompleted()
 					})
 				})
@@ -475,12 +492,24 @@ func renderJobRow(q *Queue, j Job, opts Options) {
 				switch j.Status {
 				case StatusRunning:
 					xferBtn("Pause", "xfer-pause:"+j.ID, false, func() {
+						if opts.Controller != nil {
+							if err := opts.Controller.Pause(j.ID); err != nil {
+								q.mutate(j.ID, func(jb *Job) { jb.ErrorMsg = err.Error() })
+								return
+							}
+						}
 						q.Pause(j.ID)
 						if opts.OnPause != nil {
 							opts.OnPause(j.ID)
 						}
 					})
 					xferBtn("Cancel", "xfer-cancel:"+j.ID, false, func() {
+						if opts.Controller != nil {
+							if err := opts.Controller.Cancel(j.ID); err != nil {
+								q.mutate(j.ID, func(jb *Job) { jb.ErrorMsg = err.Error() })
+								return
+							}
+						}
 						q.Cancel(j.ID)
 						if opts.OnCancel != nil {
 							opts.OnCancel(j.ID)
@@ -488,12 +517,24 @@ func renderJobRow(q *Queue, j Job, opts Options) {
 					})
 				case StatusPaused, StatusQueued:
 					xferBtn("Resume", "xfer-resume:"+j.ID, true, func() {
+						if opts.Controller != nil {
+							if err := opts.Controller.Resume(j.ID); err != nil {
+								q.mutate(j.ID, func(jb *Job) { jb.ErrorMsg = err.Error() })
+								return
+							}
+						}
 						q.Resume(j.ID)
 						if opts.OnResume != nil {
 							opts.OnResume(j.ID)
 						}
 					})
 					xferBtn("Cancel", "xfer-cancel:"+j.ID, false, func() {
+						if opts.Controller != nil {
+							if err := opts.Controller.Cancel(j.ID); err != nil {
+								q.mutate(j.ID, func(jb *Job) { jb.ErrorMsg = err.Error() })
+								return
+							}
+						}
 						q.Cancel(j.ID)
 						if opts.OnCancel != nil {
 							opts.OnCancel(j.ID)
@@ -501,6 +542,12 @@ func renderJobRow(q *Queue, j Job, opts Options) {
 					})
 				case StatusFailed, StatusCanceled:
 					xferBtn("Retry", "xfer-retry:"+j.ID, true, func() {
+						if opts.Controller != nil {
+							if err := opts.Controller.Retry(j.ID); err != nil {
+								q.mutate(j.ID, func(jb *Job) { jb.ErrorMsg = err.Error() })
+								return
+							}
+						}
 						q.Retry(j.ID)
 						if opts.OnRetry != nil {
 							opts.OnRetry(j.ID)
@@ -554,6 +601,8 @@ func statusAccent(st Status) s.Color {
 		return s.Hex("#fbbf24")
 	case StatusCanceled:
 		return s.Hex("#94a3b8")
+	case StatusQueued:
+		return s.Hex("#38bdf8")
 	default:
 		return s.Hex("#3b82f6")
 	}
@@ -572,7 +621,7 @@ func xferBtn(text, label string, active bool, onClick func()) {
 		Label(label).
 		OnClick(onClick).
 		Style(
-			s.Height(21), s.Padding(0, 7), rad(4),
+			s.Height(24), s.Padding(0, 8), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
 			s.Hover(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text)),

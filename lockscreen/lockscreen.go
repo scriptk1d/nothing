@@ -473,11 +473,30 @@ func Render(st *State, opts Options) {
 					renderPassInput(st.PasswordInput, st.RevealPassword, "Passphrase", "lock-unlock-pw", func() {
 						st.Unlock(st.PasswordInput.Peek())
 					})
-					ui.Button("Unlock").Style(
-						s.Width(s.Fill), s.Height(30), rad(4), s.FontSize(12), s.FontWeight(s.Semibold),
-						s.Background(s.Palette.Accent), s.TextColor(s.Hex("#FFFFFF")), s.Cursor(s.CursorPointer),
-					).OnClick(func() {
-						st.Unlock(st.PasswordInput.Peek())
+					ui.Dynamic(func() {
+						until := st.CooldownUntilUnix.Get()
+						_ = st.ClockText.Get()
+						rem := until - st.now().Unix()
+						inCooldown := rem > 0
+						lbl := "Unlock"
+						if inCooldown {
+							lbl = fmt.Sprintf("Locked (%ds)", rem)
+						}
+						btn := ui.Button(lbl).
+							Disabled(inCooldown).
+							Style(
+								s.Width(s.Fill), s.Height(30), rad(4), s.FontSize(12), s.FontWeight(s.Semibold),
+								s.Background(s.Palette.Accent), s.TextColor(s.Hex("#FFFFFF")),
+							)
+						if inCooldown {
+							btn.Tooltip(fmt.Sprintf("Too many failed attempts; wait %ds before retrying", rem)).
+								Style(s.Opacity(0.55), s.Cursor(s.CursorNotAllowed))
+						} else {
+							btn.Style(s.Cursor(s.CursorPointer)).
+								OnClick(func() {
+									st.Unlock(st.PasswordInput.Peek())
+								})
+						}
 					})
 				}
 			})

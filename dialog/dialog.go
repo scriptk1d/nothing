@@ -7,6 +7,8 @@
 package dialog
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -123,5 +125,202 @@ func Render(cfg Config) {
 		if cfg.Footer != nil {
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(cfg.Footer)
 		}
+	})
+}
+
+// Severity classifies the consequence level of a confirmation dialog (UI2-4).
+type Severity string
+
+const (
+	SeverityInfo    Severity = "info"
+	SeverityWarning Severity = "warning"
+	SeverityDanger  Severity = "danger"
+)
+
+// ConfirmConfig configures a consequence-aware confirmation modal (UI2-1, UI2-4, UI2-5).
+// For SeverityDanger, Cancel receives initial focus and Enter never executes the
+// destructive action; RequireTypedText gates confirmation behind an explicit phrase.
+type ConfirmConfig struct {
+	Open                   *ui.Signal[bool]
+	Title                  string
+	Message                string
+	Impact                 string
+	Severity               Severity
+	ConfirmLabel           string
+	CancelLabel            string
+	RequireTypedText       string
+	PreventBackdropDismiss bool
+	Width                  float32
+	OnConfirm              func()
+	OnCancel               func()
+}
+
+// Confirm mounts a severity-graded confirmation dialog with safe-default focus
+// and optional typed-phrase protection for irreversible actions.
+func Confirm(cfg ConfirmConfig) {
+	if cfg.Open == nil {
+		return
+	}
+	sev := cfg.Severity
+	if sev == "" {
+		sev = SeverityInfo
+	}
+	confirmLbl := cfg.ConfirmLabel
+	if confirmLbl == "" {
+		if sev == SeverityDanger {
+			confirmLbl = "Delete"
+		} else {
+			confirmLbl = "Confirm"
+		}
+	}
+	cancelLbl := cfg.CancelLabel
+	if cancelLbl == "" {
+		cancelLbl = "Cancel"
+	}
+	required := strings.TrimSpace(cfg.RequireTypedText)
+	typedSig := ui.NewSignal("")
+
+	ui.Effect(func() {
+		if !cfg.Open.Get() {
+			typedSig.Set("")
+		}
+	})
+
+	dismiss := func() {
+		cfg.Open.Set(false)
+		if cfg.OnCancel != nil {
+			cfg.OnCancel()
+		}
+	}
+
+	ui.DialogBase(cfg.Open, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			s.Padding(16),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Background(BackdropColor()),
+		)
+		if cfg.PreventBackdropDismiss {
+			backdrop.OnClick(func() {})
+		}
+		panel.Style(s.Gap(12))
+		ApplyPanelStyle(panel, cfg.Width)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+			titleCol := s.Palette.Text
+			if sev == SeverityDanger {
+				titleCol = s.Hex("#f87171")
+			} else if sev == SeverityWarning {
+				titleCol = s.Hex("#fbbf24")
+			}
+			ui.Text(cfg.Title).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(titleCol), s.Grow(1), s.MinWidth(0))
+			ui.ButtonBase().
+				Label("Close dialog").
+				Tooltip("Close (Esc)").
+				OnClick(dismiss).
+				Style(
+					s.Width(24), s.Height(24), rad(4),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.TextColor(s.Palette.TextMuted),
+					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+					s.Cursor(s.CursorPointer), s.Shrink(0),
+				).
+				Children(func() {
+					ui.Icon(svgClose).Style(s.Width(12), s.Height(12))
+				})
+		})
+
+		if cfg.Message != "" {
+			ui.Text(cfg.Message).Style(s.FontSize(11.5), s.TextColor(s.Palette.Text))
+		}
+		if cfg.Impact != "" {
+			accent := s.Palette.Accent
+			if sev == SeverityDanger {
+				accent = s.Hex("#f87171")
+			} else if sev == SeverityWarning {
+				accent = s.Hex("#fbbf24")
+			}
+			ui.Box().Style(
+				s.Width(s.Fill), s.Padding(8, 10), rad(5),
+				s.Background(accent.Alpha(0.10)),
+				s.BorderWidth(1), s.BorderColor(accent.Alpha(0.35)),
+			).Children(func() {
+				ui.Text(cfg.Impact).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
+			})
+		}
+		if required != "" {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				ui.Text("Type "+required+" to confirm:").Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+				ui.TextInputBase(typedSig).
+					Placeholder(required).
+					Style(
+						s.Width(s.Fill), s.Height(28), s.Padding(4, 8), rad(5),
+						s.Background(s.Palette.Background),
+						s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+						s.FontSize(11.5), s.TextColor(s.Palette.Text),
+					)
+			})
+		}
+
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(func() {
+			cancelBtn := ui.ButtonBase().
+				Label(cancelLbl).
+				OnClick(dismiss).
+				Style(
+					s.Height(28), s.Padding(0, 12), rad(5),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Background(s.Palette.SurfaceHover),
+					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+					s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text),
+					s.Hover(s.Background(s.Palette.Border)),
+					s.Cursor(s.CursorPointer),
+				)
+			if sev == SeverityDanger {
+				cancelBtn.AutoFocus()
+			}
+			cancelBtn.Children(func() {
+				ui.Text(cancelLbl).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+			})
+
+			ui.Dynamic(func() {
+				ready := required == "" || strings.TrimSpace(typedSig.Get()) == required
+				bg := s.Palette.Accent
+				fg := s.Hex("#ffffff")
+				if sev == SeverityDanger {
+					bg = s.Hex("#ef4444")
+					fg = s.Hex("#ffffff")
+				} else if sev == SeverityWarning {
+					bg = s.Hex("#d97706")
+					fg = s.Hex("#ffffff")
+				}
+				btn := ui.ButtonBase().
+					Label(confirmLbl).
+					Disabled(!ready)
+				if !ready {
+					btn.Tooltip("Type " + required + " to enable this action")
+				} else {
+					btn.OnClick(func() {
+						cfg.Open.Set(false)
+						if cfg.OnConfirm != nil {
+							cfg.OnConfirm()
+						}
+					})
+				}
+				op := float32(1.0)
+				cur := s.CursorPointer
+				if !ready {
+					op = 0.45
+					cur = s.CursorDefault
+				}
+				btn.Style(
+					s.Height(28), s.Padding(0, 14), rad(5),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Background(bg), s.TextColor(fg), s.Opacity(op),
+					s.Cursor(cur),
+				).Children(func() {
+					ui.Text(confirmLbl).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(fg))
+				})
+			})
+		})
 	})
 }

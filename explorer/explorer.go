@@ -481,6 +481,18 @@ func (st *State) GoForward() bool {
 	return true
 }
 
+// CanGoUp reports whether a parent directory exists above CurrentDir.
+func (st *State) CanGoUp() bool {
+	return st != nil && st.CurrentDir.Peek() != "/"
+}
+
+// ClearSelection clears SelectedPath cleanly (UI1-4).
+func (st *State) ClearSelection() {
+	if st != nil && st.SelectedPath != nil {
+		st.SelectedPath.Set("")
+	}
+}
+
 // GoUp navigates to the parent directory when not at "/".
 func (st *State) GoUp() bool {
 	if st == nil {
@@ -595,6 +607,8 @@ type Options struct {
 	OnOpenFile func(entry Entry)
 	OnSelect   func(entry Entry)
 	OnDropFrom func(srcPaneID, srcPath, dstDir string)
+	// OnDeleteRequest optionally intercepts Delete clicks so hosts can show a confirmation dialog or undo toast (UI2-1/UI2-4).
+	OnDeleteRequest func(entry Entry)
 }
 
 type gridRowChunk struct {
@@ -728,9 +742,13 @@ func Render(st *State, opts Options) ui.Element {
 						s.Padding(0, 4, 0, 2), s.SingleLine(true), s.Shrink(0),
 					)
 				}
-				expIconBtn(svgArrowLeft, st.ID+"-back", func() { st.GoBack() })
-				expIconBtn(svgArrowRight, st.ID+"-forward", func() { st.GoForward() })
-				expIconBtn(svgArrowUp, st.ID+"-up", func() { st.GoUp() })
+				ui.Dynamic(func() {
+					_ = st.Revision.Get()
+					_ = st.CurrentDir.Get()
+					expIconBtnState(svgArrowLeft, st.ID+"-back", st.CanGoBack(), "No previous directory", func() { st.GoBack() })
+					expIconBtnState(svgArrowRight, st.ID+"-forward", st.CanGoForward(), "No forward history", func() { st.GoForward() })
+					expIconBtnState(svgArrowUp, st.ID+"-up", st.CanGoUp(), "Already at root directory", func() { st.GoUp() })
+				})
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
@@ -1068,22 +1086,53 @@ func Render(st *State, opts Options) ui.Element {
 				return msg
 			}).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 
+			confirmDelPath := ui.NewSignal("")
 			ui.Dynamic(func() {
 				sel := st.SelectedPath.Get()
 				if sel == "" {
 					return
 				}
+				visList := entriesMemo.Get().list
+				var selEntry Entry
+				found := false
+				for _, e := range visList {
+					if e.Path == sel {
+						selEntry = e
+						found = true
+						break
+					}
+				}
+				if !found {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text("Selection hidden by filter").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+						expPillBtn("Clear", st.ID+"-clear-selected", false, func() {
+							confirmDelPath.Set("")
+							st.ClearSelection()
+						})
+					})
+					return
+				}
 				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+					if confirmDelPath.Get() == sel {
+						ui.Text("Delete "+selEntry.Name+"?").Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#ef4444")))
+						expPillBtn("Cancel", st.ID+"-delete-cancel", false, func() {
+							confirmDelPath.Set("")
+						})
+						expPillBtn("Confirm Delete", st.ID+"-delete-confirm", true, func() {
+							confirmDelPath.Set("")
+							_ = st.DeleteSelected()
+						})
+						return
+					}
 					expPillBtn("Open", st.ID+"-open-selected", true, func() {
-						for _, e := range entriesMemo.Peek().list {
-							if e.Path == sel {
-								activateEntry(e)
-								break
-							}
-						}
+						activateEntry(selEntry)
 					})
 					expPillBtn("Delete", st.ID+"-delete-selected", false, func() {
-						_ = st.DeleteSelected()
+						if opts.OnDeleteRequest != nil {
+							opts.OnDeleteRequest(selEntry)
+						} else {
+							confirmDelPath.Set(sel)
+						}
 					})
 				})
 			})
@@ -1176,20 +1225,28 @@ func RenderDualPane(left, right *State, opts DualPaneOptions) ui.Element {
 	})
 }
 
-func expIconBtn(ic *ui.SVG, label string, onClick func()) {
-	ui.ButtonBase().
+func expIconBtnState(ic *ui.SVG, label string, enabled bool, disabledReason string, onClick func()) {
+	btn := ui.ButtonBase().
 		Label(label).
-		OnClick(onClick).
+		Disabled(!enabled).
 		Style(
-			s.Width(22), s.Height(22), rad(4),
+			s.Width(24), s.Height(24), rad(4),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(s.Palette.TextMuted),
-			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-			s.Cursor(s.CursorPointer), s.Shrink(0),
-		).
-		Children(func() {
-			ui.Icon(ic).Style(s.Width(11), s.Height(11))
-		})
+			s.Shrink(0),
+		)
+	if enabled {
+		btn.OnClick(onClick).
+			Style(s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)), s.Cursor(s.CursorPointer))
+	} else {
+		btn.Style(s.Opacity(0.42), s.Cursor(s.CursorNotAllowed))
+		if disabledReason != "" {
+			btn.Tooltip(disabledReason)
+		}
+	}
+	btn.Children(func() {
+		ui.Icon(ic).Style(s.Width(11), s.Height(11))
+	})
 }
 
 func expPillBtn(text, label string, active bool, onClick func()) {

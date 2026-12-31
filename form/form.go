@@ -164,11 +164,16 @@ type State struct {
 	ActiveStep   *ui.Signal[int]
 	SubmittedMsg *ui.Signal[string]
 	Revision     *ui.Signal[uint64]
+	// ValidateOnBlur defers displaying field validation errors until a field loses focus or form submission (UI5-2).
+	ValidateOnBlur bool
 
-	fields   map[string]FieldSpec
-	values   map[string]*ui.Signal[string]
-	errors   map[string]*ui.Signal[string]
-	defaults map[string]string
+	fields    map[string]FieldSpec
+	values    map[string]*ui.Signal[string]
+	errors    map[string]*ui.Signal[string]
+	defaults  map[string]string
+	saved     map[string]string
+	touched   map[string]bool
+	submitted bool
 }
 
 // NewState constructs reactive signals for every FieldSpec in schema.
@@ -182,6 +187,8 @@ func NewState(schema Schema) *State {
 		values:       make(map[string]*ui.Signal[string]),
 		errors:       make(map[string]*ui.Signal[string]),
 		defaults:     make(map[string]string),
+		saved:        make(map[string]string),
+		touched:      make(map[string]bool),
 	}
 	for _, sec := range schema.Sections {
 		for _, f := range sec.Fields {
@@ -190,6 +197,7 @@ func NewState(schema Schema) *State {
 			}
 			st.fields[f.Key] = f
 			st.defaults[f.Key] = f.Default
+			st.saved[f.Key] = f.Default
 			st.values[f.Key] = ui.NewSignal(f.Default)
 			st.errors[f.Key] = ui.NewSignal("")
 		}
@@ -221,6 +229,15 @@ func (st *State) ensureInit() {
 	}
 	if st.defaults == nil {
 		st.defaults = make(map[string]string)
+	}
+	if st.saved == nil {
+		st.saved = make(map[string]string)
+		for k, v := range st.defaults {
+			st.saved[k] = v
+		}
+	}
+	if st.touched == nil {
+		st.touched = make(map[string]bool)
 	}
 }
 
@@ -313,13 +330,58 @@ func (st *State) valuesReactive() map[string]string {
 	return out
 }
 
-// IsDirty reports whether any field differs from its schema Default value.
+// MarkTouched marks field key as interacted with (typically on blur) for ValidateOnBlur mode (UI5-2).
+func (st *State) MarkTouched(key string) {
+	if st == nil || key == "" {
+		return
+	}
+	st.ensureInit()
+	st.touched[key] = true
+}
+
+// IsTouched reports whether key has been blurred or submitted.
+func (st *State) IsTouched(key string) bool {
+	if st == nil {
+		return false
+	}
+	return st.submitted || st.touched[key]
+}
+
+// ShouldShowError reports whether key's validation error should currently be shown (UI5-2).
+func (st *State) ShouldShowError(key string) bool {
+	if st == nil {
+		return false
+	}
+	if !st.ValidateOnBlur {
+		return true
+	}
+	return st.IsTouched(key)
+}
+
+// MarkSaved snapshots the current field values as the clean persisted baseline so IsDirty returns false (UI5-5/UI5-6).
+func (st *State) MarkSaved() {
+	if st == nil {
+		return
+	}
+	st.ensureInit()
+	for k := range st.defaults {
+		st.saved[k] = st.Get(k)
+	}
+	st.bump()
+}
+
+// IsDirty reports whether any field differs from its last saved baseline (initialized to schema Default).
 func (st *State) IsDirty() bool {
 	if st == nil {
 		return false
 	}
-	for k, def := range st.defaults {
-		if st.Get(k) != def {
+	st.ensureInit()
+	for k := range st.defaults {
+		base, ok := st.saved[k]
+		if !ok {
+			base = st.defaults[k]
+		}
+		if st.Get(k) != base {
 			return true
 		}
 	}
@@ -331,10 +393,14 @@ func (st *State) Reset() {
 	if st == nil {
 		return
 	}
+	st.ensureInit()
 	for k, def := range st.defaults {
 		st.Signal(k).Set(def)
 		st.ErrorSignal(k).Set("")
+		st.saved[k] = def
 	}
+	clear(st.touched)
+	st.submitted = false
 	st.ActiveStep.Set(0)
 	st.SubmittedMsg.Set("")
 	st.bump()
@@ -364,11 +430,11 @@ func (st *State) ValidateField(key string) bool {
 		}
 		if f.Min != 0 && f.Max == 0 {
 			if num < f.Min {
-				st.ErrorSignal(key).Set(fmt.Sprintf("%s must be at least %.0f", f.Label, f.Min))
+				st.ErrorSignal(key).Set(fmt.Sprintf("%s must be at least %s", f.Label, strconv.FormatFloat(f.Min, 'f', -1, 64)))
 				return false
 			}
 		} else if (f.Min != 0 || f.Max != 0) && (num < f.Min || num > f.Max) {
-			st.ErrorSignal(key).Set(fmt.Sprintf("%s must be between %.0f and %.0f", f.Label, f.Min, f.Max))
+			st.ErrorSignal(key).Set(fmt.Sprintf("%s must be between %s and %s", f.Label, strconv.FormatFloat(f.Min, 'f', -1, 64), strconv.FormatFloat(f.Max, 'f', -1, 64)))
 			return false
 		}
 	}
@@ -402,6 +468,7 @@ func (st *State) ValidateAll() bool {
 	if st == nil {
 		return true
 	}
+	st.submitted = true
 	valid := true
 	for i := range st.Schema.Sections {
 		if !st.ValidateSection(i) {
@@ -435,7 +502,9 @@ func (st *State) ImportJSON(raw []byte) error {
 // RenderOptions configures single-page categorized form rendering.
 type RenderOptions struct {
 	OnSubmit func(values map[string]string)
-	OnReset  func()
+	// OnSubmitErr optionally handles submission with error feedback while preserving user input (UI5-4).
+	OnSubmitErr func(values map[string]string) error
+	OnReset     func()
 }
 
 // Render mounts all sections of st.Schema as a responsive categorized settings/dialog form.
@@ -468,7 +537,7 @@ func Render(st *State, opts RenderOptions) ui.Element {
 				_ = st.Revision.Get()
 				msg := st.SubmittedMsg.Get()
 				col := s.Palette.TextMuted
-				if strings.HasPrefix(msg, "Validation") {
+				if strings.HasPrefix(msg, "Validation") || strings.HasPrefix(msg, "Submit failed") {
 					col = s.Hex("#f43f5e")
 				} else if msg != "" {
 					col = s.Hex("#34d399")
@@ -496,6 +565,13 @@ func Render(st *State, opts RenderOptions) ui.Element {
 						return
 					}
 					vals := st.Values()
+					if opts.OnSubmitErr != nil {
+						if err := opts.OnSubmitErr(vals); err != nil {
+							st.SubmittedMsg.Set("Submit failed: " + err.Error())
+							return
+						}
+					}
+					st.MarkSaved()
 					st.SubmittedMsg.Set("Saved configuration successfully")
 					if opts.OnSubmit != nil {
 						opts.OnSubmit(vals)
@@ -552,16 +628,18 @@ func RenderWizard(st *State, opts WizardOptions) ui.Element {
 					if i > 0 {
 						ui.Box().Style(s.Grow(1), s.Height(1), s.Background(s.Palette.Border))
 					}
-					ui.Row().
+					ui.ButtonBase().
+						Label(sec.Title).
+						Disabled(i > curStep).
 						OnClick(func() {
 							if i < st.ActiveStep.Peek() {
 								st.ActiveStep.Set(i)
 							}
 						}).
-						Style(s.Align(s.Center), s.Gap(6), s.Cursor(s.CursorPointer)).
+						Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Cursor(s.CursorPointer)).
 						Children(func() {
 							ui.Box().Style(
-								s.Width(20), s.Height(20), rad(10),
+								s.Width(24), s.Height(24), rad(12),
 								s.Align(s.Center), s.Justify(s.Center),
 								s.Background(badgeBg), s.BorderWidth(1), s.BorderColor(badgeBd),
 							).Children(func() {
@@ -799,6 +877,7 @@ func renderFieldControl(st *State, f FieldSpec) {
 					ch := choiceItem
 					ui.ButtonBase().
 						Label("form-choice:"+f.Key+":"+ch.Key).
+						Checked(func() bool { return sig.Get() == ch.Key }).
 						OnClick(func() {
 							st.Set(f.Key, ch.Key)
 						}).
@@ -1023,7 +1102,7 @@ func renderFieldControl(st *State, f FieldSpec) {
 						Label(lbl).
 						OnClick(func() { nudge(delta) }).
 						Style(
-							s.Width(20), s.Height(20), rad(4),
+							s.Width(24), s.Height(24), rad(4),
 							s.Align(s.Center), s.Justify(s.Center),
 							s.Background(s.Palette.Surface),
 							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
@@ -1081,7 +1160,7 @@ func renderFieldControl(st *State, f FieldSpec) {
 					Label("Toggle password visibility").
 					OnClick(func() { revealSig.Update(func(v bool) bool { return !v }) }).
 					Style(
-						s.Width(20), s.Height(20), rad(4),
+						s.Width(24), s.Height(24), rad(4),
 						s.Align(s.Center), s.Justify(s.Center),
 						s.TextColor(s.Palette.TextMuted),
 						s.Hover(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover)),
@@ -1127,6 +1206,13 @@ func renderFieldControl(st *State, f FieldSpec) {
 					_ = st.ValidateField(f.Key)
 					st.bump()
 				})
+			inp.OnFocus(func(in bool) {
+				if !in {
+					st.MarkTouched(f.Key)
+					_ = st.ValidateField(f.Key)
+					st.bump()
+				}
+			})
 			if f.Placeholder != "" {
 				inp.Placeholder(f.Placeholder)
 			}
@@ -1146,7 +1232,8 @@ func renderFieldControl(st *State, f FieldSpec) {
 		}
 
 		ui.Dynamic(func() {
-			if msg := errSig.Get(); msg != "" {
+			_ = st.Revision.Get()
+			if msg := errSig.Get(); msg != "" && st.ShouldShowError(f.Key) {
 				ui.Text(msg).Style(s.FontSize(10), s.TextColor(s.Hex("#f43f5e")))
 			}
 		})

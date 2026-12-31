@@ -422,14 +422,19 @@ func Stepper(steps []StepItem, activeIdx *ui.Signal[int], opts StepperOptions) u
 					titleFg = s.Palette.Text
 				}
 
-				stepNode := ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0))
+				var stepNode ui.Element
 				if opts.Clickable {
-					stepNode.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
-						activeIdx.Set(i)
-						if opts.OnChange != nil {
-							opts.OnChange(i)
-						}
-					})
+					stepNode = ui.ButtonBase().
+						Label(st.Title).
+						Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Shrink(0), s.Cursor(s.CursorPointer)).
+						OnClick(func() {
+							activeIdx.Set(i)
+							if opts.OnChange != nil {
+								opts.OnChange(i)
+							}
+						})
+				} else {
+					stepNode = ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0))
 				}
 				stepNode.Children(func() {
 					ui.Box().Style(

@@ -170,6 +170,18 @@ func (c *Controller) CheckAsync() {
 	}()
 }
 
+// CancelCheck aborts any active update check in progress (UI3-3).
+func (c *Controller) CancelCheck() {
+	c.checkGen.Add(1)
+	c.mu.Lock()
+	if c.checkCancel != nil {
+		c.checkCancel()
+		c.checkCancel = nil
+	}
+	c.mu.Unlock()
+	c.Checking.Set(false)
+}
+
 // CancelDownload aborts any active update download.
 func (c *Controller) CancelDownload() {
 	c.dlGen.Add(1)
@@ -362,21 +374,29 @@ func RenderCard(ctrl *Controller, opts CardOptions) {
 					if checking {
 						label = "Checking..."
 					}
-					btn := ui.Button(label).Style(
-						s.Height(24),
-						s.Padding(0, 10),
-						rad(4),
-						s.FontSize(11),
-						s.FontWeight(s.Medium),
-						s.Background(s.Palette.SurfaceHover),
-						s.BorderWidth(1),
-						s.BorderColor(s.Palette.BorderStrong),
-						s.TextColor(s.Palette.Text),
-						s.Cursor(s.CursorPointer),
-						s.SingleLine(true),
-					)
-					if !checking {
-						btn.OnClick(func() {
+					btn := ui.Button(label).
+						Disabled(checking).
+						Style(
+							s.Height(24),
+							s.Padding(0, 10),
+							rad(4),
+							s.FontSize(11),
+							s.FontWeight(s.Medium),
+							s.Background(s.Palette.SurfaceHover),
+							s.BorderWidth(1),
+							s.BorderColor(s.Palette.BorderStrong),
+							s.TextColor(s.Palette.Text),
+							s.SingleLine(true),
+						)
+					if checking {
+						btn.Tooltip("Update check in progress").Style(s.Opacity(0.65), s.Cursor(s.CursorNotAllowed))
+						ui.Button("Cancel").Style(
+							s.Height(24), s.Padding(0, 8), rad(4), s.FontSize(10.5),
+							s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+						).OnClick(func() { ctrl.CancelCheck() })
+					} else {
+						btn.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
 							if opts.OnCheck != nil {
 								opts.OnCheck()
 							} else {
@@ -483,7 +503,7 @@ func RenderCard(ctrl *Controller, opts CardOptions) {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 						ui.Text(info).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Accent))
 						ui.Button("Cancel").Style(
-							s.Height(20), s.Padding(0, 8), rad(3), s.FontSize(10),
+							s.Height(24), s.Padding(0, 8), rad(3), s.FontSize(10),
 							s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 							s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
 						).OnClick(func() { ctrl.CancelDownload() })
@@ -558,14 +578,18 @@ func RenderCard(ctrl *Controller, opts CardOptions) {
 							if applying {
 								lbl = "Installing..."
 							}
-							btn := ui.Button(lbl).Style(
-								s.Height(26), s.Padding(0, 12), rad(4),
-								s.FontSize(11.5), s.FontWeight(s.Semibold),
-								s.Background(s.Hex("#16A34A")), s.TextColor(s.Hex("#FFFFFF")),
-								s.Cursor(s.CursorPointer), s.SingleLine(true),
-							)
-							if !applying {
-								btn.OnClick(func() {
+							btn := ui.Button(lbl).
+								Disabled(applying).
+								Style(
+									s.Height(26), s.Padding(0, 12), rad(4),
+									s.FontSize(11.5), s.FontWeight(s.Semibold),
+									s.Background(s.Hex("#16A34A")), s.TextColor(s.Hex("#FFFFFF")),
+									s.SingleLine(true),
+								)
+							if applying {
+								btn.Tooltip("Installing downloaded update").Style(s.Opacity(0.65), s.Cursor(s.CursorNotAllowed))
+							} else {
+								btn.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
 									if opts.OnInstall != nil {
 										opts.OnInstall()
 									} else {

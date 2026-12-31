@@ -137,6 +137,23 @@ func NewEditorState(initialText string, opts EditorOptions) *EditorState {
 	}
 }
 
+// IsDirty reports whether the editor buffer has unsaved edits since initialization or MarkSaved (UI5-5/UI5-6).
+func (st *EditorState) IsDirty() bool {
+	if st == nil || st.Core == nil || st.Core.Buffer == nil {
+		return false
+	}
+	return st.Core.Buffer.Modified()
+}
+
+// MarkSaved marks the current editor buffer revision as cleanly saved.
+func (st *EditorState) MarkSaved() {
+	if st == nil || st.Core == nil || st.Core.Buffer == nil {
+		return
+	}
+	st.Core.Buffer.MarkSaved()
+	st.Revision.Set(st.Revision.Peek() + 1)
+}
+
 // Text returns the current buffer contents of st.
 func (st *EditorState) Text() string {
 	if st == nil || st.Core == nil || st.Core.Buffer == nil {
@@ -469,6 +486,8 @@ func Editor(st *EditorState, opts EditorOptions) ui.Element {
 					mode := "UTF-8"
 					if opts.ReadOnly {
 						mode = "READ-ONLY"
+					} else if st.IsDirty() {
+						mode = "Modified · UTF-8"
 					}
 					return fmt.Sprintf("%d lines · %d chars · %s", ln, ch, mode)
 				}).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))

@@ -205,6 +205,28 @@ func RenderTabStrip(cfg TabStripConfig) ui.Element {
 					}
 				}
 				tabRow.
+					Focusable().
+					OnKey(func(ev ui.KeyEvent) bool {
+						if (ev.Mods&(ui.Ctrl|ui.Shift)) == (ui.Ctrl|ui.Shift) && cfg.OnMove != nil {
+							if ev.Key == ui.KeyLeft && i-1 >= 0 && ordered[i-1].Pinned == t.Pinned {
+								cfg.OnMove(t.ID, ordered[i-1].ID)
+								return true
+							}
+							if ev.Key == ui.KeyRight && i+1 < len(ordered) && ordered[i+1].Pinned == t.Pinned {
+								cfg.OnMove(t.ID, ordered[i+1].ID)
+								return true
+							}
+						}
+						if ev.Mods&ui.Ctrl != 0 && ev.Key == ui.KeyW && !t.Pinned && cfg.OnClose != nil {
+							cfg.OnClose(t.ID)
+							return true
+						}
+						if (ev.Key == ui.KeyEnter || ev.Key == ui.KeySpace) && cfg.OnSelect != nil {
+							cfg.OnSelect(t.ID)
+							return true
+						}
+						return false
+					}).
 					OnClick(func() {
 						if cfg.OnSelect != nil {
 							cfg.OnSelect(t.ID)

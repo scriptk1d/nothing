@@ -166,6 +166,7 @@ type LifecycleSpec struct {
 type TaskStatus string
 
 const (
+	TaskQueued    TaskStatus = "queued"
 	TaskRunning   TaskStatus = "running"
 	TaskCompleted TaskStatus = "completed"
 	TaskFailed    TaskStatus = "failed"
@@ -710,16 +711,20 @@ func (k *Kernel) RunTask(parent context.Context, moduleID, title string, fn func
 			k.taskMu.Unlock()
 			k.taskWG.Done()
 		}()
+		var lastPct int
+		var lastDetail string
 		err := fn(ctx, func(pct int, detail string) {
+			lastPct = pct
+			lastDetail = detail
 			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, ProgressPct: pct, Detail: detail, Status: TaskRunning})
 		})
 		switch {
 		case errors.Is(err, context.Canceled):
-			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, Status: TaskCanceled})
+			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, ProgressPct: lastPct, Detail: lastDetail, Status: TaskCanceled})
 		case err != nil:
-			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, Status: TaskFailed, ErrText: err.Error()})
+			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, ProgressPct: lastPct, Detail: lastDetail, Status: TaskFailed, ErrText: err.Error()})
 		default:
-			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, ProgressPct: 100, Status: TaskCompleted})
+			k.upsertTask(TaskInfo{ID: id, ModuleID: moduleID, Title: title, ProgressPct: 100, Detail: lastDetail, Status: TaskCompleted})
 		}
 	}()
 	return id
@@ -912,6 +917,32 @@ func RenderShell(k *Kernel, opts ShellOptions) {
 			})
 		}
 
+		// Close guard warning banner when a module blocks window close (UI5-5)
+		ui.Show(k.CloseGuardOpen.Get, func() {
+			ui.Row().Style(
+				s.Width(s.Fill), s.Padding(6, 10), s.Gap(8),
+				s.Align(s.Center), s.Justify(s.SpaceBetween),
+				s.Background(s.Hex("#f59e0b").Alpha(0.14)),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Hex("#f59e0b").Alpha(0.45)),
+				s.Shrink(0),
+			).Children(func() {
+				ui.Text(func() string {
+					reason := k.CloseGuardReason.Get()
+					if reason == "" {
+						reason = "Unsaved changes or active background tasks prevent closing."
+					}
+					return reason
+				}).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.Grow(1))
+				ui.Button("Dismiss").Style(
+					s.Height(24), s.Padding(0, 8), rad(4), s.FontSize(10.5),
+					s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+					s.TextColor(s.Palette.Text), s.Cursor(s.CursorPointer),
+				).OnClick(func() {
+					k.CloseGuardOpen.Set(false)
+				})
+			})
+		})
+
 		// Middle 3-column workspace (Left Dock | Center + Bottom | Right Dock)
 		ui.Row().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0)).Children(func() {
 			// Left dock
@@ -986,15 +1017,37 @@ func RenderShell(k *Kernel, opts ShellOptions) {
 				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
 					ui.Dynamic(func() {
 						tasks := k.Tasks.Get()
-						running := 0
-						for _, t := range tasks {
-							if t.Status == TaskRunning {
+						var activeTask *TaskInfo
+						running, failed := 0, 0
+						for i := range tasks {
+							switch tasks[i].Status {
+							case TaskRunning, TaskQueued:
 								running++
+								if activeTask == nil {
+									activeTask = &tasks[i]
+								}
+							case TaskFailed:
+								failed++
 							}
 						}
 						if running > 0 {
-							ui.Text(fmt.Sprintf("%d running task(s)", running)).Style(
-								s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Accent),
+							lbl := fmt.Sprintf("%d running", running)
+							if activeTask != nil && activeTask.ProgressPct > 0 {
+								lbl = fmt.Sprintf("%s (%d%%)", activeTask.Title, activeTask.ProgressPct)
+							}
+							ui.Text(lbl).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Accent))
+							if activeTask != nil {
+								tid := activeTask.ID
+								ui.Button("Cancel").Style(
+									s.Height(18), s.Padding(0, 6), rad(3), s.FontSize(9.5),
+									s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+									s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+								).OnClick(func() { k.CancelTask(tid) })
+							}
+						}
+						if failed > 0 {
+							ui.Text(fmt.Sprintf("%d failed", failed)).Style(
+								s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#ef4444")),
 							)
 						}
 					})

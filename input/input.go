@@ -423,7 +423,7 @@ func Text(sig *ui.Signal[string], opts TextOptions) ui.Element {
 						}
 					}).
 					Style(
-						s.Width(18), s.Height(18), rad(4),
+						s.Width(24), s.Height(24), rad(4),
 						s.Align(s.Center), s.Justify(s.Center),
 						s.TextColor(s.Palette.TextMuted),
 						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -549,8 +549,8 @@ func Password(sig *ui.Signal[string], opts PasswordOptions) ui.Element {
 				revealSig.Update(func(v bool) bool { return !v })
 			}).
 			Style(
-				s.Width(22),
-				s.Height(max(18, h-6)),
+				s.Width(24),
+				s.Height(max(24, h-4)),
 				s.Align(s.Center),
 				s.Justify(s.Center),
 				rad(4),
@@ -739,8 +739,10 @@ func Select(options []SelectOption, selected *ui.Signal[string], opts SelectOpti
 
 // SliderOptions customizes a Slider control.
 type SliderOptions struct {
-	Label       string
-	Disabled    bool
+	Label    string
+	Disabled bool
+	// ShowInput adds a synchronized numeric text box beside the slider for exact value entry (UI6-6).
+	ShowInput   bool
 	FormatValue func(v float64) string
 	OnChange    func(v float64)
 }
@@ -767,24 +769,69 @@ func Slider(val *ui.Signal[float64], minVal, maxVal, step float64, opts SliderOp
 				)
 			})
 		}
-		var sl ui.Element
-		if step > 0 {
-			sl = ui.StepSlider(val, minVal, maxVal, step)
-		} else {
-			sl = ui.Slider(val, minVal, maxVal)
+		mountSlider := func(extra ...s.Attr) {
+			var sl ui.Element
+			if step > 0 {
+				sl = ui.StepSlider(val, minVal, maxVal, step)
+			} else {
+				sl = ui.Slider(val, minVal, maxVal)
+			}
+			if opts.Label != "" {
+				sl.Label(opts.Label)
+			}
+			if opts.Disabled {
+				sl.Disabled(true)
+			}
+			if opts.OnChange != nil {
+				sl.OnChange(func() {
+					opts.OnChange(val.Peek())
+				})
+			}
+			sl.Style(extra...)
 		}
-		if opts.Label != "" {
-			sl.Label(opts.Label)
-		}
-		if opts.Disabled {
-			sl.Disabled(true)
-		}
-		if opts.OnChange != nil {
-			sl.OnChange(func() {
-				opts.OnChange(val.Peek())
+		if opts.ShowInput {
+			numText := ui.NewSignal(fmtFn(val.Peek()))
+			ui.Watch(val.Get, func(v, _ float64) {
+				numText.Set(fmtFn(v))
 			})
+			commitNum := func() {
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(numText.Peek()), 64); err == nil {
+					if parsed < minVal {
+						parsed = minVal
+					}
+					if parsed > maxVal {
+						parsed = maxVal
+					}
+					val.Set(parsed)
+					numText.Set(fmtFn(parsed))
+					if opts.OnChange != nil {
+						opts.OnChange(parsed)
+					}
+				} else {
+					numText.Set(fmtFn(val.Peek()))
+				}
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				mountSlider(s.Grow(1), s.MinWidth(80))
+				inp := ui.TextInputBase(numText).
+					OnSubmit(commitNum)
+				inp.Label(opts.Label + " exact value").Disabled(opts.Disabled)
+				inp.OnFocus(func(in bool) {
+					if !in {
+						commitNum()
+					}
+				})
+				inp.Style(
+					s.Width(64), s.Height(24), s.Padding(0, 6), rad(4),
+					s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Text),
+					s.Background(s.Palette.Background),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+					s.Shrink(0),
+				)
+			})
+		} else {
+			mountSlider(s.Width(s.Fill))
 		}
-		sl.Style(s.Width(s.Fill))
 	})
 }
 
@@ -1657,16 +1704,28 @@ func Dropzone(files *ui.Signal[[]string], opts DropzoneOptions) ui.Element {
 			zone.Style(s.Cursor(s.CursorPointer)).OnClick(opts.OnBrowse)
 		}
 		zone.Children(func() {
-			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+			ui.Text(func() string {
+				if dragOver.Get() {
+					return "Release to add files"
+				}
+				return title
+			}).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 			ui.Text(hint).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 			if opts.ActionLabel != "" && opts.OnBrowse != nil {
-				ui.Box().Style(
-					s.Padding(3, 9), rad(4),
-					s.Background(s.Palette.Accent.Alpha(0.15)),
-					s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.45)),
-				).Children(func() {
-					ui.Text(opts.ActionLabel).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
-				})
+				ui.ButtonBase().
+					Label(opts.ActionLabel).
+					OnClick(opts.OnBrowse).
+					Style(
+						s.Height(24), s.Padding(0, 10), rad(4),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Background(s.Palette.Accent.Alpha(0.15)),
+						s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.45)),
+						s.Hover(s.Background(s.Palette.Accent.Alpha(0.24))),
+						s.Cursor(s.CursorPointer),
+					).
+					Children(func() {
+						ui.Text(opts.ActionLabel).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+					})
 			}
 		})
 

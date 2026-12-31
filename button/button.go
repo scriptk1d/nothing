@@ -59,17 +59,19 @@ const (
 
 // Options configures a general-purpose atomic button via Render.
 type Options struct {
-	Label        string
-	LoadingLabel string
-	Tooltip      string
-	Icon         *ui.SVG
-	Variant      Variant
-	Size         Size
-	Active       bool
-	Loading      bool
-	Disabled     bool
-	KeepFocus    bool
-	OnClick      func()
+	Label          string
+	LoadingLabel   string
+	LoadingTooltip string
+	Tooltip        string
+	DisabledReason string
+	Icon           *ui.SVG
+	Variant        Variant
+	Size           Size
+	Active         bool
+	Loading        bool
+	Disabled       bool
+	KeepFocus      bool
+	OnClick        func()
 }
 
 func inlineButtonSpinner(size float32, fg s.Color) ui.Element {
@@ -186,9 +188,28 @@ func Render(opts Options) ui.Element {
 		displayLabel = opts.LoadingLabel
 	}
 
+	tip := opts.Tooltip
+	if opts.Disabled && opts.DisabledReason != "" {
+		if tip != "" && tip != opts.DisabledReason {
+			tip = tip + " — " + opts.DisabledReason
+		} else {
+			tip = opts.DisabledReason
+		}
+	} else if opts.Loading {
+		if opts.LoadingTooltip != "" {
+			tip = opts.LoadingTooltip
+		} else if tip == "" {
+			if opts.LoadingLabel != "" {
+				tip = opts.LoadingLabel
+			} else {
+				tip = "Working..."
+			}
+		}
+	}
+
 	btn := ui.ButtonBase().
 		Label(displayLabel).
-		Tooltip(opts.Tooltip).
+		Tooltip(tip).
 		Disabled(inactive).
 		Style(
 			s.Height(h),

@@ -104,10 +104,14 @@ var (
 
 // BoardState manages reactive Kanban columns, cards, search filter, and drag hover state.
 type BoardState struct {
-	Columns       []ColumnSpec
-	Cards         *ui.Signal[[]CardItem]
-	Filter        *ui.Signal[string]
-	HoverColumnID *ui.Signal[string]
+	Columns           []ColumnSpec
+	Cards             *ui.Signal[[]CardItem]
+	Filter            *ui.Signal[string]
+	HoverColumnID     *ui.Signal[string]
+	HoverBeforeCardID *ui.Signal[string]
+
+	undoStack [][]CardItem
+	redoStack [][]CardItem
 }
 
 // NewBoardState initializes a reactive Kanban board state.
@@ -117,10 +121,11 @@ func NewBoardState(cols []ColumnSpec, initialCards []CardItem) *BoardState {
 	cpCards := make([]CardItem, len(initialCards))
 	copy(cpCards, initialCards)
 	return &BoardState{
-		Columns:       cpCols,
-		Cards:         ui.NewSignalFunc(cpCards, nil),
-		Filter:        ui.NewSignal(""),
-		HoverColumnID: ui.NewSignal(""),
+		Columns:           cpCols,
+		Cards:             ui.NewSignalFunc(cpCards, nil),
+		Filter:            ui.NewSignal(""),
+		HoverColumnID:     ui.NewSignal(""),
+		HoverBeforeCardID: ui.NewSignal(""),
 	}
 }
 
@@ -190,7 +195,101 @@ func (b *BoardState) MoveCard(cardID, targetColID, beforeCardID string) bool {
 	if !inserted {
 		out = append(without, *moving)
 	}
+	b.pushUndo()
 	b.Cards.Set(out)
+	return true
+}
+
+func (b *BoardState) pushUndo() {
+	if b == nil || b.Cards == nil {
+		return
+	}
+	cur := b.Cards.Peek()
+	snap := make([]CardItem, len(cur))
+	copy(snap, cur)
+	b.undoStack = append(b.undoStack, snap)
+	if len(b.undoStack) > 40 {
+		b.undoStack = b.undoStack[len(b.undoStack)-40:]
+	}
+	b.redoStack = nil
+}
+
+// CanUndo reports whether a board mutation can be undone (UI6-4).
+func (b *BoardState) CanUndo() bool {
+	return b != nil && len(b.undoStack) > 0
+}
+
+// CanRedo reports whether an undone board mutation can be reapplied.
+func (b *BoardState) CanRedo() bool {
+	return b != nil && len(b.redoStack) > 0
+}
+
+// Undo reverts the last card move, reorder, add, delete, or priority change in one step (UI6-4).
+func (b *BoardState) Undo() bool {
+	if !b.CanUndo() {
+		return false
+	}
+	cur := b.Cards.Peek()
+	curSnap := make([]CardItem, len(cur))
+	copy(curSnap, cur)
+	b.redoStack = append(b.redoStack, curSnap)
+	prev := b.undoStack[len(b.undoStack)-1]
+	b.undoStack = b.undoStack[:len(b.undoStack)-1]
+	b.Cards.Set(prev)
+	return true
+}
+
+// Redo reapplies the most recently undone board mutation.
+func (b *BoardState) Redo() bool {
+	if !b.CanRedo() {
+		return false
+	}
+	cur := b.Cards.Peek()
+	curSnap := make([]CardItem, len(cur))
+	copy(curSnap, cur)
+	b.undoStack = append(b.undoStack, curSnap)
+	next := b.redoStack[len(b.redoStack)-1]
+	b.redoStack = b.redoStack[:len(b.redoStack)-1]
+	b.Cards.Set(next)
+	return true
+}
+
+// ReorderCard moves cardID up (delta < 0) or down (delta > 0) within its current column (UI6-1).
+func (b *BoardState) ReorderCard(cardID string, delta int) bool {
+	if b == nil || cardID == "" || delta == 0 {
+		return false
+	}
+	cur := b.Cards.Peek()
+	colID := ""
+	var colIndices []int
+	posInCol := -1
+	for _, c := range cur {
+		if c.ID == cardID {
+			colID = c.ColumnID
+			break
+		}
+	}
+	if colID == "" {
+		return false
+	}
+	for i, c := range cur {
+		if c.ColumnID == colID {
+			if c.ID == cardID {
+				posInCol = len(colIndices)
+			}
+			colIndices = append(colIndices, i)
+		}
+	}
+	targetPos := posInCol + delta
+	if posInCol < 0 || targetPos < 0 || targetPos >= len(colIndices) {
+		return false
+	}
+	b.pushUndo()
+	next := make([]CardItem, len(cur))
+	copy(next, cur)
+	iA, iB := colIndices[posInCol], colIndices[targetPos]
+	next[iA], next[iB] = next[iB], next[iA]
+	b.Cards.Set(next)
 	return true
 }
 
@@ -208,6 +307,7 @@ func (b *BoardState) AddCard(item CardItem) string {
 	cur := b.Cards.Peek()
 	next := make([]CardItem, len(cur)+1)
 	copy(next, cur)
+	b.pushUndo()
 	next[len(cur)] = item
 	b.Cards.Set(next)
 	return item.ID
@@ -229,6 +329,7 @@ func (b *BoardState) DeleteCard(cardID string) bool {
 		}
 	}
 	if removed {
+		b.pushUndo()
 		b.Cards.Set(next)
 	}
 	return removed
@@ -244,6 +345,7 @@ func (b *BoardState) CycleCardPriority(cardID string) {
 	copy(next, cur)
 	for i := range next {
 		if next[i].ID == cardID {
+			b.pushUndo()
 			next[i].Priority = NextPriority(next[i].Priority)
 			b.Cards.Set(next)
 			return
@@ -425,8 +527,26 @@ func Render(state *BoardState, opts Options) ui.Element {
 
 							cardEl := ui.Column().
 								Drag(draggedCardPayload{CardID: cd.ID}).
+								OnDragMissed(func(_ ui.Point) {
+									state.HoverColumnID.Set("")
+									if state.HoverBeforeCardID != nil {
+										state.HoverBeforeCardID.Set("")
+									}
+								}).
+								OnDragOver(func(_ draggedCardPayload, over bool) {
+									if state.HoverBeforeCardID != nil {
+										if over {
+											state.HoverBeforeCardID.Set(cd.ID)
+										} else if state.HoverBeforeCardID.Peek() == cd.ID {
+											state.HoverBeforeCardID.Set("")
+										}
+									}
+								}).
 								OnDrop(func(payload draggedCardPayload, _ ui.Point) {
 									state.HoverColumnID.Set("")
+									if state.HoverBeforeCardID != nil {
+										state.HoverBeforeCardID.Set("")
+									}
 									if state.MoveCard(payload.CardID, col.ID, cd.ID) && opts.OnCardMove != nil {
 										opts.OnCardMove(payload.CardID, col.ID)
 									}
@@ -455,6 +575,8 @@ func Render(state *BoardState, opts Options) ui.Element {
 											}
 										})
 									}
+									m.Item("Move Up").OnClick(func() { state.ReorderCard(cd.ID, -1) })
+									m.Item("Move Down").OnClick(func() { state.ReorderCard(cd.ID, 1) })
 									m.Item("Cycle Priority (" + string(cd.Priority) + ")").OnClick(func() {
 										state.CycleCardPriority(cd.ID)
 									})

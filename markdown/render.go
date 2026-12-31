@@ -185,6 +185,14 @@ func NewStudioStateWithDocs(docs []DocumentItem, activeID string) *StudioState {
 	return st
 }
 
+// IsDirty reports whether the active Markdown buffer has unsaved modifications (UI5-5/UI5-6).
+func (st *StudioState) IsDirty() bool {
+	if st == nil || st.Editor == nil || st.Editor.Buffer == nil {
+		return false
+	}
+	return st.Editor.Buffer.Modified()
+}
+
 // Text returns the live Markdown text currently in the editor buffer.
 func (st *StudioState) Text() string {
 	if st == nil || st.Editor == nil || st.Editor.Buffer == nil {
@@ -1556,6 +1564,9 @@ func renderStudioFooter(st *StudioState, opts StudioOptions) {
 				pos.Line+1, pos.Col+1, stats.Lines, stats.Words, stats.Chars, stats.Blocks)
 			if stats.TasksTotal > 0 {
 				summary += fmt.Sprintf(" · Tasks %d/%d", stats.TasksDone, stats.TasksTotal)
+			}
+			if st.IsDirty() {
+				summary += " · Unsaved"
 			}
 			return summary
 		}).Style(

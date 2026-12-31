@@ -104,25 +104,38 @@ func RenderBreadcrumbBarWithOptions(
 			s.Overflow(s.Clip),
 		).
 		Children(func() {
+			atRoot := len(segments) <= 1 || parentFocus == ""
+			effTip := upTip
+			upCur := s.CursorPointer
+			upOp := float32(1.0)
+			if atRoot {
+				effTip = "Already at top level"
+				upCur = s.CursorDefault
+				upOp = 0.45
+			}
 			upBtn := ui.ButtonBase().
 				Label("Up").
-				Tooltip(upTip).
+				Tooltip(effTip).
+				Disabled(atRoot).
 				Style(
-					s.Height(20),
-					s.Padding(0, 5),
+					s.Height(24),
+					s.Padding(0, 6),
 					s.Gap(3),
 					s.Align(s.Center),
 					rad(3),
 					s.Background(s.Palette.SurfaceHover),
-					s.Hover(s.Background(s.Palette.Accent.Alpha(0.22))),
-					s.Cursor(s.CursorPointer),
+					s.Opacity(upOp),
+					s.Cursor(upCur),
 					s.Shrink(0),
-				).
-				OnClick(func() {
-					if onNavigate != nil {
-						onNavigate(parentFocus)
-					}
-				})
+				)
+			if !atRoot {
+				upBtn.Style(s.Hover(s.Background(s.Palette.Accent.Alpha(0.22)))).
+					OnClick(func() {
+						if onNavigate != nil {
+							onNavigate(parentFocus)
+						}
+					})
+			}
 			if bindDrop != nil {
 				upBtn = bindDrop(upBtn, parentDropTarget)
 			}

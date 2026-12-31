@@ -92,6 +92,9 @@ type SplitTree struct {
 	// (on PointerRelease) into the outer SnapThreshold percentage band (default 14% / 86%).
 	// Unlike eager mid-drag collapsing, evaluating on PointerRelease preserves narrow
 	// initial sidebars and lets the user drag back out of the edge zone before releasing.
+	undoStack [][]byte
+	redoStack [][]byte
+
 	SnapCollapse  bool
 	SnapThreshold float32
 
@@ -140,6 +143,107 @@ func (t *SplitTree) Count() int {
 // IsSplit reports whether 2 or more panes are currently mounted.
 func (t *SplitTree) IsSplit() bool {
 	return t.Count() >= 2
+}
+
+func (t *SplitTree) pushUndo() {
+	if t == nil {
+		return
+	}
+	if raw, err := t.ExportJSON(); err == nil {
+		t.undoStack = append(t.undoStack, raw)
+		if len(t.undoStack) > 30 {
+			t.undoStack = t.undoStack[len(t.undoStack)-30:]
+		}
+		t.redoStack = nil
+	}
+}
+
+// CanUndo reports whether a split tree layout change can be undone (UI6-4).
+func (t *SplitTree) CanUndo() bool {
+	return t != nil && len(t.undoStack) > 0
+}
+
+// CanRedo reports whether an undone split tree change can be reapplied.
+func (t *SplitTree) CanRedo() bool {
+	return t != nil && len(t.redoStack) > 0
+}
+
+// Undo reverts the last split ratio or layout adjustment (UI6-4).
+func (t *SplitTree) Undo() bool {
+	if !t.CanUndo() {
+		return false
+	}
+	if cur, err := t.ExportJSON(); err == nil {
+		t.redoStack = append(t.redoStack, cur)
+	}
+	prev := t.undoStack[len(t.undoStack)-1]
+	t.undoStack = t.undoStack[:len(t.undoStack)-1]
+	return t.ImportJSON(prev) == nil
+}
+
+// Redo reapplies the most recently undone split tree layout change.
+func (t *SplitTree) Redo() bool {
+	if !t.CanRedo() {
+		return false
+	}
+	if cur, err := t.ExportJSON(); err == nil {
+		t.undoStack = append(t.undoStack, cur)
+	}
+	next := t.redoStack[len(t.redoStack)-1]
+	t.redoStack = t.redoStack[:len(t.redoStack)-1]
+	return t.ImportJSON(next) == nil
+}
+
+// SetRatio updates the percentage ratio of branchID directly without dragging (UI6-1).
+func (t *SplitTree) SetRatio(branchID string, pct float32) bool {
+	if t == nil || t.Root == nil || branchID == "" {
+		return false
+	}
+	clamped := max(float32(5), min(float32(95), pct))
+	var found bool
+	var walk func(n *SplitNode)
+	walk = func(n *SplitNode) {
+		if n == nil || n.IsLeaf() || found {
+			return
+		}
+		if n.ID == branchID && n.Pct != nil {
+			t.pushUndo()
+			n.Pct.Set(clamped)
+			found = true
+			return
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(t.Root.Peek())
+	return found
+}
+
+// AdjustRatio nudges the percentage ratio of branchID by deltaPct (UI6-1).
+func (t *SplitTree) AdjustRatio(branchID string, deltaPct float32) bool {
+	if t == nil || t.Root == nil || branchID == "" || deltaPct == 0 {
+		return false
+	}
+	var cur float32
+	var found bool
+	var walk func(n *SplitNode)
+	walk = func(n *SplitNode) {
+		if n == nil || n.IsLeaf() || found {
+			return
+		}
+		if n.ID == branchID && n.Pct != nil {
+			cur = n.Pct.Peek()
+			found = true
+			return
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(t.Root.Peek())
+	if !found {
+		return false
+	}
+	return t.SetRatio(branchID, cur+deltaPct)
 }
 
 // Equalize resets every internal split branch ratio in the tree back to 50/50.
@@ -555,6 +659,7 @@ func (t *SplitTree) renderNode(node *SplitNode, renderPane func(paneID string, i
 	}
 
 	splitterDragged := false
+	origPct := pctSig.Peek()
 	sp.Limits(t.effectiveLimits()).
 		Reset(50).
 		OnChange(func() {
@@ -564,6 +669,12 @@ func (t *SplitTree) renderNode(node *SplitNode, renderPane func(paneID string, i
 			switch ev.Kind {
 			case ui.InputPointerDown:
 				splitterDragged = false
+				origPct = pctSig.Peek()
+			case ui.InputKeyDown:
+				if splitterDragged && ev.Key == ui.KeyEscape {
+					pctSig.Set(origPct)
+					splitterDragged = false
+				}
 			case ui.InputPointerUp:
 				if t.SnapCollapse && splitterDragged {
 					splitterDragged = false

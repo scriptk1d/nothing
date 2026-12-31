@@ -1474,6 +1474,9 @@ func renderSingleSubWindow(
 	var dragPendingRestore bool
 	var dragStartX, dragStartY float32
 	var dragOrigX, dragOrigY float32
+	var dragCancelX, dragCancelY, dragCancelW, dragCancelH float32
+	var dragCancelMax bool
+	var dragCancelSnap SnapZone
 	var dragRatioX float32
 
 	var subWinCol ui.Element
@@ -1564,7 +1567,10 @@ func renderSingleSubWindow(
 						dragStartY = ev.Window.Y
 						dragOrigX = sw.X.Peek()
 						dragOrigY = sw.Y.Peek()
-						dragPendingRestore = sw.Maximized.Peek() || sw.Snap.Peek() != SnapNone
+						dragCancelX, dragCancelY = dragOrigX, dragOrigY
+						dragCancelW, dragCancelH = sw.Width.Peek(), sw.Height.Peek()
+						dragCancelMax, dragCancelSnap = sw.Maximized.Peek(), sw.Snap.Peek()
+						dragPendingRestore = dragCancelMax || dragCancelSnap != SnapNone
 						renderedW := subWinCol.Bounds().W
 						if renderedW <= 0 {
 							if sw.Maximized.Peek() {
@@ -1642,7 +1648,14 @@ func renderSingleSubWindow(
 						dragActive = false
 						dragMoved = false
 						dragPendingRestore = false
-						if ev.Kind == ui.PointerRelease && wasMoved && zone != SnapNone {
+						if ev.Kind == ui.PointerCancel && wasMoved {
+							sw.X.Set(dragCancelX)
+							sw.Y.Set(dragCancelY)
+							sw.Width.Set(dragCancelW)
+							sw.Height.Set(dragCancelH)
+							sw.Maximized.Set(dragCancelMax)
+							sw.Snap.Set(dragCancelSnap)
+						} else if ev.Kind == ui.PointerRelease && wasMoved && zone != SnapNone {
 							mgr.Snap(sw.ID, zone)
 						} else if ev.Kind == ui.PointerRelease && wasMoved {
 							_, _, hw, hh := getHostBounds()
@@ -1775,7 +1788,15 @@ func renderSingleSubWindow(
 									}
 								}
 							}
-						case ui.PointerRelease, ui.PointerCancel:
+						case ui.PointerRelease:
+							active = false
+						case ui.PointerCancel:
+							if active {
+								sw.X.Set(origX)
+								sw.Y.Set(origY)
+								sw.Width.Set(origW)
+								sw.Height.Set(origH)
+							}
 							active = false
 						}
 					}).
@@ -1932,4 +1953,44 @@ func renderSnapLayoutPicker(mgr *Manager, sw *SubWindow, renderBody func(sw *Sub
 				})
 		})
 	})
+}
+
+// MoveBy shifts floating sub-window id by (dx, dy) DIPs without requiring pointer dragging (UI6-1).
+func (m *Manager) MoveBy(id string, dx, dy float32) bool {
+	sw := m.Find(id)
+	if sw == nil || sw.Maximized.Peek() {
+		return false
+	}
+	sw.Snap.Set(SnapNone)
+	sw.X.Set(max(float32(0), sw.X.Peek()+dx))
+	sw.Y.Set(max(float32(0), sw.Y.Peek()+dy))
+	return true
+}
+
+// ResizeBy adjusts floating sub-window id dimensions by (dw, dh) DIPs clamped to MinWidth/MinHeight (UI6-1).
+func (m *Manager) ResizeBy(id string, dw, dh float32) bool {
+	sw := m.Find(id)
+	if sw == nil || sw.Maximized.Peek() {
+		return false
+	}
+	nw := max(sw.MinWidth, sw.Width.Peek()+dw)
+	nh := max(sw.MinHeight, sw.Height.Peek()+dh)
+	sw.Width.Set(nw)
+	sw.Height.Set(nh)
+	return true
+}
+
+// SetRect sets floating sub-window id position and dimensions directly (UI6-1).
+func (m *Manager) SetRect(id string, x, y, w, h float32) bool {
+	sw := m.Find(id)
+	if sw == nil {
+		return false
+	}
+	sw.Maximized.Set(false)
+	sw.Snap.Set(SnapNone)
+	sw.X.Set(max(float32(0), x))
+	sw.Y.Set(max(float32(0), y))
+	sw.Width.Set(max(sw.MinWidth, w))
+	sw.Height.Set(max(sw.MinHeight, h))
+	return true
 }

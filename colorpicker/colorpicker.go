@@ -235,6 +235,7 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 		// 1. 2D Saturation (X) x Value (Y) GPU Gradient Canvas
 		var svW, svH float32
 		var svDragging bool
+		var origS, origV float64
 		updateSV := func(lx, ly float32) {
 			if svW <= 2 || svH <= 2 {
 				return
@@ -248,18 +249,52 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 
 		svCanvas := ui.Box().
 			Label("colorpicker-sv").
+			Focusable().
+			OnKey(func(ev ui.KeyEvent) bool {
+				step := 0.02
+				if ev.Mods&ui.Shift != 0 {
+					step = 0.10
+				}
+				switch ev.Key {
+				case ui.KeyLeft:
+					satSig.Set(max(0, satSig.Peek()-step))
+					syncFromHSV()
+					return true
+				case ui.KeyRight:
+					satSig.Set(min(1, satSig.Peek()+step))
+					syncFromHSV()
+					return true
+				case ui.KeyUp:
+					valSig.Set(min(1, valSig.Peek()+step))
+					syncFromHSV()
+					return true
+				case ui.KeyDown:
+					valSig.Set(max(0, valSig.Peek()-step))
+					syncFromHSV()
+					return true
+				}
+				return false
+			}).
 			OnPointer(func(ev ui.PointerEvent) {
 				switch ev.Kind {
 				case ui.PointerPress:
 					if ev.Button == 0 {
 						svDragging = true
+						origS, origV = satSig.Peek(), valSig.Peek()
 						updateSV(ev.X, ev.Y)
 					}
 				case ui.PointerMove:
 					if svDragging {
 						updateSV(ev.X, ev.Y)
 					}
-				case ui.PointerRelease, ui.PointerCancel:
+				case ui.PointerRelease:
+					svDragging = false
+				case ui.PointerCancel:
+					if svDragging {
+						satSig.Set(origS)
+						valSig.Set(origV)
+						syncFromHSV()
+					}
 					svDragging = false
 				}
 			}).
@@ -314,6 +349,7 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 		// 2. 360-degree Rainbow Hue Spectrum Slider
 		var hueW float32
 		var hueDragging bool
+		var origH float64
 		updateHue := func(lx float32) {
 			if hueW <= 2 {
 				return
@@ -325,18 +361,51 @@ func Render(hexSig *ui.Signal[string], opts Options) ui.Element {
 
 		hueBar := ui.Box().
 			Label("colorpicker-hue").
+			Focusable().
+			OnKey(func(ev ui.KeyEvent) bool {
+				step := 2.0
+				if ev.Mods&ui.Shift != 0 {
+					step = 15.0
+				}
+				switch ev.Key {
+				case ui.KeyLeft, ui.KeyDown:
+					h := hueSig.Peek() - step
+					if h < 0 {
+						h += 360
+					}
+					hueSig.Set(h)
+					syncFromHSV()
+					return true
+				case ui.KeyRight, ui.KeyUp:
+					h := hueSig.Peek() + step
+					if h >= 360 {
+						h -= 360
+					}
+					hueSig.Set(h)
+					syncFromHSV()
+					return true
+				}
+				return false
+			}).
 			OnPointer(func(ev ui.PointerEvent) {
 				switch ev.Kind {
 				case ui.PointerPress:
 					if ev.Button == 0 {
 						hueDragging = true
+						origH = hueSig.Peek()
 						updateHue(ev.X)
 					}
 				case ui.PointerMove:
 					if hueDragging {
 						updateHue(ev.X)
 					}
-				case ui.PointerRelease, ui.PointerCancel:
+				case ui.PointerRelease:
+					hueDragging = false
+				case ui.PointerCancel:
+					if hueDragging {
+						hueSig.Set(origH)
+						syncFromHSV()
+					}
 					hueDragging = false
 				}
 			}).

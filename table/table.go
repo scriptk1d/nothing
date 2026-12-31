@@ -191,6 +191,45 @@ func ToggleRowKey(sel *ui.Signal[map[string]bool], key string) {
 	sel.Set(next)
 }
 
+// ClearSelection removes all selected row keys from sel (UI1-4).
+func ClearSelection(sel *ui.Signal[map[string]bool]) {
+	if sel == nil {
+		return
+	}
+	if len(sel.Peek()) == 0 {
+		return
+	}
+	sel.Set(map[string]bool{})
+}
+
+// PruneSelectedKeys removes any selected keys not present in validKeys and returns the count removed (UI1-5).
+func PruneSelectedKeys(sel *ui.Signal[map[string]bool], validKeys []string) int {
+	if sel == nil {
+		return 0
+	}
+	cur := sel.Peek()
+	if len(cur) == 0 {
+		return 0
+	}
+	valid := make(map[string]bool, len(validKeys))
+	for _, k := range validKeys {
+		valid[k] = true
+	}
+	next := make(map[string]bool, len(cur))
+	removed := 0
+	for k, v := range cur {
+		if v && valid[k] {
+			next[k] = true
+		} else if v {
+			removed++
+		}
+	}
+	if removed > 0 {
+		sel.Set(next)
+	}
+	return removed
+}
+
 // SetAllRowKeys selects or clears all provided keys inside sel.
 func SetAllRowKeys(sel *ui.Signal[map[string]bool], keys []string, checked bool) {
 	if sel == nil {
@@ -371,7 +410,11 @@ func Render[T any](cfg Config[T]) ui.Element {
 		if cfg.SortDesc != nil {
 			desc = cfg.SortDesc.Get()
 		}
-		return SortRows(cfg.Rows, cfg.Columns, col, desc)
+		rows := cfg.Rows
+		if cfg.RowsFunc != nil {
+			rows = cfg.RowsFunc()
+		}
+		return SortRows(rows, cfg.Columns, col, desc)
 	}, nil)
 
 	visibleSliceMemo := ui.NewMemoFunc(func() []indexedTableRow[T] {
@@ -549,6 +592,9 @@ func Render[T any](cfg Config[T]) ui.Element {
 						Tooltip(c.Title).
 						OnClick(func() {
 							CycleSort(cfg.SortBy, cfg.SortDesc, c.ID, c.DefaultDesc)
+							if cfg.OnSortChange != nil {
+								cfg.OnSortChange(cfg.SortBy.Peek(), cfg.SortDesc.Peek())
+							}
 						}).
 						Style(
 							s.Height(24),
@@ -618,7 +664,18 @@ func Render[T any](cfg Config[T]) ui.Element {
 									nextMap[c.ID] = nw
 									widthsSig.Set(nextMap)
 								}
-							case ui.PointerRelease, ui.PointerCancel:
+							case ui.PointerRelease:
+								dragging = false
+							case ui.PointerCancel:
+								if dragging && widthsSig != nil {
+									curMap := widthsSig.Peek()
+									nextMap := make(map[string]float32, len(curMap)+1)
+									for k, v := range curMap {
+										nextMap[k] = v
+									}
+									nextMap[c.ID] = origW
+									widthsSig.Set(nextMap)
+								}
 								dragging = false
 							}
 						}).
@@ -634,7 +691,64 @@ func Render[T any](cfg Config[T]) ui.Element {
 			}
 		})
 
-		if len(cfg.Rows) == 0 {
+		// Selection summary bar (UI1-4 / UI1-5): visible in both paginated and unpaginated modes
+		if cfg.SelectedKeys != nil && cfg.RowKey != nil {
+			ui.Dynamic(func() {
+				selMap := cfg.SelectedKeys.Get()
+				totalSel := 0
+				for _, v := range selMap {
+					if v {
+						totalSel++
+					}
+				}
+				if totalSel == 0 {
+					return
+				}
+				sorted := sortedMemo.Get()
+				valid := make(map[string]bool, len(sorted))
+				for _, r := range sorted {
+					if k := cfg.RowKey(r); k != "" {
+						valid[k] = true
+					}
+				}
+				hiddenSel := 0
+				for k, v := range selMap {
+					if v && !valid[k] {
+						hiddenSel++
+					}
+				}
+				label := fmt.Sprintf("%d selected", totalSel)
+				if hiddenSel > 0 {
+					label += fmt.Sprintf(" (%d outside current view)", hiddenSel)
+				}
+				ui.Row().Style(
+					s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Gap(8),
+					s.Align(s.Center), s.Justify(s.SpaceBetween),
+					s.Background(s.Palette.Accent.Alpha(0.08)),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Accent.Alpha(0.25)),
+					s.Shrink(0),
+				).Children(func() {
+					ui.Text(label).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+					ui.ButtonBase().
+						Label("Clear selection").
+						OnClick(func() { ClearSelection(cfg.SelectedKeys) }).
+						Style(
+							s.Height(22), s.Padding(0, 8), rad(4),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							s.TextColor(s.Palette.TextMuted),
+							s.Hover(s.TextColor(s.Palette.Text), s.BorderColor(s.Palette.Accent)),
+							s.Cursor(s.CursorPointer),
+						).
+						Children(func() {
+							ui.Text("Clear").Style(s.FontSize(10), s.FontWeight(s.Medium))
+						})
+				})
+			})
+		}
+
+		initialCount := len(sortedMemo.Peek())
+		if initialCount == 0 && cfg.RowsFunc == nil {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(16), s.Justify(s.Center)).Children(func() {
 				ui.Text(emptyMsg).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			})
@@ -643,20 +757,27 @@ func Render[T any](cfg Config[T]) ui.Element {
 
 		// Unpaginated mode: O(visible) ui.List virtualization supporting 10,000+ rows smoothly
 		if cfg.PageSize <= 0 {
-			listEl := ui.List(visibleSliceMemo.Get, func(ir indexedTableRow[T]) string { return ir.Key }, func(ir indexedTableRow[T], _ ui.ListRow) {
-				renderSingleRow(ir, len(cfg.Rows))
-			}).RowHeight(rowH)
+			ui.Show(func() bool { return len(sortedMemo.Get()) == 0 }, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(16), s.Justify(s.Center)).Children(func() {
+					ui.Text(emptyMsg).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				})
+			})
+			ui.Show(func() bool { return len(sortedMemo.Get()) > 0 }, func() {
+				listEl := ui.List(visibleSliceMemo.Get, func(ir indexedTableRow[T]) string { return ir.Key }, func(ir indexedTableRow[T], _ ui.ListRow) {
+					renderSingleRow(ir, len(sortedMemo.Peek()))
+				}).RowHeight(rowH)
 
-			if cfg.FillHeight || cfg.MaxHeight < 0 {
-				listEl.Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0))
-			} else {
-				maxH := cfg.MaxHeight
-				if maxH <= 0 {
-					maxH = 320
+				if cfg.FillHeight || cfg.MaxHeight < 0 {
+					listEl.Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0))
+				} else {
+					maxH := cfg.MaxHeight
+					if maxH <= 0 {
+						maxH = 320
+					}
+					bodyH := min(maxH, float32(max(1, len(sortedMemo.Peek())))*rowH)
+					listEl.Style(s.Width(s.Fill), s.Height(bodyH))
 				}
-				bodyH := min(maxH, float32(len(cfg.Rows))*rowH)
-				listEl.Style(s.Width(s.Fill), s.Height(bodyH))
-			}
+			})
 			return
 		}
 
@@ -702,7 +823,7 @@ func Render[T any](cfg Config[T]) ui.Element {
 				_, clampedPage, totalPages, _, _ := PaginateRows(sorted, pageIdx, cfg.PageSize)
 
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					pageBtn := func(label string, target int, active, enabled bool) {
+					pageBtn := func(label string, target int, active, enabled bool, disabledReason string) {
 						fg := s.Palette.TextMuted
 						bg := s.Palette.Surface
 						borderCol := s.Palette.Border
@@ -717,8 +838,9 @@ func Render[T any](cfg Config[T]) ui.Element {
 						}
 						btn := ui.ButtonBase().
 							Label(label).
+							Disabled(!enabled).
 							Style(
-								s.Height(22), s.Padding(0, 7), rad(4),
+								s.Height(24), s.Padding(0, 8), rad(4),
 								s.Align(s.Center), s.Justify(s.Center),
 								s.Background(bg), s.BorderWidth(1), s.BorderColor(borderCol),
 								s.TextColor(fg), s.Cursor(cursor),
@@ -728,17 +850,20 @@ func Render[T any](cfg Config[T]) ui.Element {
 								OnClick(func() { cfg.Page.Set(target) })
 						} else {
 							btn.Style(s.Opacity(0.45))
+							if disabledReason != "" {
+								btn.Tooltip(disabledReason)
+							}
 						}
 						btn.Children(func() {
 							ui.Text(label).Style(s.FontSize(10.5), s.FontWeight(s.Medium))
 						})
 					}
 
-					pageBtn("Prev", clampedPage-1, false, clampedPage > 0)
+					pageBtn("Prev", clampedPage-1, false, clampedPage > 0, "Already on first page")
 					for p := 0; p < totalPages && p < 7; p++ {
-						pageBtn(fmt.Sprintf("%d", p+1), p, p == clampedPage, true)
+						pageBtn(fmt.Sprintf("%d", p+1), p, p == clampedPage, true, "")
 					}
-					pageBtn("Next", clampedPage+1, false, clampedPage+1 < totalPages)
+					pageBtn("Next", clampedPage+1, false, clampedPage+1 < totalPages, "Already on last page")
 				})
 			})
 		})

@@ -441,6 +441,7 @@ func Render(st *State, opts Options) ui.Element {
 
 func renderHexGrid(st *State, fallbackPageRows int, opts Options) {
 	var selecting bool
+	var origCursor, origEnd int
 	const rowH float32 = 21
 	const minGridW float32 = 548
 
@@ -570,6 +571,8 @@ func renderHexGrid(st *State, fallbackPageRows int, opts Options) {
 												switch ev.Kind {
 												case ui.PointerPress:
 													if ev.Button == 0 {
+														origCursor = st.CursorOffset.Peek()
+														origEnd = st.SelectEnd.Peek()
 														selecting = true
 														st.CursorOffset.Set(byteIdx)
 														st.SelectEnd.Set(byteIdx)
@@ -616,7 +619,13 @@ func renderHexGrid(st *State, fallbackPageRows int, opts Options) {
 															}
 														}
 													}
-												case ui.PointerRelease, ui.PointerCancel:
+												case ui.PointerRelease:
+													selecting = false
+												case ui.PointerCancel:
+													if selecting {
+														st.CursorOffset.Set(origCursor)
+														st.SelectEnd.Set(origEnd)
+													}
 													selecting = false
 												}
 											}).

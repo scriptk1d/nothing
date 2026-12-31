@@ -504,7 +504,10 @@ func renderCanvas(st *State, cfg Config, g *Graph, tree LayoutGraph, nodeByID ma
 				st.Marquee.Set(nil)
 				boxSelecting = false
 			} else if panning {
-				if !panMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
+				if ev.Kind == ui.PointerCancel && panMoved {
+					st.PanX.Set(origPanX)
+					st.PanY.Set(origPanY)
+				} else if !panMoved && ev.Kind == ui.PointerRelease && ev.Button == 0 {
 					st.ClearSelection()
 				}
 				panning = false
@@ -1110,7 +1113,18 @@ func renderNodeCard(st *State, cfg Config, tree LayoutGraph, nodeByID map[string
 				}
 			}
 		case ui.PointerRelease, ui.PointerCancel:
-			if dragging && dragMoved && ev.Kind == ui.PointerRelease && cfg.Editable {
+			if dragging && dragMoved && ev.Kind == ui.PointerCancel {
+				cur := st.NodeOffsets.Peek()
+				restored := make(map[string]Point, len(cur))
+				for k, v := range cur {
+					restored[k] = v
+				}
+				for id, orig := range origOffs {
+					restored[id] = orig
+				}
+				st.NodeOffsets.Set(restored)
+				st.SnapGuides.Set(nil)
+			} else if dragging && dragMoved && ev.Kind == ui.PointerRelease && cfg.Editable {
 				cur := st.NodeOffsets.Peek()
 				moves := make(map[string]NodePosition, len(dragIDs))
 				for _, id := range dragIDs {

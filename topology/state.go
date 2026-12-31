@@ -1031,6 +1031,9 @@ func (st *State) CommitNodesMove(moves map[string]NodePosition) {
 	for i := range next.Nodes {
 		if pos, ok := moves[next.Nodes[i].ID]; ok {
 			p := NodePosition{X: st.snapCoord(pos.X), Y: st.snapCoord(pos.Y)}
+			if next.Nodes[i].Position != nil && next.Nodes[i].Position.X == p.X && next.Nodes[i].Position.Y == p.Y {
+				continue
+			}
 			next.Nodes[i].Position = &p
 			changed = true
 		}
@@ -1429,6 +1432,7 @@ func (st *State) ResetLayout() {
 	if st == nil {
 		return
 	}
+	st.pushUndo()
 	st.NodeOffsets.Set(map[string]Point{})
 	st.FocusNodeID.Set("")
 	st.CategoryFilter.Set("all")
